@@ -1315,12 +1315,16 @@ func (m Model) renderTreeTableContent(width, height int) string {
 		case rowPR:
 			line = fitWidth(m.prTableLine(r, cols, now, selected), avail)
 		}
-		// No ┼ junctions on rules touching a merged group cell.
-		rowRule := rule
-		if r.kind != rowPR || (i+1 < end && m.rows[i+1].kind != rowPR) {
-			rowRule = plainRule
+		lines = append(lines, line)
+		if i+1 < end {
+			// No ┼ junctions on rules touching a merged group cell.
+			// No trailing rule after the last rendered row.
+			rowRule := rule
+			if r.kind != rowPR || m.rows[i+1].kind != rowPR {
+				rowRule = plainRule
+			}
+			lines = append(lines, rowRule)
 		}
-		lines = append(lines, line, rowRule)
 	}
 	return strings.Join(lines, "\n")
 }
