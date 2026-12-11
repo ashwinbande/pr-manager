@@ -304,6 +304,102 @@ func TestTableEnsureVisibleUsesHalfRows(t *testing.T) {
 	}
 }
 
+func TestDetailViewKeepsTableInTreePane(t *testing.T) {
+	forceRenderer(t, true)
+	m := tableTestModel(2)
+	m.detailOpen = true
+	out := m.renderBody(120, 33)
+	plain := stripANSI([]byte(out))
+	for _, want := range []string{"╭─ tree", "╭─ detail", "TITLE", "STATUS", "#6004"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("detail view missing %q:\n%s", want, plain)
+		}
+	}
+	for i, l := range strings.Split(out, "\n") {
+		if w := textWidth(l); w != 120 {
+			t.Fatalf("detail line %d width = %d, want 120", i, w)
+		}
+	}
+}
+
+func TestDiffBodySideBySideBorderedAndColoured(t *testing.T) {
+	forceRenderer(t, true)
+	m := tableTestModel(2)
+	m.width, m.height = 120, 35
+	m.diffOpen = true
+	m.diffURL = "https://github.com/o/r/pull/6004"
+	m.diffResult = core.DiffResult{Patch: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-old line\n+new line\n context\n", Additions: 1, Deletions: 1, Files: 1}
+	m.resizeDiff()
+	m.diffVP.SetContent(m.diffResult.Patch)
+	if m.diffVP.Width != 49 || m.diffVP.Height != 30 {
+		t.Fatalf("diff viewport = %dx%d, want 49x30 (pane inner)", m.diffVP.Width, m.diffVP.Height)
+	}
+	out := m.renderBody(120, 33)
+	plain := stripANSI([]byte(out))
+	for _, want := range []string{"╭─ tree", "╭─ diff", "TITLE", "+new line", "-old line"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("diff view missing %q:\n%s", want, plain)
+		}
+	}
+	for i, l := range strings.Split(out, "\n") {
+		if w := textWidth(l); w != 120 {
+			t.Fatalf("diff line %d width = %d, want 120", i, w)
+		}
+	}
+	findLine := func(needle string) string {
+		for _, l := range strings.Split(out, "\n") {
+			if strings.Contains(stripANSI([]byte(l)), needle) {
+				return l
+			}
+		}
+		t.Fatalf("line %q not found:\n%s", needle, plain)
+		return ""
+	}
+	addLine, delLine := findLine("+new line"), findLine("-old line")
+	bgOf := func(l string) string {
+		i := strings.Index(l, "48;5;")
+		if i < 0 || i+8 > len(l) {
+			return ""
+		}
+		return l[i : i+8]
+	}
+	if bgOf(addLine) == "" {
+		t.Fatalf("added line missing tint bg: %q", addLine)
+	}
+	if bgOf(delLine) == "" || bgOf(delLine) == bgOf(addLine) {
+		t.Fatalf("deleted line missing distinct tint bg: %q", delLine)
+	}
+	if l := findLine("@@"); !strings.Contains(l, "48;5;234") {
+		t.Fatalf("hunk line missing header tint bg 234: %q", l)
+	}
+}
+
+func TestDiffBodyStackedNarrow(t *testing.T) {
+	forceRenderer(t, true)
+	m := tableTestModel(2)
+	m.width, m.height = 80, 30
+	m.diffOpen = true
+	m.diffURL = "https://github.com/o/r/pull/6004"
+	m.diffResult = core.DiffResult{Patch: "+new line\n", Additions: 1, Files: 1}
+	m.resizeDiff()
+	out := m.renderBody(80, 28)
+	plain := stripANSI([]byte(out))
+	for _, want := range []string{"╭─ tree", "╭─ diff", "TITLE"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("stacked diff missing %q:\n%s", want, plain)
+		}
+	}
+	lines := strings.Split(out, "\n")
+	if len(lines) != 28 {
+		t.Fatalf("stacked diff lines = %d, want 28", len(lines))
+	}
+	for i, l := range lines {
+		if w := textWidth(l); w != 80 {
+			t.Fatalf("stacked diff line %d width = %d, want 80", i, w)
+		}
+	}
+}
+
 func TestOverlayBoxedAndTinyFallback(t *testing.T) {
 	m := Model{overlay: overlayConfirm, confirmKind: "untrack", confirmURL: "https://github.com/o/r/pull/1"}
 	out := m.renderOverlay(80, 20)

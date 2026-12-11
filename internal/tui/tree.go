@@ -150,18 +150,7 @@ func (m *Model) rebuildRows() {
 // ensureVisible scrolls the tree offset so the cursor row is in
 // the rendered window for the current body height.
 func (m *Model) ensureVisible() {
-	treeH, _ := m.layoutHeights()
-	if treeH < 1 {
-		treeH = 1
-	}
-	// First-view table: each row takes 2 lines (content + rule),
-	// so visible rows are fewer than treeH.
-	if m.inTableMode() {
-		treeH = tableRowsVisible(treeH)
-		if treeH < 1 {
-			treeH = 1
-		}
-	}
+	treeH := m.treeVisibleRows()
 	if m.cursor < m.offset {
 		m.offset = m.cursor
 	}
@@ -180,28 +169,107 @@ func (m *Model) ensureVisible() {
 	}
 }
 
-// layoutHeights returns (treeHeight, diffHeight) for the body
-// area below the header band and above the footer. When the diff
-// pane is closed diffHeight is 0 and the tree gets the whole body
-// (the detail pane shares/splits inside renderBody instead).
-func (m Model) layoutHeights() (int, int) {
+// treeVisibleRows is how many tree rows fit the current tree
+// pane: table rows take 2 lines (content + rule) below a
+// 2-line heading; bordered panes lose 2 more lines. Mirrors
+// the geometry renderBody actually uses in each mode.
+func (m Model) treeVisibleRows() int {
 	body := m.bodyHeight()
+	width := m.effectiveWidth()
+	atLeast1 := func(n int) int {
+		if n < 1 {
+			return 1
+		}
+		return n
+	}
+	if m.diffOpen {
+		treeH, _, wide, stacked := m.diffLayout()
+		if wide || stacked {
+			return atLeast1(tableRowsVisible(treeH))
+		}
+		return atLeast1(tableContentRowsVisible(treeH))
+	}
+	if m.detailOpen && m.overlay == overlayNone {
+		if width >= 90 {
+			treeOuterW := width * 55 / 100
+			if body >= 8 && treeOuterW-4 >= 10 && width-treeOuterW-1-4 >= 10 {
+				return atLeast1(tableRowsVisible(body))
+			}
+			return atLeast1(tableContentRowsVisible(body))
+		}
+		treeH, detailH := detailStackHeights(body)
+		if body >= 10 && width >= 10 && treeH-2 >= 3 && detailH-2 >= 3 {
+			return atLeast1(tableRowsVisible(treeH))
+		}
+		return atLeast1(tableContentRowsVisible(treeH))
+	}
+	return atLeast1(tableRowsVisible(body))
+}
+
+// layoutHeights returns (treeHeight, diffHeight) pane heights
+// for the body area. When the diff pane is closed diffHeight
+// is 0 and the tree gets the whole body (the detail pane
+// shares/splits inside renderBody instead).
+func (m Model) layoutHeights() (int, int) {
+	treeH, diffH, _, _ := m.diffLayout()
+	return treeH, diffH
+}
+
+// diffLayout is the single source of diff geometry: wide =
+// side-by-side bordered panes (both full body height),
+// stacked = narrow bordered stacked panes, otherwise the
+// plain stacked fallback with tree on top, diff below (2/3).
+// renderBody and resizeDiff both derive from this.
+func (m Model) diffLayout() (treeH, diffH int, wide, stacked bool) {
+	body := m.bodyHeight()
+	width := m.effectiveWidth()
 	if !m.diffOpen {
-		return body, 0
+		return body, 0, false, false
+	}
+	if width >= 90 && body >= 8 {
+		treeOuterW := width * 55 / 100
+		diffOuterW := width - treeOuterW - 1
+		if treeOuterW-4 >= 10 && diffOuterW-4 >= 10 {
+			return body, body, true, false
+		}
+	}
+	if body >= 10 && width >= 10 {
+		th, dh := detailStackHeights(body)
+		if th-2 >= 3 && dh-2 >= 3 {
+			return th, dh, false, true
+		}
 	}
 	if body < 4 {
-		return 1, body - 1
+		return 1, body - 1, false, false
 	}
-	diffH := body * 2 / 3
+	diffH = body * 2 / 3
 	if diffH < 3 {
 		diffH = 3
 	}
-	treeH := body - diffH
+	treeH = body - diffH
 	if treeH < 1 {
 		treeH = 1
 		diffH = body - 1
 	}
-	return treeH, diffH
+	return treeH, diffH, false, false
+}
+
+// detailStackHeights splits body height for narrow stacked
+// panes: tree on top, detail/diff below.
+func detailStackHeights(bodyH int) (topH, bottomH int) {
+	topH = bodyH / 2
+	if topH < 1 {
+		topH = 1
+	}
+	bottomH = bodyH - topH
+	if bottomH < 1 {
+		bottomH = 1
+		topH = bodyH - 1
+		if topH < 1 {
+			topH = 1
+		}
+	}
+	return topH, bottomH
 }
 
 func (m Model) headerLineCount() int {
@@ -282,6 +350,10 @@ var (
 	selBg       = lipgloss.AdaptiveColor{Light: "252", Dark: "236"}
 	groupBg     = lipgloss.AdaptiveColor{Light: "254", Dark: "238"}
 	titleFg     = lipgloss.AdaptiveColor{Light: "16", Dark: "15"}
+	diffAddFg   = lipgloss.AdaptiveColor{Light: "#1a7f37", Dark: "#3fb950"}
+	diffAddBg   = lipgloss.AdaptiveColor{Light: "#e6ffec", Dark: "#12261e"}
+	diffDelFg   = lipgloss.AdaptiveColor{Light: "#d1242f", Dark: "#f85149"}
+	diffDelBg   = lipgloss.AdaptiveColor{Light: "#ffebe9", Dark: "#2d1b1e"}
 	headerBg    = lipgloss.AdaptiveColor{Light: "255", Dark: "234"}
 	accentColor = lipgloss.AdaptiveColor{Light: "25", Dark: "75"}
 )
@@ -763,10 +835,16 @@ func (m Model) inTableMode() bool {
 	return !m.detailOpen && !m.diffOpen && m.overlay == overlayNone
 }
 
-// tableRowsVisible: pane height minus border (2) and heading
-// (2), at 2 lines per row (content + rule).
+// tableRowsVisible: outer pane height minus border (2) and
+// heading (2), at 2 lines per row (content + rule).
 func tableRowsVisible(height int) int {
-	n := (height - 4) / 2
+	return tableContentRowsVisible(height - 2)
+}
+
+// tableContentRowsVisible: content height minus heading (2),
+// at 2 lines per row.
+func tableContentRowsVisible(contentH int) int {
+	n := (contentH - 2) / 2
 	if n < 0 {
 		return 0
 	}
@@ -980,7 +1058,24 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 	return strings.Join(parts, sep)
 }
 
+// renderTreeTable is the first-view table: table content in
+// the bordered "prs" pane. Split panes embed the content
+// directly (renderTreeTableContent) in their own border.
 func (m Model) renderTreeTable(width, height int) string {
+	avail := width - 4 // borderedPane border + padding
+	if avail < 1 {
+		avail = 1
+	}
+	innerH := height - 2
+	if innerH < 1 {
+		innerH = 1
+	}
+	return borderedPane("prs", m.renderTreeTableContent(avail, innerH), width, height)
+}
+
+// renderTreeTableContent renders heading + rows + rules at the
+// given content width/height, without an outer border.
+func (m Model) renderTreeTableContent(width, height int) string {
 	if height < 1 {
 		height = 1
 	}
@@ -993,12 +1088,9 @@ func (m Model) renderTreeTable(width, height int) string {
 	if len(m.rows) == 0 {
 		return dimStyle.Render("(no PRs tracked)")
 	}
-	avail := width - 4 // borderedPane border + padding
-	if avail < 1 {
-		avail = 1
-	}
+	avail := width
 	cols := tableCols(avail)
-	rowsVis := tableRowsVisible(height)
+	rowsVis := tableContentRowsVisible(height)
 	if rowsVis < 1 {
 		rowsVis = 1
 	}
@@ -1040,7 +1132,7 @@ func (m Model) renderTreeTable(width, height int) string {
 		}
 		lines = append(lines, line, rowRule)
 	}
-	return borderedPane("prs", strings.Join(lines, "\n"), width, height)
+	return strings.Join(lines, "\n")
 }
 
 func padTo(s string, width int) string {

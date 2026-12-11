@@ -1072,12 +1072,8 @@ func (m Model) toggleCollapse(k collapseKey) (tea.Model, tea.Cmd) {
 // resizeDiff sizes the diff viewport to the current diff pane
 // geometry (see layoutHeights).
 func (m *Model) resizeDiff() {
-	_, diffH := m.layoutHeights()
-	vpH := diffH - 1 // header line
-	if vpH < 1 {
-		vpH = 1
-	}
-	m.diffVP.Width = m.effectiveWidth()
+	vpW, vpH := m.diffViewportSize()
+	m.diffVP.Width = vpW
 	m.diffVP.Height = vpH
 }
 

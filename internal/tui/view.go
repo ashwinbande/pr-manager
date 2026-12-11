@@ -178,9 +178,7 @@ func (m Model) renderBody(width, bodyH int) string {
 		return m.renderOverlay(width, bodyH)
 	}
 	if m.diffOpen {
-		treeH, diffH := m.layoutHeights()
-		tree := m.renderTree(width, treeH)
-		return tree + "\n" + m.renderDiff(width, diffH)
+		return m.renderDiffBody(width, bodyH)
 	}
 	if m.detailOpen {
 		if width >= 90 {
@@ -193,7 +191,7 @@ func (m Model) renderBody(width, bodyH int) string {
 				treeInnerW, detailInnerW := treeOuterW-4, detailOuterW-4
 				if treeInnerW >= 10 && detailInnerW >= 10 {
 					innerH := bodyH - 2
-					left := borderedPane("tree", m.renderTree(treeInnerW, innerH), treeOuterW, bodyH)
+					left := borderedPane("tree", m.renderTreeTableContent(treeInnerW, innerH), treeOuterW, bodyH)
 					right := borderedPane("detail", m.renderDetail(detailInnerW, innerH), detailOuterW, bodyH)
 					return joinSideBySide(left, right)
 				}
@@ -204,36 +202,26 @@ func (m Model) renderBody(width, bodyH int) string {
 				detailW = 10
 				treeW = width - detailW - 3
 			}
-			tree := m.renderTree(treeW, bodyH)
+			tree := m.renderTreeTableContent(treeW, bodyH)
 			detail := m.renderDetail(detailW, bodyH)
 			return lipgloss.JoinHorizontal(lipgloss.Top, tree, dimStyle.Render(" │ "), detail)
 		}
 		// Narrow terminal: stack bordered panes below each other
-		// when height allows, else plain stacked panes.
-		treeH := bodyH / 2
-		if treeH < 1 {
-			treeH = 1
-		}
-		detailH := bodyH - treeH
-		if detailH < 1 {
-			detailH = 1
-			treeH = bodyH - 1
-			if treeH < 1 {
-				treeH = 1
-			}
-		}
+		// when height allows, else plain stacked panes. The tree
+		// pane keeps the table content in both cases.
+		treeH, detailH := detailStackHeights(bodyH)
 		if bodyH >= 10 && width >= 10 {
 			innerW := width - 4
 			if treeH-2 >= 3 && detailH-2 >= 3 {
-				top := borderedPane("tree", m.renderTree(innerW, treeH-2), width, treeH)
+				top := borderedPane("tree", m.renderTreeTableContent(innerW, treeH-2), width, treeH)
 				bottom := borderedPane("detail", m.renderDetail(innerW, detailH-2), width, detailH)
 				return top + "\n" + bottom
 			}
 		}
-		return m.renderTree(width, treeH) + "\n" + m.renderDetail(width, detailH)
+		return m.renderTreeTableContent(width, treeH) + "\n" + m.renderDetail(width, detailH)
 	}
 	// First view: full-grid table (headings, merged grey group
-	// rows). Split panes above keep the plain tree rows.
+	// rows) in its own bordered pane.
 	return m.renderTreeTable(width, bodyH)
 }
 
@@ -294,6 +282,86 @@ func joinSideBySide(a, b string) string {
 	return strings.Join(out, "\n")
 }
 
+// renderDiffBody lays out the diff view like the detail view:
+// side-by-side bordered tree/diff panes on wide terminals,
+// stacked bordered panes on narrow ones, plain stacked
+// fallback on tiny terminals. Geometry comes from diffLayout.
+func (m Model) renderDiffBody(width, bodyH int) string {
+	treeH, diffH, wide, stacked := m.diffLayout()
+	if wide {
+		treeOuterW := width * 55 / 100
+		diffOuterW := width - treeOuterW - 1
+		innerH := bodyH - 2
+		left := borderedPane("tree", m.renderTreeTableContent(treeOuterW-4, innerH), treeOuterW, bodyH)
+		right := borderedPane("diff", m.renderDiff(diffOuterW-4, innerH), diffOuterW, bodyH)
+		return joinSideBySide(left, right)
+	}
+	if stacked {
+		innerW := width - 4
+		top := borderedPane("tree", m.renderTreeTableContent(innerW, treeH-2), width, treeH)
+		bottom := borderedPane("diff", m.renderDiff(innerW, diffH-2), width, diffH)
+		return top + "\n" + bottom
+	}
+	return m.renderTreeTableContent(width, treeH) + "\n" + m.renderDiff(width, diffH)
+}
+
+// diffViewportSize returns the diff viewport (width, height)
+// for the current layout: pane inner width, minus border (2)
+// and the diff heading line (1) in bordered modes.
+func (m Model) diffViewportSize() (int, int) {
+	width := m.effectiveWidth()
+	_, diffH, wide, stacked := m.diffLayout()
+	atLeast1 := func(n int) int {
+		if n < 1 {
+			return 1
+		}
+		return n
+	}
+	if wide {
+		treeOuterW := width * 55 / 100
+		diffOuterW := width - treeOuterW - 1
+		return atLeast1(diffOuterW - 4), atLeast1(diffH - 3)
+	}
+	if stacked {
+		return atLeast1(width - 4), atLeast1(diffH - 3)
+	}
+	return width, atLeast1(diffH - 1)
+}
+
+// colorDiffLine colours one patch line GitHub-style (dark
+// mode shape): + green text on dark-green tint, - red on
+// dark-red (pale tints on light terminals), @@ accent, file
+// headers bold. Tint spans the full pane width. Text is
+// unchanged.
+func colorDiffLine(line string, width int) string {
+	if width < 1 {
+		width = 1
+	}
+	line = fitWidth(line, width)
+	padded := padTo(line, width)
+	switch {
+	case strings.HasPrefix(line, "@@"):
+		st := lipgloss.NewStyle().Foreground(accentColor).Background(headerBg)
+		return st.Render(padded)
+	case strings.HasPrefix(line, "+++"):
+		st := lipgloss.NewStyle().Foreground(diffAddFg).Background(diffAddBg).Bold(true)
+		return st.Render(padded)
+	case strings.HasPrefix(line, "---"):
+		st := lipgloss.NewStyle().Foreground(diffDelFg).Background(diffDelBg).Bold(true)
+		return st.Render(padded)
+	case strings.HasPrefix(line, "+"):
+		st := lipgloss.NewStyle().Foreground(diffAddFg).Background(diffAddBg)
+		return st.Render(padded)
+	case strings.HasPrefix(line, "-"):
+		st := lipgloss.NewStyle().Foreground(diffDelFg).Background(diffDelBg)
+		return st.Render(padded)
+	case strings.HasPrefix(line, "diff "):
+		return lipgloss.NewStyle().Foreground(titleFg).Bold(true).Render(line)
+	default:
+		return line
+	}
+}
+
 func (m Model) renderDiff(width, height int) string {
 	if height < 1 {
 		height = 1
@@ -324,6 +392,9 @@ func (m Model) renderDiff(width, height int) string {
 	}
 	if m.diffErr != "" && m.diffResult.Patch == "" {
 		vpLines = []string{"diff error: " + m.diffErr}
+	}
+	for i := range vpLines {
+		vpLines[i] = colorDiffLine(vpLines[i], width)
 	}
 	return head + "\n" + strings.Join(vpLines, "\n")
 }
