@@ -16,6 +16,7 @@ func TestCompletionShells(t *testing.T) {
 			"pr-manager", "feature", "pr", "daemon", "config", "hooks",
 			"doctor", "completion", "archive", "untrack", "snooze",
 			"json", "config-dir", "yes", "override-stack",
+			"commands", "skills", "agent", "setup", "search",
 		} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("completion %s output missing %q:\n%s", shell, want, stdout)
@@ -23,7 +24,7 @@ func TestCompletionShells(t *testing.T) {
 		}
 		if shell != "fish" {
 			// bash/zsh spell flags with dashes; fish uses `complete -l <name>`.
-			for _, want := range []string{"--json", "--config-dir", "--yes", "--override-stack"} {
+			for _, want := range []string{"--json", "--config-dir", "--yes", "--override-stack", "--dir", "--file", "--dry-run", "--force"} {
 				if !strings.Contains(stdout, want) {
 					t.Errorf("completion %s output missing %q", shell, want)
 				}

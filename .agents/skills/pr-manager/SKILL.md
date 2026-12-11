@@ -1,0 +1,115 @@
+---
+name: pr-manager
+description: Use the pr-manager CLI safely from an agent: discover commands with --json, resolve config and PRREFs, check freshness, and honour exit codes and owner-confirmation rules.
+---
+
+# Using pr-manager safely
+
+pr-manager is a local CLI/TUI for tracking the owner's stacked PRs (features >
+repos > PRs, with manual flags GitHub cannot know). All GitHub access rides the
+owner's existing `gh` login; the tool stores no tokens and runs no server.
+There is deliberately no MCP server: the CLI plus `--json` is the agent
+interface.
+
+## Hard safety rules
+
+- Never run github-write commands (`pr approve`, `pr comment`, `pr merge`,
+  `pr re-request`) or `hooks test --execute` unless the owner explicitly asked
+  for that specific action on that specific PR in the current conversation.
+- `--yes` and `--override-stack` only on explicit owner confirmation for that
+  specific action on that specific PR — never add them on your own initiative.
+- Explore/read freely, ask before outside changes. Reads (`pr list`,
+  `pr show`, `feature list/show`, `daemon status`, `doctor`, `hooks list/log`,
+  `commands`, `skills list/search/read`) and local tracking writes the owner
+  asked for are fine; anything that posts to GitHub or executes hooks needs the
+  explicit owner ask above.
+
+## Discover before you drive
+
+- Always pass `--json` for machine work. Success prints
+  `{"schema_version": 1, "ok": true, "data": ...}` to stdout; errors print
+  `{"schema_version": 1, "ok": false, "error": {"code", "message", "hint"}}`
+  to stderr with a non-zero exit. Text mode mirrors the same fields.
+- Discover the surface from the tool itself, never from memory:
+  `pr-manager commands --json` lists every command path with its description,
+  positional arguments as parsed, every flag with whether it takes a value,
+  its effect (`group`/`read`/`local-write`/`github-write`/`local-action`),
+  and whether it is confirm-gated (`requires_yes`). `pr-manager <cmd> --help`
+  gives the same command's usage in text.
+- Errors carry a `hint` naming the next command to run. Follow the hint
+  instead of guessing (for example `daemon status`, `doctor`, `skills list`,
+  a `--help` line, or re-running with `--yes` after owner confirmation).
+
+## Config dir resolution
+
+State lives in one config dir (`config.yaml`, `tracking.yaml`, daemon-owned
+`state.yaml`, `actions.log`): explicit `--config-dir <path>` beats
+`$PR_MANAGER_CONFIG_DIR`, which beats `~/.config/pr-manager`. A leading `~/`
+in an explicit or env value expands to `$HOME`. Confirm what you resolved
+with `pr-manager config path --json` before touching a non-default dir.
+Never hand-edit `state.yaml` (the daemon is its only writer; snapshots are
+labelled stale instead of invented). `config.yaml` and `tracking.yaml` are
+hand-editable YAML, but prefer the CLI so locks and repo auto-append apply.
+
+## PRREF forms (as actually resolved)
+
+PRREFs resolve against tracking only, never live GitHub search, in these
+forms: a full URL `https://github.com/<owner>/<repo>/pull/<number>`;
+`<owner>/<repo>#<number>`; or a bare `<number>` only together with
+`--repo <owner>/<repo>`. A bare number without `--repo` is rejected.
+Ambiguous or unknown references exit 2 with the candidate list in the
+message — pick a candidate from the error or check
+`pr-manager pr list --json`; do not guess a number.
+
+## Freshness is part of the answer
+
+`pr list`/`pr show` (and additively `feature list/show --json`) always carry
+a `freshness` block: `generated_at`, `poll_error`, `poll_interval_seconds`,
+and `stale` (true when a poll error is recorded, nothing has ever polled
+successfully, or `generated_at` is older than 3x the poll interval).
+Pass `--require-fresh` on `pr list`/`pr show` for machine reads that assert
+current state: exit 5 means stale. On exit 5, check
+`pr-manager daemon status --json` and `pr-manager doctor --json` — never
+present stale state as current, and never merge on stale.
+
+## Derived statuses (SPEC section 7.1, first match wins)
+
+`merged`, `closed`, `draft`, `conflict`, `ci_failed`, `changes_requested`,
+`ci_pending`, `ready_to_merge` (approved, CI green/none, no conflict, zero
+unresolved threads, not stack-blocked, not draft), `approved` (approved but
+`ready_to_merge` not met), `awaiting_review`, `self_review`. Reads add
+`unknown` for a tracked PR with no snapshot yet (never fabricated: empty
+title, `snapshot_present: false`). Badges/fields alongside the primary
+status carry unresolved-thread count, `blocked_by`/`blocking_prs`,
+manual-flag timestamps, and waiting/snooze state — read `pr show --json`
+for the derivation inputs instead of inferring from the badge alone.
+
+## Exit codes (SPEC section 10.5)
+
+- `0` success, including idempotent no-ops (`data.noop: true` in JSON).
+- `1` `already_exists` — only `skills add` without `--force` on an existing
+  skill file; re-run with `--force` after owner confirmation.
+- `2` usage/config/validation error (unknown command, bad PRREF, bad flags).
+- `3` GitHub/`gh` failure (auth, network, API).
+- `4` blocked by a safeguard — machine codes `ci_not_green`, `conflicting`,
+  `unresolved_threads` (merge hard blocks, never overridable),
+  `stack_blocked` (needs owner-confirmed `--override-stack`), or
+  `confirmation_required` (confirm-gated op without `--yes`; the hint names
+  the flag — pass it only on explicit owner confirmation).
+- `5` daemon stale, only when `--require-fresh` is passed and freshness is
+  stale (output is still printed, labelled stale).
+
+Confirm-gated operations are exactly `pr merge`, `pr untrack`, and
+`feature archive` (SPEC section 10.6): non-interactive runs never prompt,
+so without `--yes` they exit 4. `pr approve`/`pr comment`/`pr re-request`
+are not confirm-gated, but the hard safety rules above still apply to them.
+
+## Triage order when something looks wrong
+
+1. `pr-manager doctor --json` — gh presence/auth, config validity, plist PATH.
+2. `pr-manager daemon status --json` — loaded?, PID, last poll / `poll_error`.
+3. `pr-manager hooks log --json` — what hooks actually ran (`actions.log`).
+
+Start there before editing YAML or re-running writes: doctor failures exit
+2/3 by class, a stale daemon explains exit 5, and the action log is the
+audit trail for hook executions.

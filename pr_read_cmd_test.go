@@ -518,8 +518,10 @@ func TestPRReadFreshnessRequireFreshExit5(t *testing.T) {
 	if fresh := dataMap(t, env)["freshness"].(map[string]any); fresh["stale"] != true {
 		t.Fatalf("require-fresh freshness = %v, want stale true", fresh)
 	}
-	if stderr != "" {
-		t.Errorf("require-fresh stderr = %q, want empty (output, not error envelope)", stderr)
+	// Task 16 hint audit: stdout stays the success envelope, but stderr
+	// names the concrete next command for the stale (exit 5) read.
+	if !strings.Contains(stderr, "hint:") || !strings.Contains(stderr, "daemon status") {
+		t.Errorf("require-fresh stderr = %q, want a hint naming 'daemon status'", stderr)
 	}
 	code, stdout, _ = runPinned(argsFor(dir, "pr", "show", "delightiq/diq-backend#7002", "--require-fresh")...)
 	if code != 5 || !strings.Contains(stdout, "daemon stale") {

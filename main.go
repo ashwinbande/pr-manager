@@ -29,6 +29,9 @@ Commands:
   hooks       Inspect hooks: list, test, log
   daemon      Background poll loop: run, install, uninstall, restart, status
   completion  Print shell completion: bash, zsh, fish
+  commands    Print the machine-readable command catalog (see --json)
+  skills      Built-in agent skills: list, search, read, add
+  agent       Install agent snippet: setup
 
 Global flags (all commands): --config-dir <path>, --json, --yes
 With no command, pr-manager launches the TUI (SPEC section 9).
@@ -81,6 +84,12 @@ func runWithClock(args []string, stdout, stderr io.Writer, nowFn func() time.Tim
 		return c.cmdDaemon(rest[1:])
 	case "completion":
 		return c.cmdCompletion(rest[1:])
+	case "commands":
+		return c.cmdCommands(rest[1:])
+	case "skills":
+		return c.cmdSkills(rest[1:])
+	case "agent":
+		return c.cmdAgent(rest[1:])
 	default:
 		return c.fail("usage_error", fmt.Sprintf("unknown command %q", rest[0]), "Run 'pr-manager --help' for usage")
 	}

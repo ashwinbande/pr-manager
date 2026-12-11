@@ -1,0 +1,13 @@
+<!-- pr-manager:agent-setup:start -->
+
+## PR Manager (pr-manager CLI)
+
+Local CLI/TUI for tracking stacked PRs per feature+repo, via the owner's `gh` login and owner-configured hooks (no server, deliberately no MCP server — CLI+JSON is the interface).
+
+- Run `pr-manager commands --json` to discover commands, flags, arguments, effects, and confirm-gating before using a command.
+- Run `pr-manager skills read pr-manager` before first nontrivial use; `pr-manager skills list --json` lists the built-in guides.
+- Always pass `--json` for machine reads, plus `--require-fresh` where supported; treat exit 5 as stale — check `pr-manager daemon status` / `pr-manager doctor` and never present stale state as current.
+- NEVER run `pr-manager pr approve`, `pr comment`, `pr merge`, or `pr re-request`, or `hooks test --execute`, without the owner explicitly asking for that action on that PR in the current conversation. `--yes`/`--override-stack` only on explicit owner confirmation. Explore/read freely; ask before outside changes.
+- Errors carry a `hint` naming the next command to run; follow it instead of guessing.
+
+<!-- pr-manager:agent-setup:end -->

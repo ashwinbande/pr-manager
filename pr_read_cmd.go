@@ -56,9 +56,17 @@ func (c *cli) cmdPRList(args []string) int {
 		}
 	}
 	if requireFresh && view.Freshness.Stale {
+		c.printStaleHint()
 		return 5
 	}
 	return 0
+}
+
+// printStaleHint names the concrete next command for exit-5 stale reads
+// (Task 16 error-hint audit). It goes to stderr so stdout JSON stays
+// parseable; the exit code and labelled output are unchanged.
+func (c *cli) printStaleHint() {
+	fmt.Fprintln(c.stderr, "hint: daemon state is stale; run 'pr-manager daemon status' (and 'pr-manager doctor' if needed) — do not present this data as current")
 }
 
 func (c *cli) cmdPRShow(args []string) int {
@@ -92,6 +100,7 @@ func (c *cli) cmdPRShow(args []string) int {
 		}
 	}
 	if requireFresh && view.Freshness.Stale {
+		c.printStaleHint()
 		return 5
 	}
 	return 0

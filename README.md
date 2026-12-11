@@ -155,11 +155,71 @@ Events: `review_approved`, `review_changes_requested`,
 `config init|validate|path`, `doctor`, `feature create|list|show|archive|unarchive`,
 `pr list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|open|diff|re-request|approve|comment|merge`,
 `hooks list|test|log`, `daemon run|install|uninstall|restart|status`,
-`completion bash|zsh|fish`.
+`completion bash|zsh|fish`, `commands`, `skills list|search|read|add`,
+`agent setup`.
 Every command supports `--json` (envelope above) with stable exit codes
 (0 ok · 2 usage/config · 3 `gh` failure · 4 safeguard-blocked ·
 5 stale when `--require-fresh` is passed), so agents and scripts can
 drive the whole tool non-interactively.
+
+## Setup for agents
+
+Agents only use this CLI if told to. The setup surface (modelled on
+PostHog's `hog` "Setup for agents" docs, adapted for a local-only tool)
+tells them it exists, lets them discover every command, and gives them
+step-by-step guides on demand:
+
+```sh
+./pr-manager agent setup                 # installs the snippet into ./AGENTS.md
+./pr-manager agent setup --file CLAUDE.md --dry-run   # preview; writes nothing
+./pr-manager commands --json             # discover commands/flags/effects/exit codes
+./pr-manager skills list --json          # the built-in guides (name + description)
+./pr-manager skills read pr-manager      # read one guide in full before using the CLI
+./pr-manager skills add pr-manager       # copy a guide into the folder your agent reads
+./pr-manager skills add stacked-pr-review
+```
+
+`agent setup` maintains one marked block
+(`<!-- pr-manager:agent-setup:start -->` … `<!-- pr-manager:agent-setup:end -->`):
+it creates `./AGENTS.md` (or `--file <path>` — e.g. `CLAUDE.md`) when missing,
+appends the block (one blank line separator, existing bytes preserved) when
+there is none, replaces the block in place when there is one, and reports
+`unchanged` without rewriting when the block is already current. Malformed
+markers are an error and leave the file untouched. `--dry-run` prints the
+target path, action (`create|update|append`), and block, and writes nothing.
+
+`commands --json` is the discovery contract: every command path (including
+the root no-args TUI launch) with its description, positional arguments as
+parsed, every flag with whether it takes a value, its effect
+(`group`/`read`/`local-write`/`github-write`/`local-action`), and whether it
+gates on confirmation (`requires_yes`: only `pr merge`, `pr untrack`,
+`feature archive`) — plus the global flags and exit codes, in the usual
+`schema_version: 1` envelope. It is generated from the same command table
+as shell completion, so the two cannot drift.
+
+`skills` ships two embedded guides (no network, no repo checkout needed):
+`pr-manager` (using the CLI safely: `--json` always, config-dir resolution,
+PRREF forms, `--require-fresh`/exit 5, derived statuses, exit codes,
+doctor → daemon status → hooks log triage) and `stacked-pr-review` (the
+owner's workflow end to end: create → add → stack order → self-reviewed →
+team-asked/snooze clock → status → merge preflight). `skills search <kws…>`
+requires ALL keywords to match (no keywords: exit 2; zero hits: empty list,
+exit 0). `skills add` writes `<skills-root>/<name>/SKILL.md` — default root
+is `.claude/skills` when `./.claude` exists, else `.agents/skills` (override
+with `--dir`); an existing file is `already_exists` (exit 1) unless `--force`.
+
+Safety rules (in the snippet and both skills): never run the
+github-write commands (`pr approve`, `pr comment`, `pr merge`,
+`pr re-request`) or `hooks test --execute` unless the owner explicitly asked
+for that specific action on that specific PR in the current conversation;
+`--yes`/`--override-stack` only on explicit owner confirmation; explore/read
+freely, ask before outside changes. Errors carry a `hint` naming the next
+command — agents should follow it instead of guessing.
+
+Deliberately **no MCP server**: unlike `hog`, pr-manager does not offer an
+MCP interface — CLI+JSON is the agent interface (the snippet, the
+`commands` catalog, and the skills are the whole setup), and GitHub access
+rides your existing `gh` login, so there is no auth/scopes/OIDC to configure.
 
 ## Budgets (measured on the owner's Mac, 2026-12-11)
 

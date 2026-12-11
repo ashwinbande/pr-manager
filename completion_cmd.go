@@ -15,9 +15,13 @@ import (
 // command that does not parse it.
 
 type completionNode struct {
-	path  string   // space-separated command path; "" is the root
-	words []string // subcommand words offered at this path
-	flags []string // flags offered at this path (principal + common globals)
+	path        string   // space-separated command path; "" is the root
+	words       []string // subcommand words offered at this path
+	flags       []string // flags offered at this path (principal + common globals)
+	desc        string   // one-line description (Task 16 `commands` catalog)
+	args        string   // positional arguments as actually parsed ("" = none)
+	effect      string   // group|read|local-write|github-write|local-action
+	requiresYes bool     // parsing actually gates on --yes/interactive confirm
 }
 
 var completionGlobalFlags = []string{"--config-dir", "--json", "--help"}
@@ -35,50 +39,284 @@ func withGlobals(extra ...string) []string {
 }
 
 var completionSpec = []completionNode{
-	{path: "", words: []string{"feature", "pr", "daemon", "config", "hooks", "doctor", "completion", "version", "help"},
-		flags: []string{"--help", "--version", "--config-dir", "--json", "--yes"}},
-	{path: "feature", words: []string{"create", "list", "show", "archive", "unarchive"}, flags: withGlobals()},
-	{path: "feature create", flags: withGlobals("--add")},
-	{path: "feature list", flags: withGlobals("--archived")},
-	{path: "feature show", flags: withGlobals()},
-	{path: "feature archive", flags: withGlobals("--yes")},
-	{path: "feature unarchive", flags: withGlobals()},
-	{path: "pr", words: []string{"list", "show", "add", "untrack", "move-feature", "stack", "mark", "snooze", "unsnooze", "open", "diff", "re-request", "approve", "comment", "merge"}, flags: withGlobals()},
-	{path: "pr list", flags: withGlobals("--feature", "--repo", "--status", "--open-only", "--require-fresh")},
-	{path: "pr show", flags: withGlobals("--repo", "--require-fresh")},
-	{path: "pr add", flags: withGlobals("--feature")},
-	{path: "pr untrack", flags: withGlobals("--repo", "--yes")},
-	{path: "pr move-feature", flags: withGlobals("--feature", "--repo")},
-	{path: "pr stack", flags: withGlobals("--repo")},
-	{path: "pr mark", words: []string{"self-reviewed", "team-asked"}, flags: withGlobals("--repo")},
-	{path: "pr mark self-reviewed", flags: withGlobals("--repo", "--unset")},
-	{path: "pr mark team-asked", flags: withGlobals("--repo")},
-	{path: "pr snooze", flags: withGlobals("--repo", "--for", "--until")},
-	{path: "pr unsnooze", flags: withGlobals("--repo")},
-	{path: "pr open", flags: withGlobals("--repo")},
-	{path: "pr diff", flags: withGlobals("--repo")},
-	{path: "pr re-request", flags: withGlobals("--repo")},
-	{path: "pr approve", flags: withGlobals("--repo", "--body", "--body-file")},
-	{path: "pr comment", flags: withGlobals("--repo", "--body", "--body-file")},
-	{path: "pr merge", flags: withGlobals("--repo", "--method", "--delete-branch", "--yes", "--override-stack")},
-	{path: "daemon", words: []string{"run", "install", "uninstall", "restart", "status"}, flags: withGlobals()},
-	{path: "daemon run", flags: withGlobals()},
-	{path: "daemon install", flags: withGlobals()},
-	{path: "daemon uninstall", flags: withGlobals()},
-	{path: "daemon restart", flags: withGlobals()},
-	{path: "daemon status", flags: withGlobals()},
-	{path: "config", words: []string{"init", "validate", "path"}, flags: withGlobals()},
-	{path: "config init", flags: withGlobals("--force")},
-	{path: "config validate", flags: withGlobals("--strict")},
-	{path: "config path", flags: withGlobals()},
-	{path: "hooks", words: []string{"list", "test", "log"}, flags: withGlobals()},
-	{path: "hooks list", flags: withGlobals()},
-	{path: "hooks test", flags: withGlobals("--pr", "--repo", "--execute")},
-	{path: "hooks log", flags: withGlobals("--pr", "--repo", "--tail")},
-	{path: "doctor", flags: withGlobals()},
-	{path: "completion", words: []string{"bash", "zsh", "fish"}, flags: []string{"--help"}},
-	{path: "version", flags: []string{"--help"}},
-	{path: "help", flags: []string{"--help"}},
+	{path: "", words: []string{"feature", "pr", "daemon", "config", "hooks", "doctor", "completion", "commands", "skills", "agent", "version", "help"},
+		flags: []string{"--help", "--version", "--config-dir", "--json", "--yes"},
+		desc:  "No subcommand launches the TUI; with a subcommand, dispatch it", args: "", effect: "local-action"},
+	{path: "feature", words: []string{"create", "list", "show", "archive", "unarchive"}, flags: withGlobals(),
+		desc: "Manage features", effect: "group"},
+	{path: "feature create", flags: withGlobals("--add"),
+		desc: "Create a feature, optionally adding PR URLs atomically (--add, repeatable)", args: "<name>", effect: "local-write"},
+	{path: "feature list", flags: withGlobals("--archived"),
+		desc: "List features (archived only with --archived)", effect: "read"},
+	{path: "feature show", flags: withGlobals(),
+		desc: "Show a feature and its tracked PRs", args: "<name>", effect: "read"},
+	{path: "feature archive", flags: withGlobals("--yes"),
+		desc: "Archive a feature (confirm-gated)", args: "<name>", effect: "local-write", requiresYes: true},
+	{path: "feature unarchive", flags: withGlobals(),
+		desc: "Unarchive a feature", args: "<name>", effect: "local-write"},
+	{path: "pr", words: []string{"list", "show", "add", "untrack", "move-feature", "stack", "mark", "snooze", "unsnooze", "open", "diff", "re-request", "approve", "comment", "merge"}, flags: withGlobals(),
+		desc: "Track and act on PRs", effect: "group"},
+	{path: "pr list", flags: withGlobals("--feature", "--repo", "--status", "--open-only", "--require-fresh"),
+		desc: "List tracked PRs as a Feature > Repo > PR tree; --require-fresh exits 5 when stale", effect: "read"},
+	{path: "pr show", flags: withGlobals("--repo", "--require-fresh"),
+		desc: "Show one tracked PR in full detail; --require-fresh exits 5 when stale", args: "<PRREF>", effect: "read"},
+	{path: "pr add", flags: withGlobals("--feature"),
+		desc: "Add PR URL(s) to a feature atomically (all validate or none is added)", args: "<url>...", effect: "local-write"},
+	{path: "pr untrack", flags: withGlobals("--repo", "--yes"),
+		desc: "Stop tracking a PR (confirm-gated; GitHub untouched)", args: "<PRREF>", effect: "local-write", requiresYes: true},
+	{path: "pr move-feature", flags: withGlobals("--feature", "--repo"),
+		desc: "Move a PR to another feature, preserving its manual flags", args: "<PRREF>", effect: "local-write"},
+	{path: "pr stack", flags: withGlobals("--repo"),
+		desc: "Set a PR's 1-based stack position within its feature+repo", args: "<PRREF> <position>", effect: "local-write"},
+	{path: "pr mark", words: []string{"self-reviewed", "team-asked"}, flags: withGlobals("--repo"),
+		desc: "Set manual flags GitHub cannot know", effect: "group"},
+	{path: "pr mark self-reviewed", flags: withGlobals("--repo", "--unset"),
+		desc: "Mark a PR self-reviewed, or clear it with --unset", args: "<PRREF>", effect: "local-write"},
+	{path: "pr mark team-asked", flags: withGlobals("--repo"),
+		desc: "Mark team asked now (sets team_asked_at; resets the reminder clock)", args: "<PRREF>", effect: "local-write"},
+	{path: "pr snooze", flags: withGlobals("--repo", "--for", "--until"),
+		desc: "Snooze reminders for a PR (--for <dur> or --until <RFC3339>; waiting time is preserved)", args: "<PRREF>", effect: "local-write"},
+	{path: "pr unsnooze", flags: withGlobals("--repo"),
+		desc: "Clear a PR's snooze", args: "<PRREF>", effect: "local-write"},
+	{path: "pr open", flags: withGlobals("--repo"),
+		desc: "Open the PR in the browser (gh pr view --web)", args: "<PRREF>", effect: "local-action"},
+	{path: "pr diff", flags: withGlobals("--repo"),
+		desc: "Print the PR diff (gh pr diff; raw patch in text, JSON counts+patch with --json)", args: "<PRREF>", effect: "local-action"},
+	{path: "pr re-request", flags: withGlobals("--repo"),
+		desc: "Re-request review from current reviewers, falling back to past reviewers", args: "<PRREF>", effect: "github-write"},
+	{path: "pr approve", flags: withGlobals("--repo", "--body", "--body-file"),
+		desc: "Approve the PR (gh pr review --approve; body optional, via temp --body-file)", args: "<PRREF>", effect: "github-write"},
+	{path: "pr comment", flags: withGlobals("--repo", "--body", "--body-file"),
+		desc: "Comment on the PR (gh pr review --comment; --body or --body-file required)", args: "<PRREF>", effect: "github-write"},
+	{path: "pr merge", flags: withGlobals("--repo", "--method", "--delete-branch", "--yes", "--override-stack"),
+		desc: "Merge the PR after live preflight (hard blocks never overridable; confirm-gated)", args: "<PRREF>", effect: "github-write", requiresYes: true},
+	{path: "daemon", words: []string{"run", "install", "uninstall", "restart", "status"}, flags: withGlobals(),
+		desc: "Background poll loop and launchd service", effect: "group"},
+	{path: "daemon run", flags: withGlobals(),
+		desc: "Run the foreground poll loop (SIGUSR1 polls now; single-instance via daemon.pid)", effect: "local-action"},
+	{path: "daemon install", flags: withGlobals(),
+		desc: "Write the launchd plist (capturing PATH) and load the daemon; idempotent", effect: "local-write"},
+	{path: "daemon uninstall", flags: withGlobals(),
+		desc: "Unload the launchd service and remove the plist (tolerant if absent)", effect: "local-write"},
+	{path: "daemon restart", flags: withGlobals(),
+		desc: "Restart the loaded daemon with launchctl kickstart -k", effect: "local-action"},
+	{path: "daemon status", flags: withGlobals(),
+		desc: "Report loaded state, PID, plist PATH, last poll/error, and next-poll estimate", effect: "read"},
+	{path: "config", words: []string{"init", "validate", "path"}, flags: withGlobals(),
+		desc: "Manage config.yaml", effect: "group"},
+	{path: "config init", flags: withGlobals("--force"),
+		desc: "Write starter config.yaml (hooks commented out; --force overwrites)", effect: "local-write"},
+	{path: "config validate", flags: withGlobals("--strict"),
+		desc: "Validate config.yaml (--strict makes unknown keys errors, exit 2)", effect: "read"},
+	{path: "config path", flags: withGlobals(),
+		desc: "Print the resolved config.yaml path", effect: "read"},
+	{path: "hooks", words: []string{"list", "test", "log"}, flags: withGlobals(),
+		desc: "Inspect owner-configured event hooks and the action log", effect: "group"},
+	{path: "hooks list", flags: withGlobals(),
+		desc: "List configured hook events and their commands in full", effect: "read"},
+	{path: "hooks test", flags: withGlobals("--pr", "--repo", "--execute"),
+		desc: "Render an event's hook commands for a PR; --execute runs them (requires owner ask)", args: "<event>", effect: "local-action"},
+	{path: "hooks log", flags: withGlobals("--pr", "--repo", "--tail"),
+		desc: "Print the last N actions.log entries (live file only, default tail 20)", effect: "read"},
+	{path: "doctor", flags: withGlobals(),
+		desc: "Check gh presence/auth, config validity, and the launchd plist PATH", effect: "read"},
+	{path: "completion", words: []string{"bash", "zsh", "fish"}, flags: []string{"--help"},
+		args: "<bash|zsh|fish>", desc: "Print a static shell completion script", effect: "read"},
+	{path: "commands", flags: withGlobals(),
+		desc: "Print the machine-readable catalog of every command, flag, effect, and exit code", effect: "read"},
+	{path: "skills", words: []string{"list", "search", "read", "add"}, flags: withGlobals(),
+		desc: "Built-in step-by-step agent skills (embedded; no MCP server)", effect: "group"},
+	{path: "skills list", flags: withGlobals(),
+		desc: "List built-in skills (name and description only; no content)", effect: "read"},
+	{path: "skills search", flags: withGlobals(),
+		desc: "Search skills by keywords (ALL must match; zero hits is an empty list, exit 0)", args: "<keyword>...", effect: "read"},
+	{path: "skills read", flags: withGlobals(),
+		desc: "Read one built-in skill in full", args: "<name>", effect: "read"},
+	{path: "skills add", flags: withGlobals("--dir", "--force"),
+		desc: "Copy a built-in skill to <skills-root>/<name>/SKILL.md (--force overwrites)", args: "<name>", effect: "local-write"},
+	{path: "agent", words: []string{"setup"}, flags: withGlobals(),
+		desc: "Install the agent-setup snippet into AGENTS.md/CLAUDE.md", effect: "group"},
+	{path: "agent setup", flags: withGlobals("--file", "--dry-run"),
+		desc: "Install/update the pr-manager block in ./AGENTS.md (or --file); idempotent, markers preserved", effect: "local-write"},
+	{path: "version", flags: []string{"--help"},
+		desc: "Show the pr-manager version", effect: "read"},
+	{path: "help", flags: []string{"--help"},
+		desc: "Show top-level usage help", effect: "read"},
+}
+
+// flagTakesValue is the single takes_value table for the `commands`
+// catalog (Task 16): every flag offered anywhere in completionSpec
+// appears here, accurate against the real parsers in cli.go
+// (splitGlobalFlags), tracking_cmd.go (parseCmdFlags), and each
+// command's parseBoolFlags call. A flag not listed takes no value.
+var flagTakesValue = map[string]bool{
+	"--add":            true,
+	"--archived":       false,
+	"--body":           true,
+	"--body-file":      true,
+	"--config-dir":     true,
+	"--delete-branch":  false,
+	"--dir":            true,
+	"--dry-run":        false,
+	"--execute":        false,
+	"--feature":        true,
+	"--file":           true,
+	"--for":            true,
+	"--force":          false,
+	"--help":           false,
+	"--json":           false,
+	"--method":         true,
+	"--open-only":      false,
+	"--override-stack": false,
+	"--pr":             true,
+	"--repo":           true,
+	"--require-fresh":  false,
+	"--status":         true,
+	"--strict":         false,
+	"--tail":           true,
+	"--unset":          false,
+	"--until":          true,
+	"--version":        false,
+	"--yes":            false,
+}
+
+// flagTakesValueFor reports whether flag (with leading dashes) takes a
+// separate/-inline value in the parsers. Unknown flags take no value.
+func flagTakesValueFor(flag string) bool {
+	return flagTakesValue[flag]
+}
+
+// --- `pr-manager commands` catalog (Task 16) -------------------------------
+
+type catalogFlag struct {
+	Name       string `json:"name"`
+	TakesValue bool   `json:"takes_value"`
+}
+
+type catalogCommand struct {
+	Path        string        `json:"path"`
+	Description string        `json:"description"`
+	Arguments   string        `json:"arguments"`
+	Flags       []catalogFlag `json:"flags"`
+	Effect      string        `json:"effect"`
+	RequiresYes bool          `json:"requires_yes"`
+}
+
+type catalogExitCode struct {
+	Code    int    `json:"code"`
+	Meaning string `json:"meaning"`
+}
+
+type commandsCatalogData struct {
+	Commands    []catalogCommand  `json:"commands"`
+	GlobalFlags []catalogFlag     `json:"global_flags"`
+	ExitCodes   []catalogExitCode `json:"exit_codes"`
+}
+
+// catalogGlobalFlags are the flags splitGlobalFlags/help handling accepts
+// on every command (SPEC section 10.2; --override-stack is parsed globally
+// but only honoured by `pr merge`).
+var catalogGlobalFlags = []catalogFlag{
+	{Name: "--json", TakesValue: false},
+	{Name: "--config-dir", TakesValue: true},
+	{Name: "--yes", TakesValue: false},
+	{Name: "--override-stack", TakesValue: false},
+	{Name: "--help", TakesValue: false},
+}
+
+// catalogExitCodes copies the SPEC section 10.5 meanings, plus exit 1
+// used only by `skills add` (already_exists without --force).
+var catalogExitCodes = []catalogExitCode{
+	{Code: 0, Meaning: "success (including idempotent no-ops)"},
+	{Code: 1, Meaning: "already_exists: skills add without --force on an existing file"},
+	{Code: 2, Meaning: "usage/config/validation error"},
+	{Code: 3, Meaning: "GitHub/gh failure (auth, network, API)"},
+	{Code: 4, Meaning: "blocked by safeguard (ci_not_green, conflicting, unresolved_threads, stack_blocked, confirmation_required)"},
+	{Code: 5, Meaning: "daemon stale (--require-fresh on pr list/show when freshness.stale is true)"},
+}
+
+// buildCommandsCatalog derives the catalog from completionSpec (the
+// single command-spec table) plus flagTakesValue — there is no parallel
+// command list to drift.
+func buildCommandsCatalog() commandsCatalogData {
+	commands := make([]catalogCommand, 0, len(completionSpec))
+	for _, n := range completionSpec {
+		flags := make([]catalogFlag, 0, len(n.flags))
+		for _, f := range n.flags {
+			flags = append(flags, catalogFlag{Name: f, TakesValue: flagTakesValueFor(f)})
+		}
+		commands = append(commands, catalogCommand{
+			Path:        n.path,
+			Description: n.desc,
+			Arguments:   n.args,
+			Flags:       flags,
+			Effect:      n.effect,
+			RequiresYes: n.requiresYes,
+		})
+	}
+	globals := make([]catalogFlag, len(catalogGlobalFlags))
+	copy(globals, catalogGlobalFlags)
+	codes := make([]catalogExitCode, len(catalogExitCodes))
+	copy(codes, catalogExitCodes)
+	return commandsCatalogData{Commands: commands, GlobalFlags: globals, ExitCodes: codes}
+}
+
+const commandsUsage = `Usage: pr-manager commands [--json]
+
+Print the machine-readable catalog of every pr-manager command: path,
+description, positional arguments, flags (with takes_value), effect
+(group|read|local-write|github-write|local-action), and requires_yes.
+Text mode prints a table; --json uses the schema_version:1 envelope with
+data {commands, global_flags, exit_codes}. Agents: discover the command
+surface here instead of guessing.
+`
+
+func (c *cli) cmdCommands(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, commandsUsage)
+		return 0
+	}
+	positional, err := parseBoolFlags(args, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager commands: %v", err), "Run 'pr-manager commands --help' for usage")
+	}
+	if len(positional) > 0 {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager commands: unexpected argument %q", positional[0]), "Run 'pr-manager commands --help' for usage")
+	}
+	data := buildCommandsCatalog()
+	if c.opts.json {
+		c.printJSONSuccess(data)
+		return 0
+	}
+	for _, cmd := range data.Commands {
+		path := cmd.Path
+		if path == "" {
+			path = "(root)"
+		}
+		line := fmt.Sprintf("%-28s %-13s %s", path, cmd.Effect, cmd.Description)
+		if cmd.Arguments != "" {
+			line += fmt.Sprintf("  args: %s", cmd.Arguments)
+		}
+		if cmd.RequiresYes {
+			line += "  [requires --yes]"
+		}
+		fmt.Fprintln(c.stdout, line)
+	}
+	globalParts := make([]string, 0, len(data.GlobalFlags))
+	for _, f := range data.GlobalFlags {
+		if f.TakesValue {
+			globalParts = append(globalParts, f.Name+" <value>")
+		} else {
+			globalParts = append(globalParts, f.Name)
+		}
+	}
+	fmt.Fprintf(c.stdout, "global flags: %s\n", strings.Join(globalParts, ", "))
+	codeParts := make([]string, 0, len(data.ExitCodes))
+	for _, ec := range data.ExitCodes {
+		codeParts = append(codeParts, fmt.Sprintf("%d %s", ec.Code, ec.Meaning))
+	}
+	fmt.Fprintf(c.stdout, "exit codes: %s\n", strings.Join(codeParts, "; "))
+	return 0
 }
 
 // completionNodeFor returns the spec node for path, or nil.
@@ -157,6 +395,7 @@ func (c *cli) cmdCompletion(args []string) int {
 var completionValueFlags = []string{
 	"--config-dir", "--feature", "--repo", "--status", "--body",
 	"--body-file", "--for", "--until", "--method", "--tail", "--pr", "--add",
+	"--dir", "--file",
 }
 
 func bashCompletionScript() string {
@@ -169,7 +408,7 @@ func bashCompletionScript() string {
 	b.WriteString("    for ((i=1; i<COMP_CWORD; i++)); do\n")
 	b.WriteString("        token=\"${COMP_WORDS[i]}\"\n")
 	b.WriteString("        case \"$token\" in\n")
-	b.WriteString("            --config-dir|--feature|--repo|--status|--body|--body-file|--for|--until|--method|--tail|--pr|--add)\n")
+	fmt.Fprintf(&b, "            %s)\n", strings.Join(completionValueFlags, "|"))
 	b.WriteString("                i=$((i+1)) ;;\n")
 	b.WriteString("            -*)\n")
 	b.WriteString("                ;;\n")
