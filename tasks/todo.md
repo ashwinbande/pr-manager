@@ -27,8 +27,8 @@ Source of truth for behaviour: `../SPEC.md` v1.2. Every acceptance criterion bel
 
 **Description:** Starter `config.yaml` generator (hooks commented, §8.1/§14); validator covering schema keys, github.com-only hosts + `require_ci` shape (§4.1), hook placeholder existence + quote-state scanner (§8.2), keybinding format/reserved set + lowercase normalisation (§9.4); unknown keys warn by default, exit 2 under `--strict` (§19). `doctor` reports `gh` presence/auth and config validity (launchd-PATH check lands in Task 10).
 **Acceptance:**
-- [ ] `config validate` rejects `'{{title}}'` and `"Hello {{title}}"` (quote-state), accepts bare `{{title}}` and `"$PRTUI_TITLE"`.
-- [ ] `--strict` turns an unknown-key warning into exit 2; without it, exit 0 with the warning listed.
+- [x] `config validate` rejects `'{{title}}'` and `"Hello {{title}}"` (quote-state), accepts bare `{{title}}` and `"$PRTUI_TITLE"`.
+- [x] `--strict` turns an unknown-key warning into exit 2; without it, exit 0 with the warning listed.
 **Verification:** `go test ./...`; manual: init into a temp `--config-dir`, validate, introduce a typo'd key.
 **Dependencies:** Task 1. **Files:** `internal/config/*`, CLI wiring for these commands. **Size:** M.
 

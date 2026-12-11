@@ -1,0 +1,209 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"strings"
+
+	"prtui/internal/config"
+)
+
+const configUsage = `Usage: prtui config <init|validate|path> [options]
+
+Commands:
+  init [--force]        Write starter config.yaml (hooks commented; shipped defaults execute nothing external)
+  validate [--strict]   Validate config.yaml (unknown keys warn unless --strict)
+  path                  Print the config.yaml path
+
+Global flags: --config-dir <path>, --json
+`
+
+func (c *cli) cmdConfig(args []string) int {
+	if len(args) == 0 {
+		return c.fail("usage_error", "prtui config: missing subcommand (init, validate, path)", "Run 'prtui config --help' for usage")
+	}
+	switch args[0] {
+	case "help", "-h", "--help":
+		fmt.Fprint(c.stdout, configUsage)
+		return 0
+	case "init":
+		return c.cmdConfigInit(args[1:])
+	case "validate":
+		return c.cmdConfigValidate(args[1:])
+	case "path":
+		return c.cmdConfigPath(args[1:])
+	default:
+		return c.fail("usage_error", fmt.Sprintf("prtui config: unknown subcommand %q", args[0]), "Run 'prtui config --help' for usage")
+	}
+}
+
+type configInitData struct {
+	Path        string   `json:"path"`
+	ConfigDir   string   `json:"config_dir"`
+	Overwritten bool     `json:"overwritten"`
+	Warnings    []string `json:"warnings"`
+}
+
+func (c *cli) cmdConfigInit(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: prtui config init [--force] [--config-dir <path>] [--json]\n\nWrite the starter config.yaml (all hook/keybinding examples commented out).\n")
+		return 0
+	}
+	force := false
+	positional, err := parseBoolFlags(args, map[string]*bool{"force": &force})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("prtui config init: %v", err), "Run 'prtui config init --help' for usage")
+	}
+	if len(positional) > 0 {
+		return c.fail("usage_error", fmt.Sprintf("prtui config init: unexpected argument %q", positional[0]), "Run 'prtui config init --help' for usage")
+	}
+
+	s, ok := c.newStore()
+	if !ok {
+		return 2
+	}
+	result, err := config.Init(s, force)
+	if err != nil {
+		if errors.Is(err, config.ErrConfigExists) {
+			return c.fail("config_exists", err.Error(), "Pass --force to overwrite the existing config.yaml")
+		}
+		return c.fail("config_init_failed", err.Error(), "")
+	}
+
+	if c.opts.json {
+		c.printJSONSuccess(configInitData{
+			Path:        result.Path,
+			ConfigDir:   s.Dir,
+			Overwritten: result.Overwritten,
+			Warnings:    []string{config.NoExternalCommandsMessage},
+		})
+		return 0
+	}
+	if result.Overwritten {
+		fmt.Fprintf(c.stdout, "Overwrote %s\n", result.Path)
+	} else {
+		fmt.Fprintf(c.stdout, "Created %s\n", result.Path)
+	}
+	fmt.Fprintln(c.stdout, config.NoExternalCommandsMessage)
+	return 0
+}
+
+type configPathData struct {
+	ConfigDir  string `json:"config_dir"`
+	ConfigPath string `json:"config_path"`
+}
+
+func (c *cli) cmdConfigPath(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: prtui config path [--config-dir <path>] [--json]\n\nPrint the config.yaml path.\n")
+		return 0
+	}
+	positional, err := parseBoolFlags(args, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("prtui config path: %v", err), "Run 'prtui config path --help' for usage")
+	}
+	if len(positional) > 0 {
+		return c.fail("usage_error", fmt.Sprintf("prtui config path: unexpected argument %q", positional[0]), "Run 'prtui config path --help' for usage")
+	}
+
+	s, ok := c.newStore()
+	if !ok {
+		return 2
+	}
+	if c.opts.json {
+		c.printJSONSuccess(configPathData{ConfigDir: s.Dir, ConfigPath: s.ConfigPath()})
+		return 0
+	}
+	fmt.Fprintln(c.stdout, s.ConfigPath())
+	return 0
+}
+
+type configValidateData struct {
+	Path        string         `json:"path"`
+	Valid       bool           `json:"valid"`
+	Strict      bool           `json:"strict"`
+	Warnings    []config.Issue `json:"warnings"`
+	Errors      []config.Issue `json:"errors"`
+	UnknownKeys []string       `json:"unknown_keys"`
+}
+
+func (c *cli) cmdConfigValidate(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: prtui config validate [--strict] [--config-dir <path>] [--json]\n\nValidate config.yaml. Unknown keys are warnings (exit 0) unless --strict makes them errors (exit 2).\n")
+		return 0
+	}
+	strict := false
+	positional, err := parseBoolFlags(args, map[string]*bool{"strict": &strict})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("prtui config validate: %v", err), "Run 'prtui config validate --help' for usage")
+	}
+	if len(positional) > 0 {
+		return c.fail("usage_error", fmt.Sprintf("prtui config validate: unexpected argument %q", positional[0]), "Run 'prtui config validate --help' for usage")
+	}
+
+	s, ok := c.newStore()
+	if !ok {
+		return 2
+	}
+	f, err := s.LoadConfig()
+	if err != nil {
+		hint := "Fix the YAML at the reported line; prtui never rewrites a malformed config.yaml"
+		code := "config_invalid"
+		if errors.Is(err, fs.ErrNotExist) {
+			code = "config_not_found"
+			hint = "Run 'prtui config init' to create a starter config.yaml"
+		}
+		return c.fail(code, err.Error(), hint)
+	}
+
+	result := config.Validate(f, strict)
+
+	if result.HasErrors() {
+		if c.opts.json {
+			messages := make([]string, len(result.Errors))
+			for i, e := range result.Errors {
+				messages[i] = formatFileIssue(f.Path, e.Path, e.Message, e.Line)
+			}
+			return c.fail("config_invalid", strings.Join(messages, "; "), "Fix the errors above and re-run 'prtui config validate'")
+		}
+		for _, w := range result.Warnings {
+			fmt.Fprintf(c.stderr, "warning: %s\n", formatFileIssue(f.Path, w.Path, w.Message, w.Line))
+		}
+		for _, e := range result.Errors {
+			fmt.Fprintf(c.stderr, "error: %s\n", formatFileIssue(f.Path, e.Path, e.Message, e.Line))
+		}
+		fmt.Fprintln(c.stderr, "hint: Fix the errors above and re-run 'prtui config validate'")
+		return 2
+	}
+
+	warnings := result.Warnings
+	if warnings == nil {
+		warnings = []config.Issue{}
+	}
+	errs := result.Errors
+	if errs == nil {
+		errs = []config.Issue{}
+	}
+	unknown := make([]string, 0, len(result.UnknownKeys))
+	for _, uk := range result.UnknownKeys {
+		unknown = append(unknown, uk.Path)
+	}
+
+	if c.opts.json {
+		c.printJSONSuccess(configValidateData{
+			Path:        f.Path,
+			Valid:       true,
+			Strict:      strict,
+			Warnings:    warnings,
+			Errors:      errs,
+			UnknownKeys: unknown,
+		})
+		return 0
+	}
+	for _, w := range warnings {
+		fmt.Fprintf(c.stderr, "warning: %s\n", formatFileIssue(f.Path, w.Path, w.Message, w.Line))
+	}
+	fmt.Fprintf(c.stdout, "config OK: %s is valid (%s mode)\n", f.Path, map[bool]string{true: "strict", false: "default"}[strict])
+	return 0
+}

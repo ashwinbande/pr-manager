@@ -1,0 +1,179 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+
+	"prtui/internal/store"
+)
+
+// CLI plumbing shared by all commands (SPEC section 10.2 global flags and
+// section 10.5 output/exit-code contract).
+
+type globalOptions struct {
+	configDir     string
+	json          bool
+	yes           bool
+	overrideStack bool
+}
+
+type cli struct {
+	stdout io.Writer
+	stderr io.Writer
+	opts   globalOptions
+}
+
+// splitGlobalFlags extracts the global flags (--config-dir, --json, --yes,
+// --override-stack) wherever they appear and returns the remaining args
+// for subcommand dispatch. Command-specific flags are left in place for
+// the command handlers to parse.
+func splitGlobalFlags(args []string) (globalOptions, []string, error) {
+	var opts globalOptions
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--config-dir":
+			if i+1 >= len(args) {
+				return opts, nil, fmt.Errorf("--config-dir requires a path value")
+			}
+			opts.configDir = args[i+1]
+			i++
+		case strings.HasPrefix(arg, "--config-dir="):
+			opts.configDir = strings.TrimPrefix(arg, "--config-dir=")
+			if opts.configDir == "" {
+				return opts, nil, fmt.Errorf("--config-dir requires a path value")
+			}
+		case arg == "--json":
+			opts.json = true
+		case arg == "--yes":
+			opts.yes = true
+		case arg == "--override-stack":
+			opts.overrideStack = true
+		default:
+			rest = append(rest, arg)
+		}
+	}
+	return opts, rest, nil
+}
+
+// parseBoolFlags parses command-specific boolean flags (--force, --strict,
+// ...), including --flag=true/false forms. It returns any positional args.
+func parseBoolFlags(args []string, boolFlags map[string]*bool) ([]string, error) {
+	var positional []string
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "--") {
+			name, value, hasValue := arg[2:], "", false
+			if eq := strings.Index(arg, "="); eq >= 0 {
+				name, value, hasValue = arg[2:eq], arg[eq+1:], true
+			}
+			target, known := boolFlags[name]
+			if !known {
+				return nil, fmt.Errorf("unknown flag --%s", name)
+			}
+			if hasValue {
+				v, err := strconv.ParseBool(value)
+				if err != nil {
+					return nil, fmt.Errorf("flag --%s: invalid boolean value %q", name, value)
+				}
+				*target = v
+			} else {
+				*target = true
+			}
+			continue
+		}
+		positional = append(positional, arg)
+	}
+	return positional, nil
+}
+
+func hasHelpFlag(args []string) bool {
+	for _, arg := range args {
+		if arg == "-h" || arg == "--help" {
+			return true
+		}
+	}
+	return false
+}
+
+// newStore resolves the config dir (explicit --config-dir >
+// $PRTUI_CONFIG_DIR > ~/.config/prtui). ok=false means the error has
+// already been reported and the caller should return exit code 2.
+func (c *cli) newStore() (s *store.Store, ok bool) {
+	s, err := store.New(c.opts.configDir)
+	if err != nil {
+		c.fail("usage_error", err.Error(), "Set --config-dir to a writable directory or fix $HOME")
+		return nil, false
+	}
+	return s, true
+}
+
+// JSON envelopes (SPEC section 10.5).
+
+type successEnvelope struct {
+	SchemaVersion int  `json:"schema_version"`
+	OK            bool `json:"ok"`
+	Data          any  `json:"data"`
+}
+
+type errorEnvelope struct {
+	SchemaVersion int       `json:"schema_version"`
+	OK            bool      `json:"ok"`
+	Error         errorBody `json:"error"`
+}
+
+type errorBody struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Hint    string `json:"hint,omitempty"`
+}
+
+func (c *cli) printJSONSuccess(data any) {
+	env := successEnvelope{SchemaVersion: 1, OK: true, Data: data}
+	writeJSON(c.stdout, env)
+}
+
+// fail reports an error (JSON envelope to stderr in --json mode, text
+// otherwise) and returns the exit code to use.
+func (c *cli) fail(code, message, hint string) int {
+	return c.failExit(code, message, hint, 2)
+}
+
+func (c *cli) failExit(code, message, hint string, exit int) int {
+	if c.opts.json {
+		writeJSON(c.stderr, errorEnvelope{
+			SchemaVersion: 1,
+			OK:            false,
+			Error:         errorBody{Code: code, Message: message, Hint: hint},
+		})
+		return exit
+	}
+	fmt.Fprintf(c.stderr, "error: %s\n", message)
+	if hint != "" {
+		fmt.Fprintf(c.stderr, "hint: %s\n", hint)
+	}
+	return exit
+}
+
+func writeJSON(w io.Writer, v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return // our envelope types always marshal
+	}
+	_, _ = w.Write(append(data, '\n'))
+}
+
+// formatFileIssue renders an issue with its file (and line, when known):
+// "<file>:<line>: <path>: <message>".
+func formatFileIssue(filePath, path, message string, line int) string {
+	if line > 0 {
+		return fmt.Sprintf("%s:%d: %s: %s", filePath, line, path, message)
+	}
+	if path != "" {
+		return fmt.Sprintf("%s: %s: %s", filePath, path, message)
+	}
+	return fmt.Sprintf("%s: %s", filePath, message)
+}

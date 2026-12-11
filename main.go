@@ -21,9 +21,12 @@ Usage:
 Commands:
   help        Show this help
   version     Show the prtui version
+  config      Manage config.yaml: init, validate, path
+  doctor      Check gh, auth, and config validity
 
+Global flags (all commands): --config-dir <path>, --json, --yes
 With no command, prtui will eventually launch the TUI; in this build it shows this help.
-Feature commands (feature, pr, config, daemon, hooks, doctor) arrive in later tasks.
+Feature commands (feature, pr, daemon, hooks) arrive in later tasks.
 `
 
 func main() {
@@ -31,23 +34,31 @@ func main() {
 }
 
 // run dispatches top-level args and returns the process exit code.
-// Task 1 is a skeleton: only help/version exist so far.
 func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) == 0 {
+	opts, rest, err := splitGlobalFlags(args)
+	if err != nil {
+		c := &cli{stdout: stdout, stderr: stderr, opts: opts}
+		return c.fail("usage_error", err.Error(), "Run 'prtui --help' for usage")
+	}
+	c := &cli{stdout: stdout, stderr: stderr, opts: opts}
+
+	if len(rest) == 0 {
 		fmt.Fprint(stdout, usage)
 		return 0
 	}
 
-	switch args[0] {
+	switch rest[0] {
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
 	case "version", "--version":
 		fmt.Fprintf(stdout, "prtui %s\n", version)
 		return 0
+	case "config":
+		return c.cmdConfig(rest[1:])
+	case "doctor":
+		return c.cmdDoctor(rest[1:])
 	default:
-		fmt.Fprintf(stderr, "prtui: unknown command %q\n", args[0])
-		fmt.Fprint(stderr, "\nRun 'prtui --help' for usage.\n")
-		return 2
+		return c.fail("usage_error", fmt.Sprintf("unknown command %q", rest[0]), "Run 'prtui --help' for usage")
 	}
 }
