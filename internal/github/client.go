@@ -425,8 +425,10 @@ func checksField(after string) string {
 
 // commitOid: PullRequestReview has no commitOid scalar on GitHub; the
 // oid lives under commit. Aliasing `commit { oid }` as commitOid yields
-// the SPEC section 5 field name/semantics and parses against real GitHub
-// (verified in the Task 3 manual proof).
+// the SPEC section 5 field name/semantics; on the wire GitHub returns
+// it as an object {"oid": ...}, decoded by rawCommitOid below (the
+// Task 3 manual proof PR had 0 reviews, so this shape went unseen
+// until Task 14 acceptance).
 func reviewsField(after string) string {
 	arg := "first: 100"
 	if after != "" {
@@ -626,9 +628,39 @@ type rawReview struct {
 	Author *struct {
 		Login string `json:"login"`
 	} `json:"author"`
-	State       string     `json:"state"`
-	SubmittedAt *time.Time `json:"submittedAt"`
-	CommitOid   string     `json:"commitOid"`
+	State       string       `json:"state"`
+	SubmittedAt *time.Time   `json:"submittedAt"`
+	CommitOid   rawCommitOid `json:"commitOid"`
+}
+
+// rawCommitOid decodes the latestReviews commitOid wire value. Real
+// GitHub returns an OBJECT here because the query aliases
+// `commitOid: commit { oid }` (PullRequestReview has no commitOid
+// scalar): {"oid": "..."}. The canned stub scenarios used a bare
+// string. Accept both at this raw layer only; the internal
+// Review.CommitOid stays a plain string (Task 14 acceptance found
+// the object form against real PRs, where every repo with reviews
+// failed to decode).
+type rawCommitOid string
+
+func (c *rawCommitOid) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		*c = ""
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(data, &s); err == nil {
+		*c = rawCommitOid(s)
+		return nil
+	}
+	var obj struct {
+		Oid string `json:"oid"`
+	}
+	if err := json.Unmarshal(data, &obj); err != nil {
+		return err
+	}
+	*c = rawCommitOid(obj.Oid)
+	return nil
 }
 
 type rawRequestConnection struct {
@@ -690,7 +722,7 @@ func normalizeCheck(node rawCheckNode) (Check, error) {
 func normalizeReview(r rawReview) Review {
 	review := Review{
 		State:     r.State,
-		CommitOid: r.CommitOid,
+		CommitOid: string(r.CommitOid),
 	}
 	if r.Author != nil {
 		review.AuthorLogin = r.Author.Login

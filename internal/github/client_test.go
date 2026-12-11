@@ -2,6 +2,9 @@ package github
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +116,48 @@ func TestFetchBasicScenario(t *testing.T) {
 	}
 	if vars["owner"] != "delightiq" || vars["name"] != "diq-backend" {
 		t.Errorf("variables = %v", vars)
+	}
+}
+
+// TestFetchReviewCommitOidObjectWireShape pins the REAL GitHub wire
+// shape (found in Task 14 acceptance against real PRs): the query
+// aliases `commitOid: commit { oid }`, so GitHub returns commitOid as
+// an OBJECT {"oid": "..."}, not a bare string. The canned stub
+// scenarios use the bare-string form; both must decode to the same
+// internal Review.CommitOid string.
+func TestFetchReviewCommitOidObjectWireShape(t *testing.T) {
+	dir := t.TempDir()
+	pr := chunkPR(7002)
+	pr["latestReviews"] = map[string]any{
+		"nodes": []any{
+			map[string]any{
+				"author":      map[string]any{"login": "alice"},
+				"state":       "APPROVED",
+				"submittedAt": "2026-12-11T09:00:00Z",
+				"commitOid":   map[string]any{"oid": "head7002aaaa"},
+			},
+		},
+		"pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil},
+	}
+	payload := map[string]any{
+		"data": map[string]any{"repository": map[string]any{"p7002": pr}},
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "001.json"), data, 0o600); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	_ = setupFakeGH(t, dir)
+
+	prs := mustFetch(t, NewClient(), "delightiq/diq-backend", []int{7002})
+	if len(prs) != 1 || len(prs[0].LatestReviews) != 1 {
+		t.Fatalf("prs = %+v, want 1 PR with 1 review", prs)
+	}
+	got := prs[0].LatestReviews[0]
+	if got.CommitOid != "head7002aaaa" || got.AuthorLogin != "alice" || got.State != "APPROVED" {
+		t.Errorf("review = %+v, want alice APPROVED at head7002aaaa (oid unwrapped from object)", got)
 	}
 }
 
