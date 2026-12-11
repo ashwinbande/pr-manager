@@ -32,7 +32,14 @@ func (m Model) View() string {
 		b.WriteString("\n")
 	}
 
-	b.WriteString(m.renderBody(width, m.bodyHeight()))
+	body := m.renderBody(width, m.bodyHeight())
+	b.WriteString(body)
+	// Pin the footer to the last terminal line: a shrink-to-fit pane
+	// leaves body slack, which goes between pane and footer (outside
+	// the border), not below the footer.
+	if pad := m.bodyHeight() - (strings.Count(body, "\n") + 1); pad > 0 {
+		b.WriteString(strings.Repeat("\n", pad))
+	}
 
 	b.WriteString("\n")
 	b.WriteString(m.footerStyled(width))

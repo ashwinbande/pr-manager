@@ -119,6 +119,21 @@ func TestFooterSummaryRightAligned(t *testing.T) {
 	}
 }
 
+func TestViewFooterPinnedToBottom(t *testing.T) {
+	m := tableTestModel(2)
+	m.width, m.height = 140, 30
+	m.loaded = true
+	out := m.View()
+	lines := strings.Split(out, "\n")
+	if len(lines) != 30 {
+		t.Fatalf("view lines = %d, want 30 (footer pinned):\n%s", len(lines), out)
+	}
+	last := stripANSI([]byte(lines[len(lines)-1]))
+	if !strings.Contains(last, "j/k move") {
+		t.Fatalf("last line = %q, want footer keys", last)
+	}
+}
+
 func TestFooterStyledPlainTextUnchanged(t *testing.T) {
 	m := Model{}
 	got := stripANSI([]byte(m.footerStyled(200)))
