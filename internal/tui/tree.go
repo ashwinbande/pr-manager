@@ -280,7 +280,7 @@ func detailStackHeights(bodyH int) (topH, bottomH int) {
 }
 
 func (m Model) headerLineCount() int {
-	n := 1 // title
+	n := 0 // no title bar; only stale/notice/error lines sit above the body
 	if m.effectiveStale() {
 		n++
 	}
@@ -1249,7 +1249,7 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 }
 
 // renderTreeTable is the first-view table: table content in
-// the bordered "prs" pane. Split panes embed the content
+// the bordered "PRs" pane. Split panes embed the content
 // directly (renderTreeTableContent) in their own border.
 func (m Model) renderTreeTable(width, height int) string {
 	avail := width - 4 // borderedPane border + padding
@@ -1260,7 +1260,7 @@ func (m Model) renderTreeTable(width, height int) string {
 	if innerH < 1 {
 		innerH = 1
 	}
-	return borderedPane("prs", m.renderTreeTableContent(avail, innerH), width, height)
+	return borderedPane("PRs", m.renderTreeTableContent(avail, innerH), width, height)
 }
 
 // renderTreeTableContent renders heading + rows + rules at the

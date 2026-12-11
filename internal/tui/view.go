@@ -19,21 +19,19 @@ func (m Model) View() string {
 	height := m.effectiveHeight()
 
 	var b strings.Builder
-	b.WriteString(m.headerBar(width))
 	if m.effectiveStale() && m.loaded {
-		b.WriteString("\n")
 		b.WriteString(warnStyle.Render(m.staleBanner()))
+		b.WriteString("\n")
 	}
 	if m.notice != "" {
-		b.WriteString("\n")
 		b.WriteString(m.notice)
+		b.WriteString("\n")
 	}
 	if m.loadErr != "" {
-		b.WriteString("\n")
 		b.WriteString(warnStyle.Render("error: " + m.loadErr))
+		b.WriteString("\n")
 	}
 
-	b.WriteString("\n")
 	b.WriteString(m.renderBody(width, m.bodyHeight()))
 
 	b.WriteString("\n")
@@ -48,33 +46,11 @@ func (m Model) View() string {
 	return strings.Join(lines, "\n")
 }
 
-// headerBar is the one-line full-width header: title left,
-// live summary right (ready count, stack-blocked count, poll
-// age). Summary drops first at narrow widths; the bar stays
-// one line so headerLineCount/bodyHeight math is unchanged.
-func (m Model) headerBar(width int) string {
-	bg := func(s string) string {
-		return lipgloss.NewStyle().Background(headerBg).Render(s)
-	}
-	leftPlain := "pr-manager — tracked PRs"
-	left := titleStyle.Background(headerBg).Render("pr-manager") +
-		dimStyle.Background(headerBg).Render(" — tracked PRs")
-	rightPlain := m.headerSummary()
-	if width > textWidth(leftPlain) && rightPlain != "" &&
-		textWidth(leftPlain)+2+textWidth(rightPlain) <= width {
-		pad := width - textWidth(leftPlain) - textWidth(rightPlain)
-		right := dimStyle.Background(headerBg).Render(rightPlain)
-		return left + bg(strings.Repeat(" ", pad)) + right
-	}
-	if width > textWidth(leftPlain) {
-		return left + bg(strings.Repeat(" ", width-textWidth(leftPlain)))
-	}
-	return fitWidth(left, width)
-}
-
-// headerSummary: "<ready> ready · <blocked> blocked · polled <age> ago".
+// footerSummary: "<ready> ready · <blocked> blocked · polled <age> ago".
 // ready = ready_to_merge count; blocked = stack-blocked PR count.
-func (m Model) headerSummary() string {
+// Rendered right-aligned on the footer line (summary drops first at
+// narrow widths).
+func (m Model) footerSummary() string {
 	ready, blocked := 0, 0
 	for _, f := range m.view.Features {
 		ready += f.StatusCounts["ready_to_merge"]
@@ -103,7 +79,7 @@ func (m Model) headerSummary() string {
 }
 
 // footerStyled renders footerText with accent keycaps and dim
-// descriptions. Plain text is identical to footerText.
+// descriptions, plus the live summary right-aligned when it fits.
 func (m Model) footerStyled(width int) string {
 	parts := strings.Split(m.footerText(), " · ")
 	var b strings.Builder
@@ -117,7 +93,13 @@ func (m Model) footerStyled(width int) string {
 			b.WriteString(" " + dimStyle.Render(desc))
 		}
 	}
-	return fitWidth(b.String(), width)
+	left := b.String()
+	summary := m.footerSummary()
+	if summary != "" && textWidth(left)+2+textWidth(summary) <= width {
+		pad := width - textWidth(left) - textWidth(summary)
+		return left + strings.Repeat(" ", pad) + dimStyle.Render(summary)
+	}
+	return fitWidth(left, width)
 }
 
 func (m Model) footerText() string {

@@ -85,7 +85,7 @@ func TestPRLineWideColumnsAlignCI(t *testing.T) {
 	}
 }
 
-func TestHeaderBarSummaryRightAligned(t *testing.T) {
+func TestFooterSummaryRightAligned(t *testing.T) {
 	ts := baseTime
 	m := Model{
 		nowFn: func() time.Time { return baseTime },
@@ -101,15 +101,18 @@ func TestHeaderBarSummaryRightAligned(t *testing.T) {
 			Freshness: core.Freshness{GeneratedAt: &ts},
 		},
 	}
-	bar := m.headerBar(80)
-	if w := textWidth(bar); w != 80 {
-		t.Fatalf("header width = %d, want 80: %q", w, bar)
+	bar := m.footerStyled(220)
+	if w := textWidth(bar); w != 220 {
+		t.Fatalf("footer width = %d, want 220: %q", w, bar)
 	}
 	plain := stripANSI([]byte(bar))
-	for _, want := range []string{"pr-manager", "2 ready", "1 blocked", "polled 0s ago"} {
+	for _, want := range []string{"2 ready", "1 blocked", "polled 0s ago"} {
 		if !strings.Contains(plain, want) {
-			t.Fatalf("header missing %q: %q", want, plain)
+			t.Fatalf("footer missing %q: %q", want, plain)
 		}
+	}
+	if strings.Contains(plain, "pr-manager — tracked PRs") {
+		t.Fatalf("title bar text leaked into footer: %q", plain)
 	}
 	if !strings.HasSuffix(plain, "polled 0s ago") {
 		t.Fatalf("summary not right-aligned: %q", plain)
@@ -118,8 +121,9 @@ func TestHeaderBarSummaryRightAligned(t *testing.T) {
 
 func TestFooterStyledPlainTextUnchanged(t *testing.T) {
 	m := Model{}
-	if got := stripANSI([]byte(m.footerStyled(200))); got != m.footerText() {
-		t.Fatalf("styled footer plain = %q, want %q", got, m.footerText())
+	got := stripANSI([]byte(m.footerStyled(200)))
+	if !strings.HasPrefix(got, m.footerText()) {
+		t.Fatalf("styled footer plain = %q, want prefix %q", got, m.footerText())
 	}
 }
 
@@ -254,7 +258,7 @@ func TestRenderTreeTableFullGridMergedGroup(t *testing.T) {
 		}
 	}
 	plain := stripANSI([]byte(out))
-	for _, want := range []string{"╭─ prs", "TITLE", "STATUS", "STATE", "REVIEWERS", "BLOCKED", "┼", "CI FAIL", "1/3", "#6001", "⚠2", "☾", "✓", "carol"} {
+	for _, want := range []string{"╭─ PRs", "TITLE", "STATUS", "STATE", "REVIEWERS", "BLOCKED", "┼", "CI FAIL", "1/3", "#6001", "⚠2", "☾", "✓", "carol"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("table missing %q:\n%s", want, plain)
 		}
@@ -442,10 +446,10 @@ func TestDiffBodySideBySideBorderedAndColoured(t *testing.T) {
 	m.diffResult = core.DiffResult{Patch: "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n-old line\n+new line\n context\n", Additions: 1, Deletions: 1, Files: 1}
 	m.resizeDiff()
 	m.diffVP.SetContent(m.diffResult.Patch)
-	if m.diffVP.Width != 49 || m.diffVP.Height != 30 {
-		t.Fatalf("diff viewport = %dx%d, want 49x30 (pane inner)", m.diffVP.Width, m.diffVP.Height)
+	if m.diffVP.Width != 49 || m.diffVP.Height != 31 {
+		t.Fatalf("diff viewport = %dx%d, want 49x31 (pane inner)", m.diffVP.Width, m.diffVP.Height)
 	}
-	out := m.renderBody(120, 33)
+	out := m.renderBody(120, m.bodyHeight())
 	plain := stripANSI([]byte(out))
 	for _, want := range []string{"╭─ tree", "╭─ diff", "TITLE", "+new line", "-old line"} {
 		if !strings.Contains(plain, want) {
@@ -493,7 +497,8 @@ func TestDiffBodyStackedNarrow(t *testing.T) {
 	m.diffURL = "https://github.com/o/r/pull/6004"
 	m.diffResult = core.DiffResult{Patch: "+new line\n", Additions: 1, Files: 1}
 	m.resizeDiff()
-	out := m.renderBody(80, 28)
+	bodyH := m.bodyHeight()
+	out := m.renderBody(80, bodyH)
 	plain := stripANSI([]byte(out))
 	for _, want := range []string{"╭─ tree", "╭─ diff", "TITLE"} {
 		if !strings.Contains(plain, want) {
@@ -501,8 +506,8 @@ func TestDiffBodyStackedNarrow(t *testing.T) {
 		}
 	}
 	lines := strings.Split(out, "\n")
-	if len(lines) != 28 {
-		t.Fatalf("stacked diff lines = %d, want 28", len(lines))
+	if len(lines) != bodyH {
+		t.Fatalf("stacked diff lines = %d, want %d", len(lines), bodyH)
 	}
 	for i, l := range lines {
 		if w := textWidth(l); w != 80 {
