@@ -115,6 +115,8 @@ var StateSchema = fieldsSchema(map[string]*Schema{
 			"unresolved_epoch": leafSchema(),
 			"cr_reviewers":     leafSchema(),
 			"fired":            {AllowAnyKeys: true},
+			// Task 8 stack_unblocked persistence (additive, schema v1).
+			"stack_blocked_by": leafSchema(),
 		}),
 	},
 })

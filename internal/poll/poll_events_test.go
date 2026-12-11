@@ -1,0 +1,316 @@
+package poll_test
+
+import (
+	"os"
+	"reflect"
+	"testing"
+	"time"
+
+	"prtui/internal/engine"
+	"prtui/internal/github"
+	"prtui/internal/poll"
+	"prtui/internal/store"
+)
+
+// Task 8 poll-integration tests: PollOnce runs engine detection for
+// fetched PRs, persists the lifecycle state in the same state.yaml
+// write as the snapshots, and returns the events (hooks are Task
+// 9/10 and deliberately not run here).
+
+func newEventEnv(t *testing.T, responsesDir, configYAML, trackingYAML string) (*store.Store, *time.Time, poll.Poller, string) {
+	t.Helper()
+	logPath := setupFakeGH(t, responsesDir)
+	st, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+	if err := os.MkdirAll(st.Dir, 0o755); err != nil {
+		t.Fatalf("mkdir config dir: %v", err)
+	}
+	if err := os.WriteFile(st.ConfigPath(), []byte(configYAML), 0o644); err != nil {
+		t.Fatalf("write config.yaml: %v", err)
+	}
+	if err := os.WriteFile(st.TrackingPath(), []byte(trackingYAML), 0o644); err != nil {
+		t.Fatalf("write tracking.yaml: %v", err)
+	}
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	p := poll.Poller{
+		Store:  st,
+		Client: github.NewClient(),
+		Now:    func() time.Time { return now },
+	}
+	return st, &now, p, logPath
+}
+
+func pollEventNames(events []engine.Event) []string {
+	names := make([]string, 0, len(events))
+	for _, e := range events {
+		names = append(names, string(e.Name))
+	}
+	return names
+}
+
+func wantPollEvents(t *testing.T, res poll.Result, want ...string) {
+	t.Helper()
+	got := pollEventNames(res.Events)
+	if len(want) == 0 {
+		if len(got) != 0 {
+			t.Fatalf("events = %v, want none (%+v)", got, res.Events)
+		}
+		return
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("events = %v, want %v (%+v)", got, want, res.Events)
+	}
+}
+
+func pendingCI() []checkSpec {
+	return []checkSpec{{name: "ci", status: "IN_PROGRESS"}}
+}
+
+func TestPollReminderLifecycleAndApprovalPersisted(t *testing.T) {
+	pending := prSpec{
+		repo: backendRepo, number: 7002, title: "w",
+		checks:   pendingCI(),
+		requests: []requestSpec{{kind: "User", login: "alice"}},
+	}
+	approved := prSpec{
+		repo: backendRepo, number: 7002, title: "w",
+		decision: "APPROVED",
+		reviews:  []reviewSpec{{login: "alice", state: "APPROVED", submitted: "2026-12-11T15:00:00Z"}},
+		checks:   []checkSpec{{name: "ci", status: "COMPLETED", conclusion: "SUCCESS", completedAt: "2026-12-11T15:30:00Z"}},
+	}
+	responses := writeScenario(t,
+		chunkPayload([]prSpec{pending}),
+		chunkPayload([]prSpec{pending}),
+		chunkPayload([]prSpec{pending}),
+		chunkPayload([]prSpec{pending}),
+		chunkPayload([]prSpec{approved}),
+	)
+	configYAML := "config_version: 1\n" +
+		"poll_interval_seconds: 90\n" +
+		"repos:\n  - name: " + backendRepo + "\n" +
+		"reminder:\n  timeout_hours: 1\n  repeat_hours: 1\n"
+	trackingYAML := "tracking_version: 1\nfeatures:\n  - name: Feature\n    prs:\n" +
+		"      - url: " + backend7002 + "\n        stack: 1\n        self_reviewed_at: 2026-12-11T11:00:00Z\n"
+	st, now, poller, _ := newEventEnv(t, responses, configYAML, trackingYAML)
+
+	// Poll 1 (12:00): pending CI, clock starts at poll time.
+	res := mustPoll(t, &poller)
+	wantPollEvents(t, res)
+	entry, _ := snapshotOf(t, st, backend7002)
+	if entry.WaitingSince == nil || !entry.WaitingSince.Equal(*now) {
+		t.Fatalf("poll1 waiting_since = %v, want clock start %v", entry.WaitingSince, *now)
+	}
+
+	// Poll 2 (14:00): 1h timeout elapsed -> reminder_due, and the
+	// stamp is persisted in the same write as the snapshot.
+	*now = now.Add(2 * time.Hour)
+	res = mustPoll(t, &poller)
+	wantPollEvents(t, res, "reminder_due")
+	ctx := res.Events[0].Context
+	if ctx.WaitingHours != 2 || ctx.Feature != "Feature" || ctx.Repo != backendRepo ||
+		ctx.Number != 7002 || ctx.PRURL != backend7002 {
+		t.Fatalf("reminder context = %+v, want 2h waiting for backend7002 in Feature", ctx)
+	}
+	if !reflect.DeepEqual(ctx.Reviewers, []string{"alice"}) {
+		t.Fatalf("reminder reviewers = %v, want [alice]", ctx.Reviewers)
+	}
+	entry, _ = snapshotOf(t, st, backend7002)
+	if entry.LastRemindedAt == nil || !entry.LastRemindedAt.Equal(*now) {
+		t.Fatalf("poll2 last_reminded_at = %v, want stamped %v in persisted state", entry.LastRemindedAt, *now)
+	}
+	if entry.WaitingSince == nil || !entry.WaitingSince.Equal(time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)) {
+		t.Fatalf("poll2 waiting_since = %v, want original 12:00 origin", entry.WaitingSince)
+	}
+
+	// Poll 3 (14:30): inside the 1h repeat window — silent, stamp kept.
+	*now = now.Add(30 * time.Minute)
+	res = mustPoll(t, &poller)
+	wantPollEvents(t, res)
+	entry, _ = snapshotOf(t, st, backend7002)
+	if entry.LastRemindedAt == nil || !entry.LastRemindedAt.Equal(time.Date(2026, 12, 11, 14, 0, 0, 0, time.UTC)) {
+		t.Fatalf("poll3 last_reminded_at = %v, want still 14:00", entry.LastRemindedAt)
+	}
+
+	// Poll 4 (15:30): repeat elapsed (1.5h) — reminder_due again.
+	*now = now.Add(time.Hour)
+	res = mustPoll(t, &poller)
+	wantPollEvents(t, res, "reminder_due")
+
+	// Poll 5 (16:00): approved + green — approval, ci_passed and
+	// ready_to_merge in table order; clock cleared; all dedup keys
+	// persisted alongside the snapshot.
+	*now = now.Add(30 * time.Minute)
+	res = mustPoll(t, &poller)
+	wantPollEvents(t, res, "review_approved", "ci_passed", "ready_to_merge")
+	entry, _ = snapshotOf(t, st, backend7002)
+	if entry.WaitingSince != nil || entry.LastRemindedAt != nil {
+		t.Fatalf("poll5 clock = %v/%v, want cleared on approval", entry.WaitingSince, entry.LastRemindedAt)
+	}
+	wantFired := map[string]string{
+		"review_approved": "alice:2026-12-11T15:00:00Z",
+		"ci_passed":       "head7002:2026-12-11T15:30:00Z",
+		"ready_to_merge":  "head7002",
+	}
+	for name, want := range wantFired {
+		if got := entry.Fired[name]; got != want {
+			t.Errorf("poll5 fired[%s] = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestPollStackUnblockedAfterLowerMerges(t *testing.T) {
+	lowerOpen := prSpec{repo: backendRepo, number: 7002, title: "lower", checks: pendingCI()}
+	lowerMerged := prSpec{repo: backendRepo, number: 7002, title: "lower", state: "MERGED", checks: pendingCI()}
+	upper := prSpec{repo: backendRepo, number: 7003, title: "upper", checks: pendingCI()}
+	responses := writeScenario(t,
+		chunkPayload([]prSpec{lowerOpen, upper}),
+		chunkPayload([]prSpec{lowerMerged, upper}),
+		chunkPayload([]prSpec{upper}), // poll3: merged PR is not refetched
+	)
+	configYAML := "config_version: 1\npoll_interval_seconds: 90\nrepos:\n  - name: " + backendRepo + "\n"
+	trackingYAML := "tracking_version: 1\nfeatures:\n  - name: Feature\n    prs:\n" +
+		"      - url: " + backend7002 + "\n        stack: 1\n" +
+		"      - url: " + backend7003 + "\n        stack: 2\n"
+	st, now, poller, logPath := newEventEnv(t, responses, configYAML, trackingYAML)
+
+	res := mustPoll(t, &poller)
+	wantPollEvents(t, res)
+	entry, _ := snapshotOf(t, st, backend7003)
+	if entry.StackBlockedBy != 7002 {
+		t.Fatalf("poll1 upper stack_blocked_by = %d, want persisted blocker 7002", entry.StackBlockedBy)
+	}
+
+	// Poll 2: lower merges. Events are in tracking order: the lower
+	// PR's pr_merged first, then the upper PR's stack_unblocked
+	// (evaluated after all snapshots recomputed for this poll).
+	*now = now.Add(time.Hour)
+	res = mustPoll(t, &poller)
+	wantPollEvents(t, res, "pr_merged", "stack_unblocked")
+	if res.Events[0].Context.PRURL != backend7002 || res.Events[1].Context.PRURL != backend7003 {
+		t.Fatalf("event URLs = %q / %q, want lower then upper", res.Events[0].Context.PRURL, res.Events[1].Context.PRURL)
+	}
+	if got := res.Events[1].DedupKey; got != "head7003:7002" {
+		t.Fatalf("stack_unblocked key = %q, want head7003:7002", got)
+	}
+	if res.Events[1].Context.BlockedBy != 7002 {
+		t.Fatalf("stack_unblocked blocked_by = %d, want removed blocker 7002", res.Events[1].Context.BlockedBy)
+	}
+	entry, _ = snapshotOf(t, st, backend7003)
+	if entry.StackBlockedBy != 0 {
+		t.Fatalf("poll2 upper stack_blocked_by = %d, want 0 after unblock", entry.StackBlockedBy)
+	}
+	if got := entry.Fired["stack_unblocked"]; got != "head7003:7002" {
+		t.Fatalf("poll2 upper fired = %v, want stack_unblocked key persisted", entry.Fired)
+	}
+
+	// Poll 3: unchanged upper snapshot, merged lower not refetched.
+	*now = now.Add(time.Hour)
+	res = mustPoll(t, &poller)
+	if !res.OK() || res.Fetched != 1 {
+		t.Fatalf("poll3 result = %+v, want Fetched=1 (upper only)", res)
+	}
+	wantPollEvents(t, res)
+	if invs := readInvocations(t, logPath); len(invs) != 3 {
+		t.Fatalf("invocations = %d, want 3 (merged PR never refetched)", len(invs))
+	}
+}
+
+func TestPollStackUnblockedByUntrackingBlocker(t *testing.T) {
+	lower := prSpec{repo: backendRepo, number: 7002, title: "lower", checks: pendingCI()}
+	upper := prSpec{repo: backendRepo, number: 7003, title: "upper", checks: pendingCI()}
+	responses := writeScenario(t,
+		chunkPayload([]prSpec{lower, upper}),
+		chunkPayload([]prSpec{upper}), // poll2: lower untracked, never fetched
+	)
+	configYAML := "config_version: 1\npoll_interval_seconds: 90\nrepos:\n  - name: " + backendRepo + "\n"
+	trackingBoth := "tracking_version: 1\nfeatures:\n  - name: Feature\n    prs:\n" +
+		"      - url: " + backend7002 + "\n        stack: 1\n" +
+		"      - url: " + backend7003 + "\n        stack: 2\n"
+	st, now, poller, _ := newEventEnv(t, responses, configYAML, trackingBoth)
+
+	res := mustPoll(t, &poller)
+	wantPollEvents(t, res)
+	if entry, _ := snapshotOf(t, st, backend7003); entry.StackBlockedBy != 7002 {
+		t.Fatalf("poll1 upper stack_blocked_by = %d, want 7002", entry.StackBlockedBy)
+	}
+
+	// Untrack the blocker (upper renumbered to stack 1, as core
+	// untrack would). Current tracking alone can no longer show the
+	// upper PR was blocked last poll — the persisted stack_blocked_by
+	// from poll1 is what makes this poll fire stack_unblocked.
+	trackingUpperOnly := "tracking_version: 1\nfeatures:\n  - name: Feature\n    prs:\n" +
+		"      - url: " + backend7003 + "\n        stack: 1\n"
+	if err := os.WriteFile(st.TrackingPath(), []byte(trackingUpperOnly), 0o644); err != nil {
+		t.Fatalf("rewrite tracking.yaml: %v", err)
+	}
+	*now = now.Add(time.Hour)
+	res = mustPoll(t, &poller)
+	if res.Pruned != 1 {
+		t.Fatalf("poll2 pruned = %d, want 1 (untracked lower GC'd)", res.Pruned)
+	}
+	wantPollEvents(t, res, "stack_unblocked")
+	if got := res.Events[0].DedupKey; got != "head7003:7002" {
+		t.Fatalf("stack_unblocked key = %q, want head7003:7002", got)
+	}
+	if entry, _ := snapshotOf(t, st, backend7003); entry.StackBlockedBy != 0 {
+		t.Fatalf("poll2 upper stack_blocked_by = %d, want 0", entry.StackBlockedBy)
+	}
+}
+
+func TestPollTeamAskedResetUsesFlagTimestamp(t *testing.T) {
+	spec := prSpec{
+		repo: backendRepo, number: 7002, title: "w",
+		checks:   pendingCI(),
+		requests: []requestSpec{{kind: "User", login: "alice"}},
+	}
+	responses := writeScenario(t,
+		chunkPayload([]prSpec{spec}),
+		chunkPayload([]prSpec{spec}),
+		chunkPayload([]prSpec{spec}),
+	)
+	configYAML := "config_version: 1\npoll_interval_seconds: 90\nrepos:\n  - name: " + backendRepo + "\n" +
+		"reminder:\n  timeout_hours: 48\n  repeat_hours: 24\n"
+	trackingV1 := "tracking_version: 1\nfeatures:\n  - name: Feature\n    prs:\n" +
+		"      - url: " + backend7002 + "\n        stack: 1\n        self_reviewed_at: 2026-12-11T11:00:00Z\n"
+	st, now, poller, _ := newEventEnv(t, responses, configYAML, trackingV1)
+
+	// Poll 1 (12:00): clock starts at 12:00.
+	res := mustPoll(t, &poller)
+	wantPollEvents(t, res)
+	entry, _ := snapshotOf(t, st, backend7002)
+	start := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	if entry.WaitingSince == nil || !entry.WaitingSince.Equal(start) {
+		t.Fatalf("poll1 waiting_since = %v, want %v", entry.WaitingSince, start)
+	}
+
+	// Owner marks team-asked at 12:30, between polls.
+	trackingV2 := "tracking_version: 1\nfeatures:\n  - name: Feature\n    prs:\n" +
+		"      - url: " + backend7002 + "\n        stack: 1\n        self_reviewed_at: 2026-12-11T11:00:00Z\n" +
+		"        team_asked_at: 2026-12-11T12:30:00Z\n"
+	if err := os.WriteFile(st.TrackingPath(), []byte(trackingV2), 0o644); err != nil {
+		t.Fatalf("rewrite tracking.yaml: %v", err)
+	}
+
+	// Poll 2 (13:00): fresh mark (after last successful poll 12:00,
+	// after waiting_since) resets the clock to the *flag* moment.
+	*now = now.Add(time.Hour)
+	res = mustPoll(t, &poller)
+	wantPollEvents(t, res)
+	entry, _ = snapshotOf(t, st, backend7002)
+	askedAt := time.Date(2026, 12, 11, 12, 30, 0, 0, time.UTC)
+	if entry.WaitingSince == nil || !entry.WaitingSince.Equal(askedAt) {
+		t.Fatalf("poll2 waiting_since = %v, want reset to team_asked_at %v", entry.WaitingSince, askedAt)
+	}
+
+	// Poll 3 (14:00): the same mark is not fresh any more
+	// (LastPollAt advanced to 13:00) — no second reset.
+	*now = now.Add(time.Hour)
+	res = mustPoll(t, &poller)
+	wantPollEvents(t, res)
+	entry, _ = snapshotOf(t, st, backend7002)
+	if entry.WaitingSince == nil || !entry.WaitingSince.Equal(askedAt) {
+		t.Fatalf("poll3 waiting_since = %v, want unchanged %v", entry.WaitingSince, askedAt)
+	}
+}

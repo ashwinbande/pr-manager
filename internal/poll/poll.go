@@ -1,10 +1,14 @@
 // Package poll is the daemon's one-shot state writer (SPEC sections 4.3
-// and 5, Task 5): one PollOnce loads config/tracking/state, fetches the
-// PRs the SPEC section 5 fetch rule selects, updates snapshots and
-// cr_reviewers, garbage-collects untracked entries, records poll_error /
-// backoff bookkeeping, and writes state.yaml atomically. Task 10's
-// daemon loop wraps PollOnce; event firing and the waiting_since
-// lifecycle are Task 8 and deliberately do not live here.
+// and 5, Tasks 5+8): one PollOnce loads config/tracking/state, fetches
+// the PRs the SPEC section 5 fetch rule selects, updates snapshots and
+// cr_reviewers, garbage-collects untracked entries, runs engine event
+// detection (SPEC 7.2/7.3) for every fetched PR, records poll_error /
+// backoff bookkeeping, and writes state.yaml atomically — snapshots
+// and all updated lifecycle/dedup state in that single write. The
+// detected events are returned in Result.Events; PollOnce never runs
+// hooks. Task 10's daemon loop wraps PollOnce and runs hooks for the
+// returned events after the write (see engine.Detect for the
+// at-most-once / last_reminded_at stamping contract).
 //
 // Placement: poll orchestrates store + github + engine, so it gets its
 // own package instead of a file in internal/engine (Task 4's engine is
@@ -56,9 +60,9 @@ type Poller struct {
 }
 
 // Transition records one fetched snapshot whose GitHub state changed
-// (FromState is "" on a PR's first-ever snapshot). Task 8's event
-// detection consumes these (terminal transitions included); PollOnce
-// itself only stores them.
+// (FromState is "" on a PR's first-ever snapshot). PollOnce's event
+// detection (engine.Detect) consumes the underlying snapshot pairs;
+// Transitions remains as structured poll output for the daemon/tests.
 type Transition struct {
 	URL       string
 	Repo      string
@@ -85,6 +89,15 @@ type Result struct {
 	// Transitions lists state changes observed this poll, in tracking
 	// order within each repo fetch.
 	Transitions []Transition
+	// Events lists the events detection produced this poll, in
+	// tracking order (SPEC 7.2 table order within each PR;
+	// stack_unblocked/ready_to_merge are evaluated against the
+	// fully recomputed post-fetch snapshots). Non-nil, possibly
+	// empty. Hooks are NOT run by PollOnce: the daemon (Task 10)
+	// runs them for these events after this poll's single
+	// state.yaml write has persisted their dedup keys (and, for
+	// reminder_due, last_reminded_at = now).
+	Events []engine.Event
 	// GeneratedAt is state.yaml's generated_at after this poll: now on
 	// full success, the last successful poll's time otherwise (zero if
 	// no poll has ever fully succeeded).
@@ -117,6 +130,19 @@ func (r Result) OK() bool { return len(r.Failures) == 0 }
 // increments consecutive_poll_failures once per failed poll (not per
 // repo), and sets next_poll_delay_seconds via BackoffDelaySeconds.
 // Success clears poll_error/poll_error_at and resets the counter.
+//
+// Event detection (SPEC 7.2/7.3, engine.Detect) then runs for every
+// PR fetched this poll, in tracking order, against stack siblings
+// recomputed from the post-fetch snapshots (before-siblings from the
+// prior snapshots, augmented with the persisted stack_blocked_by so
+// an untracked/blocker-removed sibling still counts as "was blocked
+// last poll"). PRs not fetched this poll (failed repo, terminal, bad
+// URL) keep their lifecycle state untouched. All lifecycle updates
+// (fired keys, waiting_since, last_reminded_at, unresolved_epoch,
+// cr_reviewers, stack_blocked_by) land in the same single
+// SaveState below as the snapshots, so a crash can never persist a
+// snapshot without its dedup state (or vice versa); the returned
+// events are therefore already "spent" when the daemon runs hooks.
 //
 // Errors are returned only for load/save failures (and structurally
 // broken tracking: duplicate or empty URLs); per-repo fetch failures
@@ -152,7 +178,16 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 		return Result{}, fmt.Errorf("poll: load state.yaml: %w", err)
 	}
 
-	result := Result{Failures: map[string]string{}}
+	result := Result{Failures: map[string]string{}, Events: []engine.Event{}}
+
+	// fetchedThisPoll records every fresh snapshot stored this poll
+	// (by tracked URL) for the detection pass below; detection runs
+	// only for these PRs, never for retained/terminal snapshots.
+	type fetchedInfo struct {
+		pr       github.PR
+		baseline bool
+	}
+	fetchedThisPoll := map[string]fetchedInfo{}
 
 	// Tracked URLs in tracking order. Duplicates/empty URLs are
 	// structurally broken tracking (SPEC section 4.2 makes duplicates
@@ -262,10 +297,9 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 			}
 			isBaseline := !hasSnapshot && isTerminalState(pr.State)
 
-			// Preserve waiting_since / last_reminded_at /
-			// unresolved_epoch / fired untouched (their lifecycle
-			// is Task 8); only snapshot, cr_reviewers and baseline
-			// change here.
+			// Snapshot (and cr_reviewers, reaffirmed by detection
+			// below) change here; the rest of the lifecycle state
+			// is rewritten by the detection pass after GC.
 			entry := priorEntry
 			entry.Snapshot = pr
 			entry.CRReviewers = engine.UpdateCRReviewers(priorEntry.CRReviewers, pr)
@@ -273,6 +307,7 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 				entry.Baseline = true
 			}
 			next.PRs[ref.url] = entry
+			fetchedThisPoll[ref.url] = fetchedInfo{pr: pr, baseline: isBaseline}
 
 			result.Fetched++
 			if isBaseline {
@@ -297,6 +332,60 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 		if !trackedSet[u] {
 			delete(next.PRs, u)
 			result.Pruned++
+		}
+	}
+
+	// Event detection pass (SPEC 7.2/7.3): runs only after every
+	// repo fetch above, so stack_unblocked/ready_to_merge see the
+	// fully recomputed snapshots. Per PR in tracking order, table
+	// order within the PR. Lifecycle updates are written back into
+	// `next` entries here and persisted by the single SaveState
+	// below, atomically with the snapshots.
+	for _, feature := range tracking.Features {
+		for _, tracked := range feature.PRs {
+			info, fetched := fetchedThisPoll[tracked.URL]
+			if !fetched {
+				continue
+			}
+			repo, _, parseErr := ParsePRURL(tracked.URL)
+			if parseErr != nil {
+				continue // unreachable: fetched PRs parsed cleanly above
+			}
+			priorEntry := prior.PRs[tracked.URL]
+			var previous *github.PR
+			if prevPR, ok := SnapshotPR(priorEntry.Snapshot); ok {
+				copied := prevPR
+				previous = &copied
+			}
+			detected := engine.Detect(engine.DetectInput{
+				URL:                  tracked.URL,
+				Feature:              feature.Name,
+				Repo:                 repo,
+				Previous:             previous,
+				Current:              info.pr,
+				Tracked:              tracked,
+				RequireCI:            repoRequireCI(cfg, repo),
+				FeatureReminder:      feature.Reminder,
+				ConfigReminder:       cfg.Reminder,
+				PersistedCRReviewers: priorEntry.CRReviewers,
+				WaitingSince:         priorEntry.WaitingSince,
+				LastRemindedAt:       priorEntry.LastRemindedAt,
+				UnresolvedEpoch:      priorEntry.UnresolvedEpoch,
+				Fired:                priorEntry.Fired,
+				BeforeSiblings:       stackSiblings(feature, repo, prior.PRs, priorEntry.StackBlockedBy),
+				AfterSiblings:        stackSiblings(feature, repo, next.PRs, 0),
+				Baseline:             info.baseline,
+				LastPollAt:           prior.GeneratedAt,
+			}, now)
+			entry := next.PRs[tracked.URL]
+			entry.WaitingSince = detected.WaitingSince
+			entry.LastRemindedAt = detected.LastRemindedAt
+			entry.UnresolvedEpoch = detected.UnresolvedEpoch
+			entry.Fired = detected.Fired
+			entry.CRReviewers = detected.CRReviewers
+			entry.StackBlockedBy = detected.StackBlockedBy
+			next.PRs[tracked.URL] = entry
+			result.Events = append(result.Events, detected.Events...)
 		}
 	}
 
@@ -326,6 +415,60 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 		return result, fmt.Errorf("poll: save state.yaml: %w", err)
 	}
 	return result, nil
+}
+
+// repoRequireCI resolves a repo's require_ci from config (absent
+// repo or absent key defaults to true, SPEC 4.1).
+func repoRequireCI(cfg store.Config, repo string) bool {
+	for _, rc := range cfg.Repos {
+		if rc.Name == repo {
+			return rc.RequireCIValue()
+		}
+	}
+	return true
+}
+
+// stackSiblings builds the engine.Sibling list for one feature+repo
+// group from a state map (prior.PRs for the before picture, next.PRs
+// for the after picture): positions come from the current tracking
+// entries, states from the snapshots in `states` ("" when a sibling
+// has no usable snapshot, which never blocks).
+//
+// syntheticBlocker, when non-zero and not already a member of the
+// group, is added as a synthetic lowest-position OPEN sibling. The
+// poll passes the prior entry's persisted StackBlockedBy here: if
+// the blocker was untracked or moved to another feature since the
+// last poll it no longer appears in tracking, but it *was* the
+// blocker last poll, and stack_unblocked/ready must still see that.
+func stackSiblings(feature store.TrackingFeature, repo string, states map[string]store.StatePR, syntheticBlocker int) []engine.Sibling {
+	siblings := []engine.Sibling{}
+	seen := map[int]bool{}
+	for _, tracked := range feature.PRs {
+		sRepo, number, err := ParsePRURL(tracked.URL)
+		if err != nil || sRepo != repo {
+			continue
+		}
+		state := ""
+		if entry, ok := states[tracked.URL]; ok {
+			if pr, decodable := SnapshotPR(entry.Snapshot); decodable {
+				state = pr.State
+			}
+		}
+		siblings = append(siblings, engine.Sibling{
+			Number:   number,
+			Position: tracked.Stack,
+			State:    state,
+		})
+		seen[number] = true
+	}
+	if syntheticBlocker != 0 && !seen[syntheticBlocker] {
+		siblings = append(siblings, engine.Sibling{
+			Number:   syntheticBlocker,
+			Position: 0,
+			State:    "OPEN",
+		})
+	}
+	return siblings
 }
 
 func (p *Poller) now() time.Time {

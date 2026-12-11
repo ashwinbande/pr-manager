@@ -114,6 +114,15 @@ type StatePR struct {
 	UnresolvedEpoch int               `yaml:"unresolved_epoch"`
 	CRReviewers     []string          `yaml:"cr_reviewers,omitempty"`
 	Fired           map[string]string `yaml:"fired,omitempty"`
+
+	// StackBlockedBy is the lowest-position blocking PR number as of
+	// the last poll that ran event detection for this PR (0/absent =
+	// not stack-blocked, or no detection has run yet). Task 8 added
+	// it (additive, schema v1) so stack_unblocked can tell "was
+	// blocked last poll" even when the blocker left tracking between
+	// polls (untracked/moved), which the current tracking.yaml alone
+	// can no longer show. Only open PRs carry a non-zero value.
+	StackBlockedBy int `yaml:"stack_blocked_by,omitempty"`
 }
 
 // UI is ui.yaml (SPEC section 4.3): TUI view state only.

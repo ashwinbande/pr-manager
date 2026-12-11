@@ -93,6 +93,13 @@ type reviewSpec struct{ login, state, submitted string }
 type requestSpec struct {
 	kind, login, slug string
 }
+type checkSpec struct {
+	name, kind  string // kind: CheckRun (default) | StatusContext
+	status      string
+	conclusion  string
+	state       string // StatusContext state
+	completedAt string // CheckRun completedAt / StatusContext createdAt
+}
 type prSpec struct {
 	repo              string // owner/name, for the payload URL
 	number            int
@@ -102,6 +109,11 @@ type prSpec struct {
 	reviews           []reviewSpec
 	requests          []requestSpec
 	unresolvedThreads int
+	checks            []checkSpec
+	mergeable         string // default MERGEABLE
+	isDraft           bool
+	headOid           string // default head<number>
+	baseRefOid        string // default base<number>
 }
 
 func emptyConn(nodes []any) map[string]any {
@@ -127,14 +139,53 @@ func prPayload(spec prSpec) map[string]any {
 	if spec.decision != "" {
 		decision = spec.decision
 	}
+	headOid := spec.headOid
+	if headOid == "" {
+		headOid = fmt.Sprintf("head%d", spec.number)
+	}
+	baseRefOid := spec.baseRefOid
+	if baseRefOid == "" {
+		baseRefOid = fmt.Sprintf("base%d", spec.number)
+	}
+	mergeable := spec.mergeable
+	if mergeable == "" {
+		mergeable = "MERGEABLE"
+	}
 	var reviewNodes []any
 	for _, r := range spec.reviews {
 		reviewNodes = append(reviewNodes, map[string]any{
 			"author":      map[string]any{"login": r.login},
 			"state":       r.state,
 			"submittedAt": r.submitted,
-			"commitOid":   fmt.Sprintf("head%d", spec.number),
+			"commitOid":   headOid,
 		})
+	}
+	var checkNodes []any
+	for _, c := range spec.checks {
+		kind := c.kind
+		if kind == "" {
+			kind = "CheckRun"
+		}
+		if kind == "StatusContext" {
+			checkNodes = append(checkNodes, map[string]any{
+				"__typename": "StatusContext",
+				"context":    c.name,
+				"state":      c.state,
+				"createdAt":  c.completedAt,
+			})
+		} else {
+			var completedAt any
+			if c.completedAt != "" {
+				completedAt = c.completedAt
+			}
+			checkNodes = append(checkNodes, map[string]any{
+				"__typename":  "CheckRun",
+				"name":        c.name,
+				"status":      c.status,
+				"conclusion":  c.conclusion,
+				"completedAt": completedAt,
+			})
+		}
 	}
 	var requestNodes []any
 	for _, r := range spec.requests {
@@ -156,11 +207,11 @@ func prPayload(spec prSpec) map[string]any {
 		"title":          title,
 		"url":            fmt.Sprintf("https://github.com/%s/pull/%d", spec.repo, spec.number),
 		"state":          state,
-		"isDraft":        false,
-		"mergeable":      "MERGEABLE",
+		"isDraft":        spec.isDraft,
+		"mergeable":      mergeable,
 		"reviewDecision": decision,
-		"headRefOid":     fmt.Sprintf("head%d", spec.number),
-		"baseRefOid":     fmt.Sprintf("base%d", spec.number),
+		"headRefOid":     headOid,
+		"baseRefOid":     baseRefOid,
 		"baseRefName":    "main",
 		"headRefName":    fmt.Sprintf("feat/pr-%d", spec.number),
 		"updatedAt":      "2026-12-11T10:00:00Z",
@@ -171,7 +222,7 @@ func prPayload(spec prSpec) map[string]any {
 			"nodes": []any{
 				map[string]any{
 					"commit": map[string]any{
-						"statusCheckRollup": map[string]any{"contexts": emptyConn(nil)},
+						"statusCheckRollup": map[string]any{"contexts": emptyConn(checkNodes)},
 					},
 				},
 			},
@@ -321,6 +372,9 @@ func TestOpenToMergedStoredOnceAndNotRefetched(t *testing.T) {
 	if !res.OK() || res.Fetched != 1 || res.Baseline != 0 || res.Pruned != 0 {
 		t.Fatalf("poll1 result = %+v, want Fetched=1 no failures", res)
 	}
+	if len(res.Events) != 0 {
+		t.Fatalf("poll1 events = %+v, want none for a plain first-seen open PR", res.Events)
+	}
 	if len(res.Transitions) != 1 || res.Transitions[0].FromState != "" || res.Transitions[0].ToState != "OPEN" {
 		t.Fatalf("poll1 transitions = %+v, want first-seen OPEN", res.Transitions)
 	}
@@ -337,6 +391,9 @@ func TestOpenToMergedStoredOnceAndNotRefetched(t *testing.T) {
 	if len(res.Transitions) != 1 || res.Transitions[0].FromState != "OPEN" ||
 		res.Transitions[0].ToState != "MERGED" || res.Transitions[0].Baseline {
 		t.Fatalf("poll2 transitions = %+v, want non-baseline OPEN->MERGED", res.Transitions)
+	}
+	if len(res.Events) != 2 || res.Events[0].Name != "review_approved" || res.Events[1].Name != "pr_merged" {
+		t.Fatalf("poll2 events = %+v, want [review_approved pr_merged] in table order", res.Events)
 	}
 	entry, snap := snapshotOf(t, st, backend7002)
 	if snap.State != "MERGED" {
@@ -378,6 +435,9 @@ func TestFirstSeenTerminalPRsBaselined(t *testing.T) {
 	res := mustPoll(t, &poller)
 	if !res.OK() || res.Fetched != 2 || res.Baseline != 2 {
 		t.Fatalf("poll1 result = %+v, want Fetched=2 Baseline=2", res)
+	}
+	if len(res.Events) != 0 {
+		t.Fatalf("poll1 events = %+v, want silent baseline: no pr_merged/pr_closed/review events for first-seen terminal PRs", res.Events)
 	}
 	for url, wantState := range map[string]string{backend7003: "MERGED", backend7004: "CLOSED"} {
 		entry, snap := snapshotOf(t, st, url)
@@ -582,7 +642,10 @@ func TestCRReviewersAddPersistRemoveAcrossPolls(t *testing.T) {
 		t.Fatalf("poll1 cr_reviewers = %v, want [alice] added while decision CR", entry.CRReviewers)
 	}
 
-	// Seed Task 8 lifecycle fields; poll must preserve them untouched.
+	// Seed lifecycle fields. Task 8 detection owns them now: poll2
+	// (effective changes-requested) and poll3 (approved) must each
+	// CLEAR the seeded clock per SPEC 7.3, while the epoch and the
+	// seeded CR dedup key carry through untouched.
 	state := mustState(t, st)
 	entry = state.PRs[backend7004]
 	waiting := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
@@ -595,17 +658,17 @@ func TestCRReviewersAddPersistRemoveAcrossPolls(t *testing.T) {
 	if err := st.SaveState(state); err != nil {
 		t.Fatalf("seed lifecycle fields: %v", err)
 	}
-	assertPreserved := func(stage string) {
+	assertClockCleared := func(stage string) {
 		t.Helper()
 		got, _ := snapshotOf(t, st, backend7004)
-		if got.WaitingSince == nil || !got.WaitingSince.Equal(waiting) {
-			t.Errorf("%s waiting_since = %v, want preserved %v", stage, got.WaitingSince, waiting)
+		if got.WaitingSince != nil {
+			t.Errorf("%s waiting_since = %v, want cleared by Task 8 lifecycle (seeded %v)", stage, got.WaitingSince, waiting)
 		}
-		if got.LastRemindedAt == nil || !got.LastRemindedAt.Equal(reminded) {
-			t.Errorf("%s last_reminded_at = %v, want preserved %v", stage, got.LastRemindedAt, reminded)
+		if got.LastRemindedAt != nil {
+			t.Errorf("%s last_reminded_at = %v, want cleared with the clock (seeded %v)", stage, got.LastRemindedAt, reminded)
 		}
 		if got.UnresolvedEpoch != 7 {
-			t.Errorf("%s unresolved_epoch = %d, want preserved 7", stage, got.UnresolvedEpoch)
+			t.Errorf("%s unresolved_epoch = %d, want preserved 7 (thread count never changed)", stage, got.UnresolvedEpoch)
 		}
 		if got.Fired["review_changes_requested"] != "alice:"+ts {
 			t.Errorf("%s fired = %v, want preserved dedup key", stage, got.Fired)
@@ -626,7 +689,10 @@ func TestCRReviewersAddPersistRemoveAcrossPolls(t *testing.T) {
 	if len(entry.CRReviewers) != 1 || entry.CRReviewers[0] != "alice" {
 		t.Errorf("poll2 cr_reviewers = %v, want [alice] persisted through COMMENTED", entry.CRReviewers)
 	}
-	assertPreserved("poll2")
+	if len(res.Events) != 0 {
+		t.Errorf("poll2 events = %+v, want none (alice's latest is COMMENTED, nothing transitioned)", res.Events)
+	}
+	assertClockCleared("poll2")
 
 	// Alice APPROVES: removed from the persisted set.
 	*now = now.Add(time.Hour)
@@ -641,7 +707,14 @@ func TestCRReviewersAddPersistRemoveAcrossPolls(t *testing.T) {
 	if len(entry.CRReviewers) != 0 {
 		t.Errorf("poll3 cr_reviewers = %v, want empty after reviewer's APPROVED", entry.CRReviewers)
 	}
-	assertPreserved("poll3")
+	if len(res.Events) != 1 || res.Events[0].Name != "review_approved" ||
+		res.Events[0].Context.Reviewer != "alice" {
+		t.Errorf("poll3 events = %+v, want single review_approved by alice", res.Events)
+	}
+	assertClockCleared("poll3")
+	if got, _ := snapshotOf(t, st, backend7004); got.Fired["review_approved"] != "alice:2026-12-11T11:00:00Z" {
+		t.Errorf("poll3 fired review_approved = %q, want alice approval key persisted", got.Fired["review_approved"])
+	}
 }
 
 func TestParsePRURLAndBackoffHelpers(t *testing.T) {
