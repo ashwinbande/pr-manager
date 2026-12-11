@@ -30,7 +30,7 @@ Commands:
   daemon      Background poll loop: run, install, uninstall, restart, status
 
 Global flags (all commands): --config-dir <path>, --json, --yes
-With no command, prtui will eventually launch the TUI; in this build it shows this help.
+With no command, prtui launches the TUI (SPEC section 9).
 `
 
 func main() {
@@ -54,8 +54,9 @@ func runWithClock(args []string, stdout, stderr io.Writer, nowFn func() time.Tim
 		interactive: isTerminalFile(stdout) && isTerminalFile(os.Stdin)}
 
 	if len(rest) == 0 {
-		fmt.Fprint(stdout, usage)
-		return 0
+		// No subcommand launches the TUI (Task 12); the global
+		// --config-dir was already extracted above.
+		return launchTUI(c)
 	}
 
 	switch rest[0] {

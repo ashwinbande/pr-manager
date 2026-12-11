@@ -129,6 +129,8 @@ var UISchema = fieldsSchema(map[string]*Schema{
 			"repo":    leafSchema(),
 		}),
 	},
+	// Task 12 Done auto-collapse bookkeeping (additive, schema v1).
+	"done_auto_collapsed": leafSchema(),
 })
 
 // UnknownKey is one key not present in the schema, with its dotted path

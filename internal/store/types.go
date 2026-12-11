@@ -128,6 +128,16 @@ type StatePR struct {
 // UI is ui.yaml (SPEC section 4.3): TUI view state only.
 type UI struct {
 	Collapsed []CollapsedEntry `yaml:"collapsed,omitempty"`
+
+	// DoneAutoCollapsed records features whose Done auto-collapse
+	// (SPEC section 9.1) has already been applied, so a feature the
+	// owner re-expanded stays expanded across restarts: the absence
+	// of a collapsed entry alone cannot distinguish "owner expanded
+	// a Done feature" from "never auto-collapsed yet". The TUI
+	// removes a feature from this list while it is not Done, so
+	// becoming Done again later re-arms the auto-collapse once.
+	// Additive within schema v1 (ui.yaml is TUI-owned).
+	DoneAutoCollapsed []string `yaml:"done_auto_collapsed,omitempty"`
 }
 
 // CollapsedEntry is one collapsed tree row. Repo is nil (encoded as null)

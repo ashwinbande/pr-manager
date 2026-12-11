@@ -13,8 +13,9 @@ func runCapture(args ...string) (int, string, string) {
 }
 
 func TestHelp(t *testing.T) {
+	// Note: {} (no args) used to show help; since Task 12 it
+	// launches the TUI — covered by TestNoArgsLaunchesTUI.
 	for _, args := range [][]string{
-		{},
 		{"--help"},
 		{"-h"},
 		{"help"},
