@@ -133,6 +133,7 @@ type PRListEntry struct {
 	BlockedBy       int        `json:"blocked_by,omitempty"`
 	StackBlocked    bool       `json:"stack_blocked"`
 	BlockingPRs     []int      `json:"blocking_prs,omitempty"`
+	Reviewers       []string   `json:"reviewers,omitempty"`
 	SelfReviewedAt  *time.Time `json:"self_reviewed_at,omitempty"`
 	TeamAskedAt     *time.Time `json:"team_asked_at,omitempty"`
 	SnoozedUntil    *time.Time `json:"snoozed_until,omitempty"`
@@ -422,6 +423,25 @@ func (d derivedPR) listEntry() PRListEntry {
 		e.BlockedBy = d.derived.BlockedBy
 		if len(d.derived.BlockingPRs) > 0 {
 			e.BlockingPRs = append([]int{}, d.derived.BlockingPRs...)
+		}
+		// Reviewers: requested first (login, or team slug), then
+		// latest-review authors, deduped preserving order.
+		seen := map[string]bool{}
+		addReviewer := func(s string) {
+			if s != "" && !seen[s] {
+				seen[s] = true
+				e.Reviewers = append(e.Reviewers, s)
+			}
+		}
+		for _, req := range d.snap.pr.ReviewRequests {
+			if req.Login != "" {
+				addReviewer(req.Login)
+			} else {
+				addReviewer(req.Slug)
+			}
+		}
+		for _, r := range d.snap.pr.LatestReviews {
+			addReviewer(r.AuthorLogin)
 		}
 	} else {
 		e.CICategory = ciUnknown

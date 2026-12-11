@@ -437,10 +437,8 @@ func TestInitialRenderShowsFixtureTree(t *testing.T) {
 	svc, st, _ := newFixture(t, baseTime.Add(-time.Minute), "")
 	tm := startProgram(t, newTestModel(svc, st), 110, 28)
 
-	// At 110 wide the table hides the FLAGS column (first to
-	// hide), so self-reviewed is not rendered in this view.
-	waitForText(t, tm, "Entity resolution", "#7002", "CHANGES REQ", "⚠3 threads",
-		"stack 1/3", "blocked-by #7002", "Done", "2/2 merged")
+	waitForText(t, tm, "Entity resolution", "#7002", "CHANGES REQ", "⚠3",
+		"1/3", "☾", "✓", "carol", "Done", "2/2 merged")
 
 	m := finalModel(t, tm)
 	// Selection starts on the first feature row.

@@ -309,6 +309,12 @@ func helpStaticLines() []string {
 		"custom keys    config.yaml keybindings run like hook commands",
 		"               ({{placeholders}}, PR_MANAGER_* env, via=keybinding in",
 		"               actions.log); built-in keys cannot be rebound.",
+		"table STATE icons — ● CI state: green pass · red failed ·",
+		"  amber pending · grey none/unknown",
+		"  ☾ snoozed · ✓ self-reviewed · → team-asked ·",
+		"  ◷ waiting on review · ? no snapshot (never polled)",
+		"table REVIEWERS column — requested reviewers first, then",
+		"  people who submitted a review (team shows its slug)",
 		"PR-scoped keys (o v d r a c m S T z x f [ ] L) on a feature/repo",
 		"row do nothing but show 'select a PR first'.",
 	}

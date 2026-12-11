@@ -163,7 +163,7 @@ func tableTestModel(cursor int) Model {
 		Number: 6004, Title: "A long title for the first PR", Status: "ci_failed",
 		CICategory: "failed", SnapshotPresent: true, Stack: 1, StackTotal: 3,
 		BlockedBy: 6001, UnresolvedCount: 2, Snoozed: true, SnoozedUntil: &ts,
-		SelfReviewedAt: &ts,
+		SelfReviewedAt: &ts, Reviewers: []string{"carol", "backend-reviewers", "alice"},
 	}
 	pr2 := &core.PRListEntry{
 		Number: 6005, Title: "Second PR", Status: "ready_to_merge",
@@ -202,21 +202,33 @@ func colTotal(cols []tableCol) int {
 	return t
 }
 
-func TestTableColsShrinkTitleHideFlagsFirst(t *testing.T) {
+func TestTableColsShrinkTitleHideOrder(t *testing.T) {
 	cols := tableCols(136)
 	if len(cols) != 8 || colTotal(cols) != 136 {
 		t.Fatalf("wide cols = %v total %d, want 8 cols totalling 136", colKeys(cols), colTotal(cols))
 	}
+	k136 := colKeys(cols)
+	if !k136["state"] || !k136["reviewers"] || k136["ci"] || k136["flags"] {
+		t.Fatalf("wide cols want state+reviewers, no ci/flags: %v", k136)
+	}
 	cols = tableCols(76)
 	k := colKeys(cols)
-	if k["flags"] || k["blocked"] || k["threads"] {
-		t.Fatalf("76 wide should hide flags/blocked/threads, got %v", k)
+	if k["reviewers"] {
+		t.Fatalf("76 wide should hide reviewers first, got %v", k)
 	}
-	if !k["num"] || !k["title"] || !k["status"] || !k["ci"] || !k["stack"] {
-		t.Fatalf("76 wide lost core cols: %v", k)
+	if !k["blocked"] || !k["threads"] || !k["stack"] || !k["state"] {
+		t.Fatalf("76 wide lost narrow cols: %v", k)
 	}
 	if colTotal(cols) != 76 {
 		t.Fatalf("76 total = %d, want 76 (%v)", colTotal(cols), cols)
+	}
+	cols = tableCols(62)
+	k = colKeys(cols)
+	if k["reviewers"] || k["blocked"] || k["threads"] || !k["stack"] || !k["state"] {
+		t.Fatalf("62 wide should hide reviewers+blocked+threads, got %v", k)
+	}
+	if colTotal(cols) != 62 {
+		t.Fatalf("62 total = %d, want 62 (%v)", colTotal(cols), cols)
 	}
 	cols = tableCols(36)
 	k = colKeys(cols)
@@ -242,7 +254,7 @@ func TestRenderTreeTableFullGridMergedGroup(t *testing.T) {
 		}
 	}
 	plain := stripANSI([]byte(out))
-	for _, want := range []string{"╭─ prs", "TITLE", "STATUS", "BLOCKED BY", "FLAGS", "┼", "[CI FAIL]", "ci=failed", "stack 1/3", "blocked-by #6001", "⚠2 threads", "snoozed"} {
+	for _, want := range []string{"╭─ prs", "TITLE", "STATUS", "STATE", "REVIEWERS", "BLOCKED", "┼", "CI FAIL", "1/3", "#6001", "⚠2", "☾", "✓", "carol"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("table missing %q:\n%s", want, plain)
 		}
@@ -275,6 +287,21 @@ func TestRenderTreeTableFullGridMergedGroup(t *testing.T) {
 	if !strings.Contains(prLine, "[1;97") {
 		t.Fatalf("PR title missing bold bright-white fg (dark): %q", prLine)
 	}
+	prPlain := stripANSI([]byte(prLine))
+	for _, unwanted := range []string{"[", "ci=", "threads", "stack ", "blocked-by", "snoozed", "self-reviewed"} {
+		if strings.Contains(prPlain, unwanted) {
+			t.Fatalf("PR cell text still contains %q: %q", unwanted, prPlain)
+		}
+	}
+	if !strings.Contains(prLine, "●") {
+		t.Fatalf("CI cell missing coloured circle: %q", prPlain)
+	}
+	if !strings.Contains(prPlain, "backen") || strings.Contains(prPlain, "backend-reviewers") {
+		t.Fatalf("reviewer names not capped at 6 letters: %q", prPlain)
+	}
+	if strings.Contains(prPlain, ",") {
+		t.Fatalf("reviewer names still comma-separated: %q", prPlain)
+	}
 	heading := lines[1]
 	if !strings.Contains(heading, "[1;97") {
 		t.Fatalf("heading missing bold bright-white fg (dark): %q", heading)
@@ -287,6 +314,15 @@ func TestRenderTreeTableFullGridMergedGroup(t *testing.T) {
 	}
 	if !strings.Contains(stripANSI([]byte(lines[8])), "┼") {
 		t.Fatalf("rule under PR row missing ┼ junction: %q", stripANSI([]byte(lines[8])))
+	}
+}
+
+func TestHelpLegendExplainsStateIcons(t *testing.T) {
+	joined := strings.Join(helpStaticLines(), "\n")
+	for _, want := range []string{"table STATE icons", "☾ snoozed", "✓ self-reviewed", "→ team-asked", "◷ waiting", "? no snapshot", "REVIEWERS column"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("help legend missing %q:\n%s", want, joined)
+		}
 	}
 }
 

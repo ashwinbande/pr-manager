@@ -828,8 +828,8 @@ func (m Model) renderTree(width, height int) string {
 // Outer rounded border (borderedPane), sticky heading row,
 // │ between cells, ─ under heading and every row. Feature/repo
 // rows are merged cells: one grey line, no inner │. Widths:
-// Title shrinks first, then columns hide Flags → Blocked-by →
-// Threads → Stack → CI; #, Title, Status are last kept.
+// Title shrinks first, then columns hide Reviewers → Blocked
+// → Threads → Stack → State; #, Title, Status are last kept.
 
 func (m Model) inTableMode() bool {
 	return !m.detailOpen && !m.diffOpen && m.overlay == overlayNone
@@ -863,12 +863,12 @@ func tableCols(avail int) []tableCol {
 	cols := []tableCol{
 		{"num", "#", 7},
 		{"title", "TITLE", 40},
-		{"status", "STATUS", 18},
-		{"ci", "CI", 13},
-		{"threads", "THREADS", 12},
-		{"stack", "STACK", 12},
-		{"blocked", "BLOCKED BY", 17},
-		{"flags", "FLAGS", 24},
+		{"status", "STATUS", 16},
+		{"state", "STATE", 12},
+		{"threads", "THREADS", 8},
+		{"stack", "STACK", 7},
+		{"blocked", "BLOCKED", 8},
+		{"reviewers", "REVIEWERS", 20},
 	}
 	total := func() int {
 		t := 0
@@ -896,7 +896,7 @@ func tableCols(avail int) []tableCol {
 			}
 		}
 	}
-	for _, key := range []string{"flags", "blocked", "threads", "stack", "ci"} {
+	for _, key := range []string{"reviewers", "blocked", "threads", "stack", "state"} {
 		if total() <= avail {
 			break
 		}
@@ -989,6 +989,16 @@ func (m Model) groupTableLine(r row, avail int, selected bool) string {
 	return fitWidth(line, avail)
 }
 
+// capReviewerName caps a reviewer login/slug at 6 letters for
+// the REVIEWERS column; full names stay in detail/--json.
+func capReviewerName(s string) string {
+	r := []rune(s)
+	if len(r) > 6 {
+		return string(r[:6])
+	}
+	return s
+}
+
 func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool) string {
 	pr := r.pr
 	sep := styleWithBg(lipgloss.NewStyle().Foreground(accentColor), selBg, selected).Render("│")
@@ -996,29 +1006,13 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 	if selected {
 		marker = "›"
 	}
-	flags := []string{}
-	if pr.Snoozed && pr.SnoozedUntil != nil {
-		flags = append(flags, "snoozed")
-	}
-	if pr.SelfReviewedAt != nil {
-		flags = append(flags, "self-reviewed")
-	}
-	if pr.TeamAskedAt != nil {
-		flags = append(flags, "team-asked "+formatAge(now, *pr.TeamAskedAt))
-	}
-	if pr.WaitingSince != nil {
-		flags = append(flags, "waiting "+formatAge(now, *pr.WaitingSince))
-	}
-	if !pr.SnapshotPresent {
-		flags = append(flags, "no-snapshot")
-	}
 	threads := ""
 	if pr.UnresolvedCount > 0 {
-		threads = fmt.Sprintf("⚠%d threads", pr.UnresolvedCount)
+		threads = fmt.Sprintf("⚠%d", pr.UnresolvedCount)
 	}
 	blocked := ""
 	if pr.BlockedBy > 0 {
-		blocked = fmt.Sprintf("blocked-by #%d", pr.BlockedBy)
+		blocked = fmt.Sprintf("#%d", pr.BlockedBy)
 	}
 	cell := func(key, plain string, st lipgloss.Style) string {
 		for _, c := range cols {
@@ -1029,6 +1023,28 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 		return ""
 	}
 	plainSt := styleForSelected(lipgloss.NewStyle(), selected)
+	// STATE cell: CI circle first, then flag icons (legend in
+	// help): ☾ snoozed · ✓ self-reviewed · → team-asked ·
+	// ◷ waiting · ? no-snapshot.
+	state := ciStyleFor(pr.CICategory, selected).Render("●")
+	addIcon := func(s string, st lipgloss.Style) {
+		state += plainSt.Render(" ") + st.Render(s)
+	}
+	if pr.Snoozed && pr.SnoozedUntil != nil {
+		addIcon("☾", plainSt)
+	}
+	if pr.SelfReviewedAt != nil {
+		addIcon("✓", plainSt)
+	}
+	if pr.TeamAskedAt != nil {
+		addIcon("→", plainSt)
+	}
+	if pr.WaitingSince != nil {
+		addIcon("◷", plainSt)
+	}
+	if !pr.SnapshotPresent {
+		addIcon("?", warnStyleFor(selected))
+	}
 	parts := make([]string, 0, len(cols))
 	for _, c := range cols {
 		switch c.key {
@@ -1038,21 +1054,25 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 			titleSt := styleWithBg(lipgloss.NewStyle().Foreground(titleFg).Bold(true), selBg, selected)
 			parts = append(parts, cell("title", displayTitle(pr.Title, pr.SnapshotPresent), titleSt))
 		case "status":
-			parts = append(parts, cell("status", "["+statusBadge(pr.Status)+"]", badgeStyleFor(pr.Status, selected)))
-		case "ci":
-			parts = append(parts, cell("ci", "ci="+pr.CICategory, ciStyleFor(pr.CICategory, selected)))
+			parts = append(parts, cell("status", statusBadge(pr.Status), badgeStyleFor(pr.Status, selected)))
+		case "state":
+			s := state
+			if tw := textWidth(s); tw < c.width {
+				s += plainSt.Render(strings.Repeat(" ", c.width-tw))
+			}
+			parts = append(parts, s)
 		case "threads":
 			parts = append(parts, cell("threads", threads, warnStyleFor(selected)))
 		case "stack":
-			parts = append(parts, cell("stack", fmt.Sprintf("stack %d/%d", pr.Stack, pr.StackTotal), plainSt))
+			parts = append(parts, cell("stack", fmt.Sprintf("%d/%d", pr.Stack, pr.StackTotal), plainSt))
 		case "blocked":
 			parts = append(parts, cell("blocked", blocked, warnStyleFor(selected)))
-		case "flags":
-			st := plainSt
-			if !pr.SnapshotPresent {
-				st = warnStyleFor(selected)
+		case "reviewers":
+			capped := make([]string, len(pr.Reviewers))
+			for i, name := range pr.Reviewers {
+				capped[i] = capReviewerName(name)
 			}
-			parts = append(parts, cell("flags", strings.Join(flags, " · "), st))
+			parts = append(parts, cell("reviewers", strings.Join(capped, " "), plainSt))
 		}
 	}
 	return strings.Join(parts, sep)
