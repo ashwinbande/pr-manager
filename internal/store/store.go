@@ -144,3 +144,7 @@ func (s *Store) ConfigPath() string   { return filepath.Join(s.Dir, "config.yaml
 func (s *Store) TrackingPath() string { return filepath.Join(s.Dir, "tracking.yaml") }
 func (s *Store) StatePath() string    { return filepath.Join(s.Dir, "state.yaml") }
 func (s *Store) UIPath() string       { return filepath.Join(s.Dir, "ui.yaml") }
+
+// ActionsLogPath is the append-only hook action log (SPEC section 8.5).
+// Its lockfile is ActionsLogPath()+".lock" via AcquireLock.
+func (s *Store) ActionsLogPath() string { return filepath.Join(s.Dir, "actions.log") }

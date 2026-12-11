@@ -103,6 +103,24 @@ func writeLockContent(f *os.File, content string) error {
 	return f.Close()
 }
 
+// AcquireLock acquires target's lockfile (target+".lock", the SPEC
+// section 4 pattern) and returns its release function. It holds exactly
+// the semantics of the internal acquireLock: O_EXCL create with pid +
+// timestamp + token, a live holder is waited on up to the store's lock
+// timeout, a dead/unparseable holder's lock is broken. Exported for the
+// actions.log append path (SPEC section 8.5), which needs the same
+// lockfile protocol around a non-YAML file: daemon appends and
+// `prtui hooks test --execute` appends must serialise — including
+// across log rotation — so a manual test run can never race a daemon
+// rotation mid-rename. The returned release function is idempotent.
+func (s *Store) AcquireLock(target string) (func() error, error) {
+	lock, err := s.acquireLock(target)
+	if err != nil {
+		return nil, err
+	}
+	return lock.Release, nil
+}
+
 // Release removes the lockfile if it still carries this lock's token.
 // It is idempotent.
 func (l *fileLock) Release() error {
