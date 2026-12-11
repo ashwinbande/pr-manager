@@ -25,7 +25,7 @@ Commands:
   config      Manage config.yaml: init, validate, path
   doctor      Check gh, auth, and config validity
   feature     Manage features: create, list, show, archive, unarchive
-  pr          Track PRs: list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze, open, diff, re-request, approve, comment, merge
+  pr          Track PRs: list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze, open, diff, re-request, approve, comment, comments, reply, merge
   hooks       Inspect hooks: list, test, log
   daemon      Background poll loop: run, install, uninstall, restart, status
   completion  Print shell completion: bash, zsh, fish

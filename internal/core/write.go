@@ -34,6 +34,9 @@ type GitHubOps interface {
 	RequestReviewers(ctx context.Context, repo string, number int, users, teams []string) error
 	ApprovePR(ctx context.Context, repo string, number int, bodyFile string) error
 	CommentPR(ctx context.Context, repo string, number int, bodyFile string) error
+	FetchPullRequestComments(ctx context.Context, repo string, number int) (github.PullRequestComments, error)
+	CreateIssueComment(ctx context.Context, repo string, number int, bodyFile string) error
+	ReplyToThread(ctx context.Context, threadID, body string) error
 	MergePR(ctx context.Context, repo string, number int, method string, deleteBranch bool) error
 }
 

@@ -29,6 +29,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/glamour"
 
 	"pr-manager/internal/config"
 	"pr-manager/internal/core"
@@ -50,6 +51,9 @@ type Reader interface {
 	ReRequestReview(context.Context, core.PRRef) (core.ReRequestResult, error)
 	ApprovePR(context.Context, core.PRRef, core.BodyInput) (core.ReviewResult, error)
 	CommentPR(context.Context, core.PRRef, core.BodyInput) (core.ReviewResult, error)
+	ListPRComments(context.Context, core.PRRef) (core.CommentsView, error)
+	PostTopLevelComment(context.Context, core.PRRef, core.BodyInput) (core.ReviewResult, error)
+	ReplyToThread(context.Context, core.PRRef, string, core.BodyInput) (core.ReplyResult, error)
 	MergePreflight(context.Context, core.PRRef) (core.MergePreflightView, error)
 	MergePR(context.Context, core.PRRef, core.MergeOptions) (core.MergeResult, error)
 	MarkSelfReviewed(core.PRRef, bool) (core.PRResult, error)
@@ -149,6 +153,18 @@ type diffLoadedMsg struct {
 	err    error
 }
 
+type commentsLoadedMsg struct {
+	url  string
+	seq  int
+	view core.CommentsView
+	err  error
+}
+
+// commentsSentMsg reports a drawer send (top-level or reply) outcome.
+type commentsSentMsg struct {
+	err error
+}
+
 // Model is the BubbleTea model. It is used by value (the BubbleTea
 // convention); maps/slices are rebuilt rather than mutated in
 // place where sharing would be unsafe.
@@ -182,6 +198,25 @@ type Model struct {
 	diffErr     string
 	diffLoading bool
 	diffVP      viewport.Model
+
+	// Comments drawer (c): chat timeline + pinned bottom composer.
+	commentsOpen    bool
+	commentsURL     string
+	commentsSeq     int
+	commentsView    *core.CommentsView
+	commentsErr     string
+	commentsLoading bool
+	commentsVP      viewport.Model
+	commentsStarts  []int // first rendered line per timeline item
+	commentsSel     int   // selected timeline item (scroll mode)
+	commentsTyping  bool  // true = keys go to bottom box; false = scroll mode
+	commentsText    textBuffer
+	commentsBoxErr  string
+	replyThreadID   string
+	replyLabel      string
+
+	commentsRenderCache map[string][]string
+	commentsGlCache     map[int]*glamour.TermRenderer
 
 	notice      string
 	noticeTicks int
@@ -339,6 +374,14 @@ func (m Model) loadDetailCmd(url string, seq int) tea.Cmd {
 	}
 }
 
+func (m Model) loadCommentsCmd(url string, seq int) tea.Cmd {
+	svc := m.svc
+	return func() tea.Msg {
+		view, err := svc.ListPRComments(context.Background(), core.PRRef{Raw: url})
+		return commentsLoadedMsg{url: url, seq: seq, view: view, err: err}
+	}
+}
+
 func (m Model) loadDiffCmd(url string) tea.Cmd {
 	svc := m.svc
 	return func() tea.Msg {
@@ -359,6 +402,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.height = msg.Height
 		}
 		m.resizeDiff()
+		m.resizeComments()
+		m.refreshCommentsContent(false)
 		m.ensureVisible()
 		m.marqueeOffset, m.marqueeHold, m.marqueeFor = 0, 0, 0
 		return m, nil
@@ -461,6 +506,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, m.loadDetailCmd(pr.URL, m.detailSeq)
 			}
 		}
+		if m.commentsOpen {
+			if pr := m.selectedPR(); pr != nil && pr.URL == m.commentsURL {
+				m.commentsSeq++
+				m.commentsLoading = true
+				return m, m.loadCommentsCmd(pr.URL, m.commentsSeq)
+			}
+		}
 		return m, nil
 
 	case detailLoadedMsg:
@@ -487,6 +539,46 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.resizeDiff()
 				m.diffVP.SetContent(msg.result.Patch)
 			}
+		}
+		return m, nil
+
+	case commentsLoadedMsg:
+		if msg.seq == m.commentsSeq && msg.url == m.commentsURL {
+			m.commentsLoading = false
+			if msg.err != nil {
+				m.commentsErr = msg.err.Error()
+				m.commentsView = nil
+			} else {
+				m.commentsErr = ""
+				v := msg.view
+				m.commentsView = &v
+				if m.commentsSel < 0 || m.commentsSel >= len(v.Items) {
+					// -1 sentinel (open/send) and overflow land on latest.
+					m.commentsSel = len(v.Items) - 1
+				}
+				m.resizeComments()
+				m.refreshCommentsContent(true)
+			}
+		}
+		return m, nil
+
+	case commentsSentMsg:
+		if msg.err != nil {
+			m.commentsBoxErr = msg.err.Error()
+			m.setNotice("send failed: " + msg.err.Error())
+			return m, nil
+		}
+		m.commentsText.Reset()
+		m.commentsBoxErr = ""
+		m.replyThreadID = ""
+		m.replyLabel = ""
+		m.commentsTyping = true
+		m.commentsSel = -1 // latest once reloaded
+		m.setNotice("sent")
+		if m.commentsOpen && m.commentsURL != "" {
+			m.commentsSeq++
+			m.commentsLoading = true
+			return m, m.loadCommentsCmd(m.commentsURL, m.commentsSeq)
 		}
 		return m, nil
 
@@ -546,7 +638,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// exactly like separate keypresses. Text overlays are the
 		// exception: there a multi-rune message is typed/pasted
 		// text and must be inserted verbatim, not folded.
-		if msg.Type == tea.KeyRunes && len(msg.Runes) > 1 && !msg.Paste && !m.overlayIsText() {
+		if msg.Type == tea.KeyRunes && len(msg.Runes) > 1 && !msg.Paste && !m.overlayIsText() && !m.commentsIsTyping() {
 			var cmds []tea.Cmd
 			cur := m
 			for _, r := range msg.Runes {
@@ -575,6 +667,11 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// tree/diff keys (including the global r) do not fire underneath it.
 	if m.overlay != overlayNone {
 		return m.updateOverlayKey(msg)
+	}
+
+	// Comments drawer focused: typing-mode or scroll-mode keys only.
+	if m.commentsOpen {
+		return m.updateCommentsKey(msg)
 	}
 
 	// Diff pane focused: pane-local keys only (r refreshes the diff —
@@ -668,8 +765,7 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.selectPRFirst()
 			return m, nil
 		}
-		m.openComposer("comment", pr.URL)
-		return m, nil
+		return m, m.openCommentsDrawer(pr.URL)
 	case "m":
 		pr, ok := m.requirePR()
 		if !ok {
@@ -1069,6 +1165,21 @@ func (m Model) move(delta int) (tea.Model, tea.Cmd) {
 		m.detail = nil
 		m.detailURL = ""
 		m.detailErr = ""
+	}
+	if m.commentsOpen {
+		if pr := m.selectedPR(); pr != nil {
+			m.commentsSeq++
+			m.commentsURL = pr.URL
+			m.commentsView = nil
+			m.commentsErr = ""
+			m.commentsSel = -1 // latest once loaded
+			m.commentsLoading = true
+			m.resizeComments()
+			return m, m.loadCommentsCmd(pr.URL, m.commentsSeq)
+		}
+		m.commentsView = nil
+		m.commentsURL = ""
+		m.commentsErr = ""
 	}
 	return m, nil
 }

@@ -189,6 +189,13 @@ func (m Model) treeVisibleRows() int {
 		}
 		return atLeast1(tableContentRowsVisible(treeH))
 	}
+	if m.commentsOpen {
+		treeH, _, wide, stacked := m.commentsLayout()
+		if wide || stacked {
+			return atLeast1(tableRowsVisible(treeH))
+		}
+		return atLeast1(tableContentRowsVisible(treeH))
+	}
 	if m.detailOpen && m.overlay == overlayNone {
 		if width >= 90 {
 			treeOuterW := width * 55 / 100

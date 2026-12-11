@@ -51,6 +51,11 @@ func (f *fakeDiff) RequestReviewers(_ context.Context, _ string, _ int, _, _ []s
 }
 func (f *fakeDiff) ApprovePR(_ context.Context, _ string, _ int, _ string) error { return nil }
 func (f *fakeDiff) CommentPR(_ context.Context, _ string, _ int, _ string) error { return nil }
+func (f *fakeDiff) FetchPullRequestComments(_ context.Context, _ string, _ int) (github.PullRequestComments, error) {
+	return github.PullRequestComments{Comments: []github.ConversationComment{}, Reviews: []github.ReviewBody{}, Threads: []github.ReviewThread{}}, nil
+}
+func (f *fakeDiff) CreateIssueComment(_ context.Context, _ string, _ int, _ string) error { return nil }
+func (f *fakeDiff) ReplyToThread(_ context.Context, _, _ string) error                    { return nil }
 func (f *fakeDiff) MergePR(_ context.Context, _ string, _ int, _ string, _ bool) error {
 	return nil
 }

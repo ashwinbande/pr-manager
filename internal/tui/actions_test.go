@@ -46,6 +46,16 @@ type fakeGitHub struct {
 	commentBody     string
 	mergeCalls      int
 	mergeMethod     string
+
+	commentsData       github.PullRequestComments
+	fetchCommentsCalls int
+	issueCommentCalls  int
+	issueCommentBody   string
+	replyCalls         int
+	replyThreadID      string
+	replyBody          string
+	replyErr           error
+	commentsErr        error
 }
 
 func (f *fakeGitHub) logCall(s string) {
@@ -135,6 +145,36 @@ func (f *fakeGitHub) CommentPR(_ context.Context, repo string, number int, bodyF
 	f.commentCalls++
 	f.commentBody = readBodyFile(bodyFile)
 	return nil
+}
+
+func (f *fakeGitHub) FetchPullRequestComments(_ context.Context, repo string, number int) (github.PullRequestComments, error) {
+	f.logCall(fmt.Sprintf("fetchcomments %s#%d", repo, number))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fetchCommentsCalls++
+	if f.commentsErr != nil {
+		return github.PullRequestComments{}, f.commentsErr
+	}
+	return f.commentsData, nil
+}
+
+func (f *fakeGitHub) CreateIssueComment(_ context.Context, repo string, number int, bodyFile string) error {
+	f.logCall(fmt.Sprintf("issuecomment %s#%d file=%q", repo, number, bodyFile))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.issueCommentCalls++
+	f.issueCommentBody = readBodyFile(bodyFile)
+	return nil
+}
+
+func (f *fakeGitHub) ReplyToThread(_ context.Context, threadID, body string) error {
+	f.logCall(fmt.Sprintf("reply thread=%s", threadID))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.replyCalls++
+	f.replyThreadID = threadID
+	f.replyBody = body
+	return f.replyErr
 }
 
 func (f *fakeGitHub) MergePR(_ context.Context, repo string, number int, method string, deleteBranch bool) error {
@@ -262,40 +302,103 @@ func TestComposerApproveWithBodyAndEmptyBody(t *testing.T) {
 	})
 }
 
-func TestComposerCommentSubmitAndCancelDiscards(t *testing.T) {
-	fake := &fakeGitHub{}
+func commentsTestData() github.PullRequestComments {
+	at := func(h int) time.Time { return time.Date(2026, 12, 11, h, 0, 0, 0, time.UTC) }
+	out := github.PullRequestComments{
+		Comments: []github.ConversationComment{
+			{ID: "c1", Author: "alice", Body: "OLDESTFIRST message body", CreatedAt: at(8)},
+		},
+		Reviews: []github.ReviewBody{
+			{ID: "r1", Author: "bob", Body: "review note body", State: "COMMENTED", SubmittedAt: func() *time.Time { t := at(12); return &t }()},
+		},
+		Threads: []github.ReviewThread{
+			{ID: "thread-1", IsResolved: false, Path: "main.go", Line: 42, Comments: []github.ThreadMessage{
+				{ID: "tc1", Author: "carol", Body: "thread root body", CreatedAt: at(9)},
+				{ID: "tc2", Author: "alice", Body: "thread reply body", CreatedAt: at(10)},
+			}},
+		},
+	}
+	for i := 0; i < 25; i++ {
+		out.Comments = append(out.Comments, github.ConversationComment{
+			ID: fmt.Sprintf("f%d", i), Author: "dan", Body: fmt.Sprintf("filler %d", i), CreatedAt: at(13).Add(time.Duration(i) * time.Minute),
+		})
+	}
+	out.Comments = append(out.Comments, github.ConversationComment{ID: "last", Author: "erin", Body: "LASTMESSAGE body", CreatedAt: at(14)})
+	out.Reviews[0].SubmittedAt = func() *time.Time { t := at(13).Add(30 * time.Minute); return &t }()
+	return out
+}
+
+func TestCommentsDrawerOpenSendAndDiscard(t *testing.T) {
+	fake := &fakeGitHub{commentsData: commentsTestData()}
 	svc, st := newActionFixture(t, fake, "")
 	tm := startProgram(t, newTestModel(svc, st), 110, 30)
 	waitForText(t, tm, "#7002")
 	selectRows(tm, 2)
 	waitForText(t, tm, "› #7002")
 
-	// Cancel discards: type a comment, Esc, zero write calls.
+	// c opens the drawer in scroll mode, pinned to the latest message
+	// (selected, accent bar), box showing its placeholder.
 	sendKey(tm, "c")
-	waitForText(t, tm, "comment delightiq/diq-backend#7002")
+	waitForText(t, tm, "LASTMESSAGE", "[scroll]", "Type a comment", "┃")
+
+	// c focuses the box; type, Esc to scroll mode, Esc again closes:
+	// draft discarded, zero writes.
+	sendKey(tm, "c")
+	waitForText(t, tm, "[typing]")
 	sendKey(tm, "draft that must be discarded")
 	sendKey(tm, "esc")
-	waitForText(t, tm, "comment cancelled")
-	// Cancel an approve too.
-	sendKey(tm, "a")
-	waitForText(t, tm, "approve delightiq/diq-backend#7002")
-	sendKey(tm, "draft approval")
+	waitForText(t, tm, "j/k select")
 	sendKey(tm, "esc")
-	waitForText(t, tm, "approve cancelled")
+	waitForText(t, tm, "› #7002")
 	time.Sleep(150 * time.Millisecond)
-	if _, _, _, req, approve, comment, merge := fake.counts(); req != 0 || approve != 0 || comment != 0 || merge != 0 {
-		t.Fatalf("cancel produced writes req=%d approve=%d comment=%d merge=%d (calls=%v)", req, approve, comment, merge, fake.calls)
+	fake.mu.Lock()
+	if fake.issueCommentCalls != 0 || fake.replyCalls != 0 || fake.commentCalls != 0 {
+		t.Fatalf("discard produced writes issue=%d reply=%d reviewComment=%d", fake.issueCommentCalls, fake.replyCalls, fake.commentCalls)
 	}
+	fake.mu.Unlock()
 
-	// Submit a real comment.
+	// Reopen (scroll mode), c focuses the box, Ctrl+S sends top-level.
 	sendKey(tm, "c")
-	waitForText(t, tm, "comment delightiq/diq-backend#7002")
+	waitForText(t, tm, "LASTMESSAGE")
+	sendKey(tm, "c")
+	waitForText(t, tm, "[typing]")
 	sendKey(tm, "please address the migration note")
 	sendCtrlS(tm)
-	waitForText(t, tm, "commented on delightiq/diq-backend#7002")
+	waitForText(t, tm, "sent")
 	fake.mu.Lock()
-	if fake.commentCalls != 1 || fake.commentBody != "please address the migration note" {
-		t.Fatalf("comment calls=%d body=%q", fake.commentCalls, fake.commentBody)
+	if fake.issueCommentCalls != 1 || fake.issueCommentBody != "please address the migration note" {
+		t.Fatalf("issue calls=%d body=%q", fake.issueCommentCalls, fake.issueCommentBody)
+	}
+	fake.mu.Unlock()
+	_ = finalModel(t, tm)
+}
+
+func TestCommentsDrawerReplyInThread(t *testing.T) {
+	fake := &fakeGitHub{commentsData: commentsTestData()}
+	svc, st := newActionFixture(t, fake, "")
+	tm := startProgram(t, newTestModel(svc, st), 110, 30)
+	waitForText(t, tm, "#7002")
+	selectRows(tm, 2)
+	waitForText(t, tm, "› #7002")
+	sendKey(tm, "c")
+	// Drawer opens in scroll mode pinned to latest; the early thread
+	// is off-screen until we jump to the top.
+	waitForText(t, tm, "LASTMESSAGE", "[scroll]")
+	sendKey(tm, "g")
+	waitForText(t, tm, "thread root body", "thread reply body")
+	// Select the thread (2nd item chronologically), reply.
+	sendKey(tm, "j")
+	sendKey(tm, "enter")
+	waitForText(t, tm, "reply to @carol")
+	sendKey(tm, "fixed in abc123")
+	sendCtrlS(tm)
+	waitForText(t, tm, "sent")
+	fake.mu.Lock()
+	if fake.replyCalls != 1 || fake.replyThreadID != "thread-1" || fake.replyBody != "fixed in abc123" {
+		t.Fatalf("reply calls=%d thread=%q body=%q", fake.replyCalls, fake.replyThreadID, fake.replyBody)
+	}
+	if fake.issueCommentCalls != 0 {
+		t.Fatalf("reply also posted top-level: %d", fake.issueCommentCalls)
 	}
 	fake.mu.Unlock()
 	_ = finalModel(t, tm)

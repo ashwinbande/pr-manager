@@ -14,7 +14,7 @@ import (
 // comment/merge, SPEC sections 11-12; Task 11, in pr_write_cmd.go).
 // Thin CLI adapters over internal/core.
 
-const prUsage = `Usage: pr-manager pr <list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|open|diff|re-request|approve|comment|merge> [options]
+const prUsage = `Usage: pr-manager pr <list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|open|diff|re-request|approve|comment|comments|reply|merge> [options]
 
 Commands:
   list [--feature <name>] [--repo <owner/repo>] [--status <s>] [--open-only] [--require-fresh]
@@ -33,6 +33,8 @@ Commands:
   re-request <PRREF>                   Re-request review from current/past reviewers
   approve <PRREF> [--body <text>|--body-file <path>]   Approve the PR
   comment <PRREF> (--body <text>|--body-file <path>)   Comment on the PR
+  comments <PRREF> [--json]              List live PR conversation (oldest first)
+  reply <PRREF> --thread <id> (--body <text>|--body-file <path>)  Reply in a review thread
   merge <PRREF> [--method merge|squash|rebase] [--delete-branch] [--yes] [--override-stack]
                                        Merge the PR after live preflight (confirm-gated)
 
@@ -42,7 +44,7 @@ Global flags: --config-dir <path>, --json, --yes, --override-stack (merge only)
 
 func (c *cli) cmdPR(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "pr-manager pr: missing subcommand (list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze, open, diff, re-request, approve, comment, merge)", "Run 'pr-manager pr --help' for usage")
+		return c.fail("usage_error", "pr-manager pr: missing subcommand (list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze, open, diff, re-request, approve, comment, comments, reply, merge)", "Run 'pr-manager pr --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -76,6 +78,10 @@ func (c *cli) cmdPR(args []string) int {
 		return c.cmdPRApprove(args[1:])
 	case "comment":
 		return c.cmdPRComment(args[1:])
+	case "comments":
+		return c.cmdPRComments(args[1:])
+	case "reply":
+		return c.cmdPRReply(args[1:])
 	case "merge":
 		return c.cmdPRMerge(args[1:])
 	default:

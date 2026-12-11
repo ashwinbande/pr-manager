@@ -93,7 +93,7 @@ Unfiled bucket stack-blocks everything above it; that is the manual
 stack order working as designed, not a bug.
 
 In the TUI (`./pr-manager` with no command): `j/k` move, `h/l`/`Enter`
-collapse, `v` detail, `d` diff, `a`/`c` approve/comment composer,
+collapse, `v` detail, `d` diff, `a` approve composer, `c` comments drawer (chat timeline + reply),
 `m` merge (confirm modal; hard blocks are enforced live, §12 of the
 spec), `S` self-reviewed, `T` team-asked, `z` snooze, `n`/`p` new
 feature/add PR, `f` move-feature, `[/]` restack, `x` untrack, `A`
@@ -153,7 +153,7 @@ Events: `review_approved`, `review_changes_requested`,
 
 `pr-manager --help`, plus `--help` on every subcommand, is the full surface:
 `config init|validate|path`, `doctor`, `feature create|list|show|archive|unarchive`,
-`pr list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|open|diff|re-request|approve|comment|merge`,
+`pr list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|open|diff|re-request|approve|comment|comments|reply|merge`,
 `hooks list|test|log`, `daemon run|install|uninstall|restart|status`,
 `completion bash|zsh|fish`, `commands`, `skills list|search|read|add`,
 `agent setup`.

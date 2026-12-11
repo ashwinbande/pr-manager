@@ -63,6 +63,17 @@ type fakeGitHubOps struct {
 	commentBodyFile string
 	commentBodyMode os.FileMode
 	commentBodyText string
+
+	fetchedComments      github.PullRequestComments
+	fetchCommentsErr     error
+	fetchCommentsCalls   int
+	issueCommentErr      error
+	issueCommentCalls    int
+	issueCommentBodyText string
+	replyErr             error
+	replyCalls           int
+	replyThreadID        string
+	replyBody            string
 }
 
 func (f *fakeGitHubOps) FetchRepoPRs(_ context.Context, repo string, numbers []int) ([]github.PR, error) {
@@ -135,6 +146,30 @@ func (f *fakeGitHubOps) CommentPR(_ context.Context, repo string, number int, bo
 	f.commentBodyFile = bodyFile
 	f.commentBodyMode, f.commentBodyText = observeBodyFile(bodyFile)
 	return f.commentErr
+}
+
+func (f *fakeGitHubOps) FetchPullRequestComments(_ context.Context, repo string, number int) (github.PullRequestComments, error) {
+	f.calls = append(f.calls, fmt.Sprintf("fetchcomments %s#%d", repo, number))
+	f.fetchCommentsCalls++
+	if f.fetchCommentsErr != nil {
+		return github.PullRequestComments{}, f.fetchCommentsErr
+	}
+	return f.fetchedComments, nil
+}
+
+func (f *fakeGitHubOps) CreateIssueComment(_ context.Context, repo string, number int, bodyFile string) error {
+	f.calls = append(f.calls, fmt.Sprintf("issuecomment %s#%d file=%q", repo, number, bodyFile))
+	f.issueCommentCalls++
+	_, f.issueCommentBodyText = observeBodyFile(bodyFile)
+	return f.issueCommentErr
+}
+
+func (f *fakeGitHubOps) ReplyToThread(_ context.Context, threadID, body string) error {
+	f.calls = append(f.calls, fmt.Sprintf("reply thread=%s body=%q", threadID, body))
+	f.replyCalls++
+	f.replyThreadID = threadID
+	f.replyBody = body
+	return f.replyErr
 }
 
 func (f *fakeGitHubOps) MergePR(_ context.Context, repo string, number int, method string, deleteBranch bool) error {

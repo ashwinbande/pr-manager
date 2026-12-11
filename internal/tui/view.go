@@ -144,10 +144,16 @@ func (m Model) footerText() string {
 	case overlayLog:
 		return "j/k scroll · esc close"
 	}
+	if m.commentsOpen {
+		if m.commentsTyping {
+			return "ctrl+s send · esc scroll · enter newline"
+		}
+		return "j/k select · enter reply · c new · r refresh · esc back · q quit"
+	}
 	if m.diffOpen {
 		return "j/k scroll · r refresh diff · d/esc back to tree · q quit"
 	}
-	return "j/k move · h/l collapse · v detail · d diff · o open · r re-request · a approve · c comment · m merge · ? help · q quit"
+	return "j/k move · h/l collapse · v detail · d diff · o open · r re-request · a approve · c comments · m merge · ? help · q quit"
 }
 
 // staleBanner is the persistent SPEC 9.3 banner: it carries the
@@ -176,6 +182,9 @@ func (m Model) renderBody(width, bodyH int) string {
 	}
 	if m.overlay != overlayNone {
 		return m.renderOverlay(width, bodyH)
+	}
+	if m.commentsOpen {
+		return m.renderCommentsBody(width, bodyH)
 	}
 	if m.diffOpen {
 		return m.renderDiffBody(width, bodyH)

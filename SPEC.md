@@ -376,7 +376,7 @@ BubbleTea app. Layout: full-height tree (main pane) + optional bottom/right deta
 | `d` | Toggle diff pane (`gh pr diff`, read-only, scrollable, `r` refreshes) | `pr-manager pr diff` |
 | `r` | Re-request review from previous reviewers (§12) | `pr-manager pr re-request` |
 | `a` | Approve (opens composer, prefilled empty; submit = approve with optional comment) | `pr-manager pr approve` |
-| `c` | Comment (composer → PR comment) | `pr-manager pr comment` |
+| `c` | Comments drawer (live chat timeline, oldest top / latest bottom, composer pinned at bottom; `Ctrl+S` sends top-level or thread reply, `Esc` scroll mode) | `pr-manager pr comments` / `pr reply` |
 | `m` | Merge (confirm modal, §12) | `pr-manager pr merge` |
 | `S` / `Shift+S` | Toggle self-reviewed / unset | `pr-manager pr mark self-reviewed [--unset]` |
 | `T` | Mark team-asked now (resets reminder clock; timestamp shown) | `pr-manager pr mark team-asked` |
@@ -448,6 +448,8 @@ pr-manager pr diff <PRREF> [--json]              # text: raw diff; json: {patch,
 pr-manager pr re-request <PRREF> [--json]        # no --yes: re-requesting review is idempotent and low-risk (§12); the command itself is the confirmation
 pr-manager pr approve <PRREF> [--body <text> | --body-file <path>] [--json]
 pr-manager pr comment <PRREF> (--body <text> | --body-file <path>) [--json]
+pr-manager pr comments <PRREF> [--json]     # live conversation, oldest first (drawer read parity)
+pr-manager pr reply <PRREF> --thread <id> (--body <text> | --body-file <path>) [--json]
 pr-manager pr merge <PRREF> [--method merge|squash|rebase] [--delete-branch] [--yes] [--override-stack] [--json]
 
 pr-manager hooks list [--json]                   # configured events + their commands (owner's own config, shown in full)
@@ -497,6 +499,7 @@ All writes go through `gh` (owner auth). Exact mechanisms:
 | Re-request review | One `gh api` POST per reviewer kind: users → `repos/{owner}/{repo}/pulls/{n}/requested_reviewers -X POST -f reviewers[]=<login>…`; teams → same endpoint with `-f team_reviewers[]=<slug>…` (reviewer kind comes from the `reviewRequests` union, §5 — a team slug passed as a user login is a 422). Reviewer set = current `reviewRequests` (users+teams); if empty, falls back to logins of past reviewers from `latestReviews` (users only, deduplicated, excluding the owner). Empty result → error "no reviewers to re-request", exit 2. |
 | Approve | `gh pr review <n> --repo <r> --approve [--body-file <tmp>]` |
 | Comment | `gh pr review <n> --repo <r> --comment --body-file <tmp>` (PR-level review comment; creates a pending review submitted immediately — documented behaviour). Side effect (accepted, §18): it adds a COMMENTED entry to `latestReviews`; derivation is insulated because effective-changes-requested keys off `reviewDecision`, not `latestReviews` (§5) |
+| Comments list / drawer top-level / reply | Live GraphQL (`comments`, `reviews`, `reviewThreads` incl. bodies + thread ids; fetched on open like diff, never polled into `state.yaml`); top-level send `gh pr comment --body-file`; thread reply `addPullRequestReviewThreadReply` mutation (body in stdin JSON variables, never argv) |
 | Merge | `gh pr merge <n> --repo <r> --<method> [--delete-branch]` |
 
 Composer bodies are written to a `0600` temp file and passed by path; deleted after the call. Bodies are never shell-interpolated (§9.5).

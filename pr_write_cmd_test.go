@@ -356,6 +356,36 @@ func TestCLIPrCommentMissingAndGivenBody(t *testing.T) {
 	}
 }
 
+func TestCLIPrCommentsAndReply(t *testing.T) {
+	dir := t.TempDir()
+	writeWriteFixture(t, dir, "", "")
+	const listResp = `{"data":{"repository":{"pullRequest":{"comments":{"nodes":[{"id":"IC1","author":{"login":"alice"},"body":"hello cli","createdAt":"2026-12-11T08:00:00Z","updatedAt":"2026-12-11T08:00:00Z","url":"https://example/1"}],"pageInfo":{"hasNextPage":false,"endCursor":null}},"reviews":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}},"reviewThreads":{"nodes":[{"id":"RT9","isResolved":false,"path":"a.go","line":3,"comments":{"nodes":[{"id":"TC1","author":{"login":"bob"},"body":"root note","createdAt":"2026-12-11T09:00:00Z","url":"https://example/2"}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}` + "\n"
+	setupWriteStub(t, listResp)
+	stdout, _ := mustRun(t, dir, "pr", "comments", "delightiq/diq-backend#7002")
+	if !strings.Contains(stdout, "hello cli") || !strings.Contains(stdout, "[thread RT9 unresolved]") || !strings.Contains(stdout, "root note") {
+		t.Fatalf("stdout = %q, want timeline lines", stdout)
+	}
+
+	// Reply without --thread: exit 2, no gh call.
+	logPath := setupWriteStub(t, "{}\n")
+	code, _, _ := runCapture(argsFor(dir, "pr", "reply", "delightiq/diq-backend#7002", "--body", "hi")...)
+	if code != 2 {
+		t.Fatalf("reply without thread exit=%d, want 2", code)
+	}
+	if argvs := readStubArgvs(t, logPath); len(argvs) != 0 {
+		t.Fatalf("argvs = %v, want no gh call", argvs)
+	}
+
+	logPath2 := setupWriteStub(t, `{"data":{"addPullRequestReviewThreadReply":{"comment":{"id":"TC9"}}}}`+"\n")
+	stdout, _ = mustRun(t, dir, "pr", "reply", "delightiq/diq-backend#7002", "--thread", "RT9", "--body", "cli reply body")
+	if !strings.Contains(stdout, "Replied in thread RT9") {
+		t.Fatalf("stdout = %q, want reply confirmation", stdout)
+	}
+	if argvs := readStubArgvs(t, logPath2); len(argvs) != 1 || !strings.HasPrefix(argvs[0], "api graphql") {
+		t.Fatalf("argvs = %v, want one graphql mutation call", argvs)
+	}
+}
+
 func TestCLIPrReRequestTeamArgv(t *testing.T) {
 	dir := t.TempDir()
 	writeWriteFixture(t, dir, "", writeCLIState7002Team)

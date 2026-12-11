@@ -282,7 +282,7 @@ func helpStaticLines() []string {
 		"               diff pane open/focused, where r refreshes the diff",
 		"               (pane-local). Tree/detail focus: r re-requests.",
 		"a              approve — composer; Ctrl+S submits (empty = no body), Esc cancels",
-		"c              comment — composer; Ctrl+S submits, Esc cancels",
+		"c              comments drawer — chat timeline, composer pinned at bottom; Ctrl+S sends, Esc scrolls, Enter on a thread replies",
 		"m              merge — confirm modal with live preflight; hard blocks",
 		"               refuse, stack-blocked needs a second confirm",
 		"S              toggle self-reviewed (set/unset)",
