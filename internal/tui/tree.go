@@ -1260,7 +1260,15 @@ func (m Model) renderTreeTable(width, height int) string {
 	if innerH < 1 {
 		innerH = 1
 	}
-	return borderedPane("PRs", m.renderTreeTableContent(avail, innerH), width, height)
+	content := m.renderTreeTableContent(avail, innerH)
+	// Shrink the pane to its content: padding a short table to full
+	// terminal height leaves a void inside the border. Split panes
+	// keep full height for side-by-side alignment.
+	paneH := len(strings.Split(content, "\n")) + 2
+	if paneH > height {
+		paneH = height
+	}
+	return borderedPane("PRs", content, width, paneH)
 }
 
 // renderTreeTableContent renders heading + rows + rules at the

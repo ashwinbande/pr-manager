@@ -249,8 +249,11 @@ func TestRenderTreeTableFullGridMergedGroup(t *testing.T) {
 	m := tableTestModel(2)
 	out := m.renderTreeTable(140, 20)
 	lines := strings.Split(out, "\n")
-	if len(lines) != 20 {
-		t.Fatalf("table lines = %d, want 20:\n%s", len(lines), out)
+	if len(lines) >= 20 {
+		t.Fatalf("table lines = %d, want shrink-to-fit < 20:\n%s", len(lines), out)
+	}
+	if !strings.Contains(lines[len(lines)-1], "╰") {
+		t.Fatalf("table bottom border not last line: %q", lines[len(lines)-1])
 	}
 	for i, l := range lines {
 		if w := textWidth(l); w != 140 {
