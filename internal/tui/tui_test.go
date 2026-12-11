@@ -569,7 +569,7 @@ func TestDetailPaneToggleShowsDerivation(t *testing.T) {
 	waitForText(t, tm, "› #7002")
 
 	sendKey(tm, "v")
-	waitForText(t, tm, "derivation:", "effective_changes_requested:", "✓ true", "cr_reviewers: alice", "unresolved_count: 3")
+	waitForText(t, tm, "Derivation", "Effective Changes Requested", "CR Reviewers: alice", "Unresolved Threads: 3")
 
 	m := finalModel(t, tm)
 	if !m.detailOpen {
@@ -583,6 +583,55 @@ func TestDetailPaneToggleShowsDerivation(t *testing.T) {
 	}
 	if m.detail.StackNeighbors.Higher == nil || m.detail.StackNeighbors.Higher.Number != 7003 {
 		t.Fatalf("detail neighbours = %+v", m.detail.StackNeighbors)
+	}
+}
+
+func TestDetailPaneLabelsTitleCaseAndNoSnake(t *testing.T) {
+	svc, st, _ := newFixture(t, baseTime.Add(-time.Minute), "")
+	tm := startProgram(t, newTestModel(svc, st), 120, 50)
+	waitForText(t, tm, "#7002")
+	sendKey(tm, "j")
+	sendKey(tm, "j")
+	waitForText(t, tm, "› #7002")
+	sendKey(tm, "v")
+	waitForText(t, tm, "Derivation", "CI Category")
+	m := finalModel(t, tm)
+	view := m.View()
+	for _, bad := range []string{"ci_category", "review_decision", "effective_changes_requested", "latest_reviews", "stack_neighbors", "unresolved_count", "✓ true", "✗ false"} {
+		if strings.Contains(view, bad) {
+			t.Fatalf("detail view contains %q:\n%s", bad, view)
+		}
+	}
+}
+
+func TestDetailPaneScrollsWithPgDn(t *testing.T) {
+	svc, st, _ := newFixture(t, baseTime.Add(-time.Minute), "")
+	tm := startProgram(t, newTestModel(svc, st), 120, 24)
+	waitForText(t, tm, "#7002")
+	sendKey(tm, "j")
+	sendKey(tm, "j")
+	waitForText(t, tm, "› #7002")
+	sendKey(tm, "v")
+	waitForText(t, tm, "Derivation")
+	// Freshness is below the fold at this height until scrolled.
+	tm.Send(tea.KeyMsg{Type: tea.KeyPgDown})
+	tm.Send(tea.KeyMsg{Type: tea.KeyPgDown})
+	waitForText(t, tm, "Freshness")
+	m := finalModel(t, tm)
+	if m.detailYOffset == 0 {
+		t.Fatalf("detailYOffset = 0 after PgDn, want scrolled")
+	}
+}
+
+func TestWrapDetailLinesAlignsContinuations(t *testing.T) {
+	out := wrapDetailLines([]string{"  Blocking PRs: #1111, #2222, #3333, #4444, #5555"}, 24)
+	if len(out) < 2 {
+		t.Fatalf("wrapped = %v, want >=2 lines", out)
+	}
+	for i, l := range out[1:] {
+		if !strings.HasPrefix(l, "  ") || strings.HasPrefix(l, "   ") {
+			t.Fatalf("continuation %d = %q, want exactly 2-space indent", i+1, l)
+		}
 	}
 }
 

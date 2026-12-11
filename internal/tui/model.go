@@ -186,11 +186,13 @@ type Model struct {
 	collapsed map[collapseKey]bool
 	ui        *store.UI
 
-	detailOpen bool
-	detail     *core.PRShowView
-	detailURL  string
-	detailSeq  int
-	detailErr  string
+	detailOpen    bool
+	detail        *core.PRShowView
+	detailURL     string
+	detailSeq     int
+	detailErr     string
+	detailVP      viewport.Model
+	detailYOffset int
 
 	diffOpen    bool
 	diffURL     string
@@ -402,6 +404,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.height = msg.Height
 		}
 		m.resizeDiff()
+		m.resizeDetail()
 		m.resizeComments()
 		m.refreshCommentsContent(false)
 		m.ensureVisible()
@@ -674,6 +677,15 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.updateCommentsKey(msg)
 	}
 
+	// Detail pane open (tree focus retained): PgUp/PgDn scroll it.
+	if m.detailOpen && (key == "pgup" || key == "pgdown") {
+		m.resizeDetail()
+		var cmd tea.Cmd
+		m.detailVP, cmd = m.detailVP.Update(msg)
+		m.detailYOffset = m.detailVP.YOffset
+		return m, cmd
+	}
+
 	// Diff pane focused: pane-local keys only (r refreshes the diff —
 	// the Task 13 reconciliation: the global re-request r applies
 	// everywhere the diff pane is NOT open).
@@ -706,6 +718,7 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		m.detailOpen = !m.detailOpen
 		if m.detailOpen {
+			m.detailYOffset = 0
 			m.detailSeq++
 			m.detailURL = pr.URL
 			m.detail = nil
@@ -1159,6 +1172,7 @@ func (m Model) move(delta int) (tea.Model, tea.Cmd) {
 			m.detailURL = pr.URL
 			m.detail = nil
 			m.detailErr = ""
+			m.detailYOffset = 0
 			return m, m.loadDetailCmd(pr.URL, m.detailSeq)
 		}
 		// Selection left the PRs: the pane shows its hint.
