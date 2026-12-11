@@ -19,8 +19,7 @@ func (m Model) View() string {
 	height := m.effectiveHeight()
 
 	var b strings.Builder
-	b.WriteString(titleStyle.Render("pr-manager"))
-	b.WriteString(dimStyle.Render(" — tracked PRs"))
+	b.WriteString(m.headerBar(width))
 	if m.effectiveStale() && m.loaded {
 		b.WriteString("\n")
 		b.WriteString(warnStyle.Render(m.staleBanner()))
@@ -38,8 +37,7 @@ func (m Model) View() string {
 	b.WriteString(m.renderBody(width, m.bodyHeight()))
 
 	b.WriteString("\n")
-	footer := m.footerText()
-	b.WriteString(dimStyle.Render(truncateLine(footer, width)))
+	b.WriteString(m.footerStyled(width))
 
 	out := b.String()
 	// Final guard: never emit more lines than the terminal has.
@@ -48,6 +46,78 @@ func (m Model) View() string {
 		lines = lines[:height]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// headerBar is the one-line full-width header: title left,
+// live summary right (ready count, stack-blocked count, poll
+// age). Summary drops first at narrow widths; the bar stays
+// one line so headerLineCount/bodyHeight math is unchanged.
+func (m Model) headerBar(width int) string {
+	bg := func(s string) string {
+		return lipgloss.NewStyle().Background(headerBg).Render(s)
+	}
+	leftPlain := "pr-manager — tracked PRs"
+	left := titleStyle.Background(headerBg).Render("pr-manager") +
+		dimStyle.Background(headerBg).Render(" — tracked PRs")
+	rightPlain := m.headerSummary()
+	if width > textWidth(leftPlain) && rightPlain != "" &&
+		textWidth(leftPlain)+2+textWidth(rightPlain) <= width {
+		pad := width - textWidth(leftPlain) - textWidth(rightPlain)
+		right := dimStyle.Background(headerBg).Render(rightPlain)
+		return left + bg(strings.Repeat(" ", pad)) + right
+	}
+	if width > textWidth(leftPlain) {
+		return left + bg(strings.Repeat(" ", width-textWidth(leftPlain)))
+	}
+	return fitWidth(left, width)
+}
+
+// headerSummary: "<ready> ready · <blocked> blocked · polled <age> ago".
+// ready = ready_to_merge count; blocked = stack-blocked PR count.
+func (m Model) headerSummary() string {
+	ready, blocked := 0, 0
+	for _, f := range m.view.Features {
+		ready += f.StatusCounts["ready_to_merge"]
+		for _, re := range f.Repos {
+			for _, pr := range re.PRs {
+				if pr.StackBlocked {
+					blocked++
+				}
+			}
+		}
+	}
+	parts := []string{}
+	if ready > 0 {
+		parts = append(parts, fmt.Sprintf("%d ready", ready))
+	}
+	if blocked > 0 {
+		parts = append(parts, fmt.Sprintf("%d blocked", blocked))
+	}
+	f := m.view.Freshness
+	if f.GeneratedAt != nil {
+		parts = append(parts, "polled "+formatAge(m.now(), *f.GeneratedAt)+" ago")
+	} else {
+		parts = append(parts, "polled never")
+	}
+	return strings.Join(parts, " · ")
+}
+
+// footerStyled renders footerText with accent keycaps and dim
+// descriptions. Plain text is identical to footerText.
+func (m Model) footerStyled(width int) string {
+	parts := strings.Split(m.footerText(), " · ")
+	var b strings.Builder
+	for i, p := range parts {
+		if i > 0 {
+			b.WriteString(dimStyle.Render(" · "))
+		}
+		key, desc, _ := strings.Cut(p, " ")
+		b.WriteString(keycapStyle.Render(key))
+		if desc != "" {
+			b.WriteString(" " + dimStyle.Render(desc))
+		}
+	}
+	return fitWidth(b.String(), width)
 }
 
 func (m Model) footerText() string {
@@ -115,13 +185,14 @@ func (m Model) renderBody(width, bodyH int) string {
 	if m.detailOpen {
 		if width >= 90 {
 			treeW := width * 55 / 100
-			detailW := width - treeW - 1
+			detailW := width - treeW - 3 // " │ " divider incl. spaces
 			if detailW < 10 {
 				detailW = 10
+				treeW = width - detailW - 3
 			}
 			tree := m.renderTree(treeW, bodyH)
 			detail := m.renderDetail(detailW, bodyH)
-			return lipgloss.JoinHorizontal(lipgloss.Top, tree, "│", detail)
+			return lipgloss.JoinHorizontal(lipgloss.Top, tree, dimStyle.Render(" │ "), detail)
 		}
 		// Narrow terminal: stack the detail pane below the tree.
 		treeH := bodyH / 2
@@ -187,11 +258,11 @@ func (m Model) renderDetail(width, height int) string {
 	var lines []string
 	pr := m.selectedPR()
 	if pr == nil {
-		lines = []string{"detail:", "select a PR row (j/k) to see its detail"}
+		lines = []string{sectionStyle.Render("detail:"), "select a PR row (j/k) to see its detail"}
 	} else if m.detailErr != "" {
-		lines = []string{"detail:", "error: " + m.detailErr}
+		lines = []string{sectionStyle.Render("detail:"), warnStyle.Render("error: " + m.detailErr)}
 	} else if m.detail == nil || m.detail.URL != pr.URL {
-		lines = []string{"detail:", "loading detail…"}
+		lines = []string{sectionStyle.Render("detail:"), "loading detail…"}
 	} else {
 		lines = m.detailLines(width)
 	}
@@ -209,109 +280,158 @@ func (m Model) renderDetail(width, height int) string {
 	return strings.Join(wrapped, "\n")
 }
 
+// Detail styling helpers. Keys stay snake_case (CLI parity);
+// only presentation changes: dim keys, coloured booleans/checks.
+func dimKey(k string) string { return dimStyleFor(false).Render(k + ":") }
+
+func kvLine(key, val string) string { return "  " + dimKey(key) + " " + val }
+
+// boolTok: shape carries true/false (✓/✗), not good/bad —
+// derivation booleans have mixed polarity (approved vs
+// conflicting), so colour must not imply verdict.
+func boolTok(b bool) string {
+	if b {
+		return okStyleFor(false).Render("✓ true")
+	}
+	return dimStyleFor(false).Render("✗ false")
+}
+
+func checkCatStyle(cat string) lipgloss.Style {
+	switch cat {
+	case "green":
+		return okStyleFor(false)
+	case "failed":
+		return warnStyleFor(false)
+	case "ci_pending", "pending":
+		return badgeStyle("ci_pending")
+	default:
+		return dimStyleFor(false)
+	}
+}
+
+func reviewStateStyle(state string) lipgloss.Style {
+	switch state {
+	case "APPROVED":
+		return okStyleFor(false)
+	case "CHANGES_REQUESTED":
+		return warnStyleFor(false)
+	case "PENDING":
+		return badgeStyle("ci_pending")
+	default:
+		return dimStyleFor(false)
+	}
+}
+
 func (m Model) detailLines(width int) []string {
 	v := m.detail
 	now := m.now()
 	lines := []string{}
-	head := fmt.Sprintf("#%d %s [%s]", v.Number, displayTitle(v.Title, v.SnapshotPresent), statusBadge(v.Status))
+	head := titleStyle.Render(fmt.Sprintf("#%d %s", v.Number, displayTitle(v.Title, v.SnapshotPresent))) +
+		" " + badgeStyle(v.Status).Render("["+statusBadge(v.Status)+"]")
 	lines = append(lines, head)
-	lines = append(lines, "url: "+v.URL)
-	lines = append(lines, fmt.Sprintf("repo: %s feature: %s", v.Repo, v.Feature))
-	lines = append(lines, fmt.Sprintf("status: %s", v.Status))
+	lines = append(lines, "  "+dimKey("url")+" "+v.URL)
+	lines = append(lines, "  "+dimKey("repo")+" "+v.Repo+"  "+dimKey("feature")+" "+v.Feature)
+	lines = append(lines, kvLine("status", v.Status))
 	if v.SnapshotPresent {
-		lines = append(lines, "snapshot: present")
+		lines = append(lines, kvLine("snapshot", okStyle.Render("present")))
 	} else {
-		lines = append(lines, "snapshot: none (no snapshot — never polled)")
+		lines = append(lines, kvLine("snapshot", warnStyle.Render("none (no snapshot — never polled)")))
 	}
-	lines = append(lines, fmt.Sprintf("stack: %d/%d", v.Stack, v.StackTotal))
+	lines = append(lines, kvLine("stack", fmt.Sprintf("%d/%d", v.Stack, v.StackTotal)))
 
 	// Derivation: status plus the inputs the engine consumed
 	// (SPEC 7.1 / ShowPR derivation view).
 	d := v.Derivation
-	lines = append(lines, "derivation:")
-	lines = append(lines, fmt.Sprintf("  status: %s", d.Status))
-	lines = append(lines, fmt.Sprintf("  ci_category: %s require_ci: %v", d.CICategory, d.RequireCI))
-	lines = append(lines, "  review_decision: "+dashIfEmpty(d.ReviewDecision))
-	lines = append(lines, fmt.Sprintf("  approved: %v ready: %v conflicting: %v", d.Approved, d.Ready, d.Conflicting))
-	lines = append(lines, fmt.Sprintf("  effective_changes_requested: %v changes_requested_bypassed: %v", d.EffectiveChangesRequested, d.ChangesRequestedBypassed))
-	lines = append(lines, "  cr_reviewers: "+joinOrDash(d.CRReviewers))
-	lines = append(lines, "  persisted_cr_reviewers: "+joinOrDash(d.PersistedCRReviewers))
-	lines = append(lines, fmt.Sprintf("  review_request_count: %d", d.ReviewRequestCount))
-	lines = append(lines, fmt.Sprintf("  stack_blocked: %v blocked_by: %s", d.StackBlocked, intOrDash(d.BlockedBy)))
-	lines = append(lines, "  blocking_prs: "+joinIntsOrDash(d.BlockingPRs))
-	lines = append(lines, "  failing_checks: "+joinOrDash(d.FailingChecks))
-	if v.Snapshot != nil {
-		lines = append(lines, fmt.Sprintf("  unresolved_count: %d", v.Snapshot.UnresolvedCount))
+	lines = append(lines, "", sectionStyle.Render("derivation:"))
+	lines = append(lines, kvLine("status", d.Status))
+	lines = append(lines, "  "+dimKey("ci_category")+" "+ciStyleFor(d.CICategory, false).Render(d.CICategory)+"  "+dimKey("require_ci")+" "+boolTok(d.RequireCI))
+	lines = append(lines, kvLine("review_decision", dashIfEmpty(d.ReviewDecision)))
+	lines = append(lines, "  "+dimKey("approved")+" "+boolTok(d.Approved)+" "+dimKey("ready")+" "+boolTok(d.Ready)+" "+dimKey("conflicting")+" "+boolTok(d.Conflicting))
+	lines = append(lines, "  "+dimKey("effective_changes_requested")+" "+boolTok(d.EffectiveChangesRequested)+" "+dimKey("changes_requested_bypassed")+" "+boolTok(d.ChangesRequestedBypassed))
+	lines = append(lines, kvLine("cr_reviewers", joinOrDash(d.CRReviewers)))
+	lines = append(lines, kvLine("persisted_cr_reviewers", joinOrDash(d.PersistedCRReviewers)))
+	lines = append(lines, kvLine("review_request_count", fmt.Sprintf("%d", d.ReviewRequestCount)))
+	lines = append(lines, "  "+dimKey("stack_blocked")+" "+boolTok(d.StackBlocked)+" "+dimKey("blocked_by")+" "+intOrDash(d.BlockedBy))
+	lines = append(lines, kvLine("blocking_prs", joinIntsOrDash(d.BlockingPRs)))
+	if len(d.FailingChecks) > 0 {
+		lines = append(lines, kvLine("failing_checks", warnStyle.Render(joinOrDash(d.FailingChecks))))
 	} else {
-		lines = append(lines, "  unresolved_count: 0")
+		lines = append(lines, kvLine("failing_checks", "-"))
+	}
+	if v.Snapshot == nil {
+		lines = append(lines, kvLine("unresolved_count", "0"))
 	}
 
 	if v.Snapshot != nil {
 		s := v.Snapshot
-		lines = append(lines, "snapshot:")
-		lines = append(lines, fmt.Sprintf("  state: %s draft: %v mergeable: %s", dashIfEmpty(s.State), s.IsDraft, dashIfEmpty(s.Mergeable)))
-		lines = append(lines, fmt.Sprintf("  +%d -%d (%d files) updated: %s", s.Additions, s.Deletions, s.ChangedFiles, formatTS(s.UpdatedAt)))
+		lines = append(lines, "", sectionStyle.Render("snapshot:"))
+		lines = append(lines, "  "+dimKey("state")+" "+dashIfEmpty(s.State)+" "+dimKey("draft")+" "+boolTok(s.IsDraft)+" "+dimKey("mergeable")+" "+dashIfEmpty(s.Mergeable))
+		lines = append(lines, fmt.Sprintf("  +%d -%d (%d files) ", s.Additions, s.Deletions, s.ChangedFiles)+dimStyle.Render("updated:")+" "+dimStyle.Render(formatTS(s.UpdatedAt)))
 		if len(s.Checks) == 0 {
-			lines = append(lines, "  checks: (none)")
+			lines = append(lines, kvLine("checks", dimStyle.Render("(none)")))
 		} else {
-			lines = append(lines, "  checks:")
+			lines = append(lines, "  "+dimKey("checks"))
 			for _, ch := range s.Checks {
-				lines = append(lines, fmt.Sprintf("    - %s: %s", ch.Name, ch.Category))
+				lines = append(lines, "    - "+ch.Name+": "+checkCatStyle(ch.Category).Render(ch.Category))
 			}
 		}
 		if len(s.LatestReviews) == 0 {
-			lines = append(lines, "  latest_reviews: (none)")
+			lines = append(lines, kvLine("latest_reviews", dimStyle.Render("(none)")))
 		} else {
-			lines = append(lines, "  latest_reviews:")
+			lines = append(lines, "  "+dimKey("latest_reviews"))
 			for _, r := range s.LatestReviews {
 				author := r.AuthorLogin
 				if author == "" {
 					author = "(deleted user)"
 				}
-				line := fmt.Sprintf("    - %s %s", author, r.State)
+				line := fmt.Sprintf("    - %s ", author) + reviewStateStyle(r.State).Render(r.State)
 				if r.SubmittedAt != nil {
-					line += " " + formatTS(r.SubmittedAt)
+					line += " " + dimStyle.Render(formatTS(r.SubmittedAt))
 				}
 				if r.ChangesRequested {
-					line += " [changes requested]"
+					line += " " + warnStyle.Render("[changes requested]")
 				}
 				lines = append(lines, line)
 			}
 		}
 		if len(s.ReviewRequests) == 0 {
-			lines = append(lines, "  review_requests: (none)")
+			lines = append(lines, kvLine("review_requests", dimStyle.Render("(none)")))
 		} else {
-			lines = append(lines, "  review_requests:")
+			lines = append(lines, "  "+dimKey("review_requests"))
 			for _, req := range s.ReviewRequests {
 				lines = append(lines, "    - "+reviewRequestLabel(req))
 			}
 		}
-		lines = append(lines, fmt.Sprintf("  unresolved_count: %d", s.UnresolvedCount))
+		lines = append(lines, kvLine("unresolved_count", fmt.Sprintf("%d", s.UnresolvedCount)))
 	}
 
-	lines = append(lines, "flags:")
-	lines = append(lines, "  self_reviewed_at: "+formatTS(v.SelfReviewedAt))
-	lines = append(lines, "  team_asked_at: "+formatTS(v.TeamAskedAt))
+	lines = append(lines, "", sectionStyle.Render("flags:"))
+	lines = append(lines, kvLine("self_reviewed_at", formatTS(v.SelfReviewedAt)))
+	lines = append(lines, kvLine("team_asked_at", formatTS(v.TeamAskedAt)))
 	if v.TeamAskedAt != nil {
-		lines = append(lines, "  team-asked age: "+formatAge(now, *v.TeamAskedAt))
+		lines = append(lines, kvLine("team-asked age", formatAge(now, *v.TeamAskedAt)))
 	}
-	lines = append(lines, "  snoozed_until: "+formatTS(v.SnoozedUntil))
-	lines = append(lines, fmt.Sprintf("  snoozed: %v", v.Snoozed))
-	lines = append(lines, "  waiting_since: "+formatTS(v.WaitingSince))
+	lines = append(lines, kvLine("snoozed_until", formatTS(v.SnoozedUntil)))
+	lines = append(lines, kvLine("snoozed", boolTok(v.Snoozed)))
+	lines = append(lines, kvLine("waiting_since", formatTS(v.WaitingSince)))
 	if v.WaitingSince != nil {
-		lines = append(lines, "  waiting age: "+formatAge(now, *v.WaitingSince))
+		lines = append(lines, kvLine("waiting age", formatAge(now, *v.WaitingSince)))
 	}
 
-	lines = append(lines, "stack_neighbors:")
-	lines = append(lines, "  lower: "+neighborLabel(v.StackNeighbors.Lower))
-	lines = append(lines, "  higher: "+neighborLabel(v.StackNeighbors.Higher))
+	lines = append(lines, "", sectionStyle.Render("stack_neighbors:"))
+	lines = append(lines, kvLine("lower", neighborLabel(v.StackNeighbors.Lower)))
+	lines = append(lines, kvLine("higher", neighborLabel(v.StackNeighbors.Higher)))
 
 	f := v.Freshness
 	gen := "never"
 	if f.GeneratedAt != nil {
 		gen = f.GeneratedAt.UTC().Format(time.RFC3339)
 	}
-	lines = append(lines, fmt.Sprintf("freshness: generated_at=%s stale=%v poll_error=%q", gen, f.Stale, f.PollError))
+	pollErr := fmt.Sprintf("%q", f.PollError)
+	if f.PollError != "" {
+		pollErr = warnStyle.Render(pollErr)
+	}
+	lines = append(lines, "", sectionStyle.Render("freshness:")+" "+dimStyle.Render("generated_at=")+gen+" "+dimStyle.Render("stale=")+boolTok(f.Stale)+" "+dimStyle.Render("poll_error=")+pollErr)
 	return lines
 }
 

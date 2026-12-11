@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/charmbracelet/lipgloss"
 )
 
 // Overlay rendering (SPEC sections 9.2, 9.4, 9.5, 12; Task 13). Each
@@ -16,42 +18,67 @@ func (m Model) renderOverlay(width, height int) string {
 	if height < 1 {
 		height = 1
 	}
+	// Inset rounded box when there is room: margin 1 + border 1
+	// + padding 1 each side horizontally (inner = width-6) and
+	// padding 1 + border 1 top/bottom (inner = height-4). Small
+	// terminals fall back to the plain full-body form. Generators
+	// get inner dimensions so help/log scroll math stays inside.
+	boxed := width >= 40 && height >= 6
+	innerW, innerH := width, height
+	if boxed {
+		innerW, innerH = width-6, height-4
+		if innerH < 1 || innerW < 1 {
+			boxed = false
+			innerW, innerH = width, height
+		}
+	}
 	var lines []string
 	switch m.overlay {
 	case overlayComposer:
-		lines = m.composerLines(width)
+		lines = m.composerLines(innerW)
 	case overlayMerge:
-		lines = m.mergeLines(width)
+		lines = m.mergeLines(innerW)
 	case overlayConfirm:
-		lines = m.confirmLines(width)
+		lines = m.confirmLines(innerW)
 	case overlaySnooze:
 		if m.snoozeCustom {
-			lines = m.snoozeCustomLines(width)
+			lines = m.snoozeCustomLines(innerW)
 		} else {
-			lines = m.snoozeLines(width)
+			lines = m.snoozeLines(innerW)
 		}
 	case overlayPicker:
-		lines = m.pickerLines(width)
+		lines = m.pickerLines(innerW)
 	case overlayPrompt:
-		lines = m.promptLines(width)
+		lines = m.promptLines(innerW)
 	case overlayMulti:
-		lines = m.multiLines(width)
+		lines = m.multiLines(innerW)
 	case overlayHelp:
-		lines = m.helpLines(width, height)
+		lines = m.helpLines(innerW, innerH)
 	case overlayDaemon:
-		lines = m.daemonLines(width)
+		lines = m.daemonLines(innerW)
 	case overlayLog:
-		lines = m.logLines(width, height)
+		lines = m.logLines(innerW, innerH)
 	default:
 		lines = []string{""}
 	}
-	// Wrap then cap to height.
+	// Wrap then cap to the inner height.
 	var out []string
 	for _, l := range lines {
-		out = append(out, wrapLine(l, width)...)
+		out = append(out, wrapLine(l, innerW)...)
 	}
-	if len(out) > height {
-		out = out[:height]
+	if len(out) > innerH {
+		out = out[:innerH]
+	}
+	if len(out) > 0 && strings.TrimSpace(out[0]) != "" {
+		out[0] = titleStyle.Render(out[0])
+	}
+	if boxed {
+		box := lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).
+			BorderForeground(accentColor).
+			Padding(1, 2)
+		rendered := box.Render(strings.Join(out, "\n"))
+		return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, rendered)
 	}
 	for len(out) < height {
 		out = append(out, "")

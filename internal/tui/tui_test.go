@@ -548,7 +548,7 @@ func TestDoneAutoCollapseOncePersistedChoice(t *testing.T) {
 
 func TestDetailPaneToggleShowsDerivation(t *testing.T) {
 	svc, st, _ := newFixture(t, baseTime.Add(-time.Minute), "")
-	tm := startProgram(t, newTestModel(svc, st), 120, 35)
+	tm := startProgram(t, newTestModel(svc, st), 120, 50)
 	waitForText(t, tm, "#7002")
 
 	sendKey(tm, "j")
@@ -556,7 +556,7 @@ func TestDetailPaneToggleShowsDerivation(t *testing.T) {
 	waitForText(t, tm, "›     #7002")
 
 	sendKey(tm, "v")
-	waitForText(t, tm, "derivation:", "effective_changes_requested: true", "cr_reviewers: alice", "unresolved_count: 3")
+	waitForText(t, tm, "derivation:", "effective_changes_requested:", "✓ true", "cr_reviewers: alice", "unresolved_count: 3")
 
 	m := finalModel(t, tm)
 	if !m.detailOpen {

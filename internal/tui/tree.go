@@ -267,19 +267,50 @@ func statusBadge(status string) string {
 	}
 }
 
-func badgeStyle(status string) lipgloss.Style {
-	color := "240"
+// Adaptive palette: Light values keep contrast on light terminal
+// backgrounds (e.g. "228" pale yellow is unreadable there); Dark
+// values keep the original ANSI-256 picks.
+var (
+	selBg       = lipgloss.AdaptiveColor{Light: "252", Dark: "236"}
+	headerBg    = lipgloss.AdaptiveColor{Light: "255", Dark: "234"}
+	accentColor = lipgloss.AdaptiveColor{Light: "25", Dark: "75"}
+)
+
+func badgeColor(status string) lipgloss.TerminalColor {
 	switch status {
 	case "conflict", "ci_failed", "changes_requested":
-		color = "203"
+		return lipgloss.AdaptiveColor{Light: "160", Dark: "203"}
 	case "ci_pending", "awaiting_review", "draft":
-		color = "228"
+		return lipgloss.AdaptiveColor{Light: "130", Dark: "228"}
 	case "ready_to_merge", "approved", "merged":
-		color = "42"
+		return lipgloss.AdaptiveColor{Light: "28", Dark: "42"}
 	case "self_review":
-		color = "75"
+		return accentColor
+	default:
+		return lipgloss.AdaptiveColor{Light: "238", Dark: "240"}
 	}
-	return lipgloss.NewStyle().Foreground(lipgloss.Color(color)).Bold(true)
+}
+
+func badgeStyle(status string) lipgloss.Style {
+	return badgeStyleFor(status, false)
+}
+
+func badgeStyleFor(status string, selected bool) lipgloss.Style {
+	return styleForSelected(lipgloss.NewStyle().Foreground(badgeColor(status)).Bold(true), selected)
+}
+
+// ciStyle colours the ci= token by category; text stays ci=<cat>.
+func ciStyleFor(cat string, selected bool) lipgloss.Style {
+	switch cat {
+	case "green":
+		return okStyleFor(selected)
+	case "failed":
+		return warnStyleFor(selected)
+	case "ci_pending":
+		return badgeStyleFor("ci_pending", selected)
+	default:
+		return dimStyleFor(selected)
+	}
 }
 
 func formatAge(now, t time.Time) string {
@@ -375,12 +406,47 @@ func truncateLine(s string, width int) string {
 // --- Row rendering -------------------------------------------------
 
 var (
-	selectedStyle = lipgloss.NewStyle().Reverse(true).Bold(true)
-	titleStyle    = lipgloss.NewStyle().Bold(true)
-	dimStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
-	warnStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("203")).Bold(true)
-	okStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Bold(true)
+	titleStyle   = lipgloss.NewStyle().Bold(true)
+	dimStyle     = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "242", Dark: "245"})
+	warnStyle    = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "160", Dark: "203"}).Bold(true)
+	okStyle      = lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "28", Dark: "42"}).Bold(true)
+	sectionStyle = lipgloss.NewStyle().Foreground(accentColor).Bold(true)
+	keycapStyle  = lipgloss.NewStyle().Foreground(accentColor).Bold(true)
 )
+
+// styleForSelected adds the selection background to a segment.
+// Per-segment is required: an outer style resets at the first
+// inner styled segment (probe-verified), so Reverse/BG applied
+// to the whole line loses selection after any badge.
+func styleForSelected(s lipgloss.Style, selected bool) lipgloss.Style {
+	if selected {
+		return s.Background(selBg)
+	}
+	return s
+}
+
+// *For helpers build fresh styles on the current default
+// renderer (package vars above capture the init-time renderer).
+func titleStyleFor(selected bool) lipgloss.Style {
+	return styleForSelected(lipgloss.NewStyle().Bold(true), selected)
+}
+func dimStyleFor(selected bool) lipgloss.Style {
+	return styleForSelected(lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "242", Dark: "245"}), selected)
+}
+func warnStyleFor(selected bool) lipgloss.Style {
+	return styleForSelected(lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "160", Dark: "203"}).Bold(true), selected)
+}
+func okStyleFor(selected bool) lipgloss.Style {
+	return styleForSelected(lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "28", Dark: "42"}).Bold(true), selected)
+}
+
+// renderPlain renders unstyled text, with selection bg if selected.
+func renderPlain(selected bool, s string) string {
+	if !selected {
+		return s
+	}
+	return lipgloss.NewStyle().Background(selBg).Render(s)
+}
 
 func (m Model) arrow(indent string, open bool) string {
 	if open {
@@ -389,91 +455,109 @@ func (m Model) arrow(indent string, open bool) string {
 	return indent + "▸ "
 }
 
-func (m Model) featureLine(r row, width int) string {
+func (m Model) featureLine(r row, width int, selected bool) string {
 	f := r.featureEntry
 	open := !m.collapsed[collapseKey{feature: r.feature}]
 	var b strings.Builder
-	b.WriteString(m.arrow("", open))
-	b.WriteString(titleStyle.Render(f.Name))
+	b.WriteString(renderPlain(selected, m.arrow("", open)))
+	b.WriteString(titleStyleFor(selected).Render(f.Name))
 	switch {
 	case f.Done:
-		b.WriteString(" " + okStyle.Render(fmt.Sprintf("✓ Done — %d/%d merged", f.MergedCount, f.PRCount)))
+		b.WriteString(renderPlain(selected, " ") + okStyleFor(selected).Render(fmt.Sprintf("✓ Done — %d/%d merged", f.MergedCount, f.PRCount)))
 	case f.PRCount == 0:
-		b.WriteString(dimStyle.Render(" (no PRs)"))
+		b.WriteString(dimStyleFor(selected).Render(" (no PRs)"))
 	default:
 		if f.WorstStatus != "" {
-			b.WriteString(" " + badgeStyle(f.WorstStatus).Render("● "+statusBadge(f.WorstStatus)))
+			b.WriteString(renderPlain(selected, " ") + badgeStyleFor(f.WorstStatus, selected).Render("● "+statusBadge(f.WorstStatus)))
 		}
 		if summary := statusSummary(f.StatusCounts); summary != "" {
-			b.WriteString(" · " + summary)
+			b.WriteString(renderPlain(selected, " · "+summary))
 		}
-		b.WriteString(fmt.Sprintf(" · %d/%d merged", f.MergedCount, f.PRCount))
+		b.WriteString(renderPlain(selected, fmt.Sprintf(" · %d/%d merged", f.MergedCount, f.PRCount)))
 	}
 	return fitWidth(b.String(), width)
 }
 
-func (m Model) repoLine(r row, width int) string {
+func (m Model) repoLine(r row, width int, selected bool) string {
 	re := r.repoEntry
 	open := !m.collapsed[collapseKey{feature: r.feature, repo: r.repo, repoLevel: true}]
 	var b strings.Builder
-	b.WriteString(m.arrow("  ", open))
-	b.WriteString(re.Repo)
+	b.WriteString(renderPlain(selected, m.arrow("  ", open)))
+	b.WriteString(renderPlain(selected, re.Repo))
 	if re.PRCount > 0 {
 		if re.WorstStatus != "" {
-			b.WriteString(" " + badgeStyle(re.WorstStatus).Render("● "+statusBadge(re.WorstStatus)))
+			b.WriteString(renderPlain(selected, " ") + badgeStyleFor(re.WorstStatus, selected).Render("● "+statusBadge(re.WorstStatus)))
 		}
 		if summary := statusSummary(re.StatusCounts); summary != "" {
-			b.WriteString(" · " + summary)
+			b.WriteString(renderPlain(selected, " · "+summary))
 		}
-		b.WriteString(fmt.Sprintf(" · %d/%d merged", re.MergedCount, re.PRCount))
+		b.WriteString(renderPlain(selected, fmt.Sprintf(" · %d/%d merged", re.MergedCount, re.PRCount)))
 	}
 	return fitWidth(b.String(), width)
 }
 
-func (m Model) prLine(r row, width int, now time.Time) string {
+func (m Model) prLine(r row, width int, now time.Time, selected bool) string {
 	pr := r.pr
 	prefix := fmt.Sprintf("    #%d ", pr.Number)
 	badge := "[" + statusBadge(pr.Status) + "]"
+	wide := width >= 120 // fixed columns only where title room survives
 
-	// Suffix segments in SPEC 9.1 order.
+	padPlain := func(s string, minW int) string {
+		if !wide || minW <= 0 {
+			return s
+		}
+		if w := textWidth(s); w < minW {
+			return s + strings.Repeat(" ", minW-w)
+		}
+		return s
+	}
+
+	// Suffix segments in SPEC 9.1 order. Text is unchanged from
+	// the plain form; wide rows pad badge/ci/threads/stack to
+	// fixed widths so columns line up.
 	type seg struct{ plain, styled string }
-	segs := []seg{{badge, badgeStyle(pr.Status).Render(badge)}}
-	segs = append(segs, seg{fmt.Sprintf("ci=%s", pr.CICategory), dimStyle.Render(fmt.Sprintf("ci=%s", pr.CICategory))})
+	mk := func(plain string, st lipgloss.Style, minW int) seg {
+		p := padPlain(plain, minW)
+		return seg{p, st.Render(p)}
+	}
+	ciText := fmt.Sprintf("ci=%s", pr.CICategory)
+	segs := []seg{mk(badge, badgeStyleFor(pr.Status, selected), 17)}
+	segs = append(segs, mk(ciText, ciStyleFor(pr.CICategory, selected), 13))
 	if pr.UnresolvedCount > 0 {
 		t := fmt.Sprintf("⚠%d threads", pr.UnresolvedCount)
-		segs = append(segs, seg{t, warnStyle.Render(t)})
+		segs = append(segs, mk(t, warnStyleFor(selected), 12))
 	}
 	stack := fmt.Sprintf("stack %d/%d", pr.Stack, pr.StackTotal)
-	segs = append(segs, seg{stack, stack})
+	segs = append(segs, mk(stack, styleForSelected(lipgloss.NewStyle(), selected), 12))
 	if pr.BlockedBy > 0 {
 		t := fmt.Sprintf("blocked-by #%d", pr.BlockedBy)
-		segs = append(segs, seg{t, warnStyle.Render(t)})
+		segs = append(segs, mk(t, warnStyleFor(selected), 0))
 	}
 	essential := len(segs)
+	plainSeg := func(t string) seg { return seg{t, renderPlain(selected, t)} }
 	if pr.Snoozed && pr.SnoozedUntil != nil {
 		// Row shows the indicator; the exact until-timestamp is
 		// in the detail pane (rows stay scannable at 80 cols).
-		segs = append(segs, seg{"snoozed", "snoozed"})
+		segs = append(segs, plainSeg("snoozed"))
 	}
 	if pr.SelfReviewedAt != nil {
-		segs = append(segs, seg{"self-reviewed", "self-reviewed"})
+		segs = append(segs, plainSeg("self-reviewed"))
 	}
 	if pr.TeamAskedAt != nil {
-		t := "team-asked " + formatAge(now, *pr.TeamAskedAt)
-		segs = append(segs, seg{t, t})
+		segs = append(segs, plainSeg("team-asked "+formatAge(now, *pr.TeamAskedAt)))
 	}
 	if pr.WaitingSince != nil {
-		t := "waiting " + formatAge(now, *pr.WaitingSince)
-		segs = append(segs, seg{t, t})
+		segs = append(segs, plainSeg("waiting "+formatAge(now, *pr.WaitingSince)))
 	}
 	if !pr.SnapshotPresent {
-		segs = append(segs, seg{"no-snapshot", warnStyle.Render("no-snapshot")})
+		segs = append(segs, mk("no-snapshot", warnStyleFor(selected), 0))
 	}
 
 	// The title budget reserves room for the essential segments
 	// (badge, CI, threads, stack, blocked-by) so they always
 	// survive; optional flag indicators follow and are cut
-	// gracefully by fitWidth on narrow panes.
+	// gracefully by fitWidth on narrow panes. Wide rows fix the
+	// title column at 40 so the badge column starts at one x.
 	suffixPlainWidth := 0
 	for _, s := range segs[:essential] {
 		suffixPlainWidth += 1 + textWidth(s.plain)
@@ -483,13 +567,34 @@ func (m Model) prLine(r row, width int, now time.Time) string {
 	if avail < 4 {
 		avail = 4
 	}
-	title = truncateRunes(title, avail)
+	titleW := avail
+	if wide && avail >= 40 {
+		titleW = 40
+	}
+	title = truncateRunes(title, titleW)
+	if wide && titleW == 40 {
+		title = padPlain(title, 40)
+	}
+
+	// Non-wide rows at width>=100 that fit whole: right-align
+	// the suffix block by padding after the title.
+	gap := ""
+	if !wide && width >= 100 {
+		total := textWidth(prefix) + textWidth(title)
+		for _, s := range segs {
+			total += 1 + textWidth(s.plain)
+		}
+		if total < width {
+			gap = strings.Repeat(" ", width-total)
+		}
+	}
 
 	var b strings.Builder
-	b.WriteString(prefix)
-	b.WriteString(title)
+	b.WriteString(renderPlain(selected, prefix))
+	b.WriteString(renderPlain(selected, title))
+	b.WriteString(renderPlain(selected, gap))
 	for _, s := range segs {
-		b.WriteString(" ")
+		b.WriteString(renderPlain(selected, " "))
 		b.WriteString(s.styled)
 	}
 	return fitWidth(b.String(), width)
@@ -551,24 +656,30 @@ func (m Model) renderTree(width, height int) string {
 	}
 	for i := start; i < end; i++ {
 		r := m.rows[i]
+		selected := i == m.cursor
 		var line string
 		switch r.kind {
 		case rowFeature:
-			line = m.featureLine(r, inner)
+			line = m.featureLine(r, inner, selected)
 		case rowRepo:
-			line = m.repoLine(r, inner)
+			line = m.repoLine(r, inner, selected)
 		case rowPR:
-			line = m.prLine(r, inner, now)
+			line = m.prLine(r, inner, now, selected)
 		}
-		// Selection gutter: a text marker plus reverse video, so
-		// the cursor is visible without relying on colour alone.
+		// Selection gutter: a text marker plus a per-segment
+		// background (see styleForSelected), so the cursor is
+		// visible without relying on colour alone and badge
+		// colours survive selection.
 		gutter := "  "
-		if i == m.cursor {
+		if selected {
 			gutter = "› "
 		}
-		line = gutter + line
-		if i == m.cursor {
-			line = selectedStyle.Render(padTo(line, width))
+		line = renderPlain(selected, gutter) + line
+		if selected {
+			pad := width - textWidth(line)
+			if pad > 0 {
+				line += renderPlain(true, strings.Repeat(" ", pad))
+			}
 		} else {
 			line = padTo(line, width)
 		}
