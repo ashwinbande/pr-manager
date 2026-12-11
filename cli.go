@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 
@@ -24,6 +25,24 @@ type cli struct {
 	stdout io.Writer
 	stderr io.Writer
 	opts   globalOptions
+
+	// stdin/interactive support SPEC section 10.6 confirm prompts:
+	// interactive is true only when both stdin and stdout are TTYs
+	// (in tests stdout is a buffer, so interactive is always false
+	// and confirm-gated ops require --yes).
+	stdin       io.Reader
+	interactive bool
+}
+
+// isTerminalFile reports whether w/r is an *os.File attached to a
+// character device (a TTY in practice).
+func isTerminalFile(v any) bool {
+	f, ok := v.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
 // splitGlobalFlags extracts the global flags (--config-dir, --json, --yes,

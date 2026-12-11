@@ -1,0 +1,330 @@
+package main
+
+import (
+	"fmt"
+	"strconv"
+	"time"
+
+	"prtui/internal/core"
+)
+
+// `prtui pr ...` tracking writes (SPEC sections 10.2, 10.3, 10.6;
+// Task 6). Thin CLI adapter over internal/core. Read commands
+// (pr list/show/open/diff) and GitHub writes land in Tasks 7/11.
+
+const prUsage = `Usage: prtui pr <add|untrack|move-feature|stack|mark|snooze|unsnooze> [options]
+
+Commands:
+  add <url>... --feature <name>          Add PR URL(s) to a feature (atomic)
+  untrack <PRREF> [--yes]                Stop tracking a PR (confirm-gated)
+  move-feature <PRREF> --feature <name>  Move a PR to another feature
+  stack <PRREF> <position>               Set stack position within feature+repo
+  mark self-reviewed <PRREF> [--unset]   Mark/unmark self-reviewed
+  mark team-asked <PRREF>                Mark team asked now
+  snooze <PRREF> (--for <dur>|--until <RFC3339>)  Snooze reminders
+  unsnooze <PRREF>                       Clear a snooze
+
+PRREF: full URL, <owner/repo>#<number>, or <number> with --repo <owner/repo>.
+Global flags: --config-dir <path>, --json, --yes
+`
+
+func (c *cli) cmdPR(args []string) int {
+	if len(args) == 0 {
+		return c.fail("usage_error", "prtui pr: missing subcommand (add, untrack, move-feature, stack, mark, snooze, unsnooze)", "Run 'prtui pr --help' for usage")
+	}
+	switch args[0] {
+	case "help", "-h", "--help":
+		fmt.Fprint(c.stdout, prUsage)
+		return 0
+	case "add":
+		return c.cmdPRAdd(args[1:])
+	case "untrack":
+		return c.cmdPRUntrack(args[1:])
+	case "move-feature":
+		return c.cmdPRMoveFeature(args[1:])
+	case "stack":
+		return c.cmdPRStack(args[1:])
+	case "mark":
+		return c.cmdPRMark(args[1:])
+	case "snooze":
+		return c.cmdPRSnooze(args[1:])
+	case "unsnooze":
+		return c.cmdPRUnsnooze(args[1:])
+	default:
+		return c.fail("usage_error", fmt.Sprintf("prtui pr: unknown subcommand %q", args[0]), "Run 'prtui pr --help' for usage")
+	}
+}
+
+func (c *cli) cmdPRAdd(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: prtui pr add <url>... --feature <name> [--config-dir <path>] [--json]\n\nAdd PR URL(s) to a feature atomically: all validate or none is added. Unknown repos are appended to config.yaml with a warning.\n")
+		return 0
+	}
+	positional, values, err := parseCmdFlags(args, map[string]bool{"feature": false}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("prtui pr add: %v", err), "Run 'prtui pr add --help' for usage")
+	}
+	if len(positional) == 0 {
+		return c.fail("usage_error", "prtui pr add: at least one PR URL is required", "Run 'prtui pr add --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	result, err := svc.AddPRs(singleValue(values, "feature"), positional)
+	if err != nil {
+		return c.failCore(err)
+	}
+	lines := []string{}
+	for _, pr := range result.Added {
+		lines = append(lines, fmt.Sprintf("Added %s to feature %q", formatPRLine(pr), result.Feature))
+	}
+	return c.printSuccess(result, result.Warnings, lines...)
+}
+
+func (c *cli) cmdPRUntrack(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: prtui pr untrack <PRREF> [--repo <owner/repo>] [--yes] [--config-dir <path>] [--json]\n\nStop tracking a PR (confirm-gated; GitHub untouched).\n")
+		return 0
+	}
+	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("prtui pr untrack: %v", err), "Run 'prtui pr untrack --help' for usage")
+	}
+	if len(positional) != 1 {
+		return c.fail("usage_error", "prtui pr untrack: exactly one PRREF is required", "Run 'prtui pr untrack --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	ref := core.PRRef{Raw: positional[0], Repo: singleValue(values, "repo")}
+	peek, err := svc.Resolve(ref)
+	if err != nil {
+		return c.failCore(err)
+	}
+	confirmed := c.opts.yes
+	if !confirmed && c.interactive {
+		confirmed = c.promptConfirm(fmt.Sprintf("Untrack %s from feature %q? GitHub is not touched.", peek.PR.URL, peek.Feature))
+	}
+	result, err := svc.UntrackPR(ref, confirmed)
+	if err != nil {
+		return c.failCore(err)
+	}
+	return c.printSuccess(result, result.Warnings,
+		fmt.Sprintf("Untracked %s from feature %q", result.PR.URL, result.PR.Feature))
+}
+
+func (c *cli) cmdPRMoveFeature(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: prtui pr move-feature <PRREF> --feature <name> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nMove a PR to another feature, preserving its manual flags.\n")
+		return 0
+	}
+	positional, values, err := parseCmdFlags(args, map[string]bool{"feature": false, "repo": false}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("prtui pr move-feature: %v", err), "Run 'prtui pr move-feature --help' for usage")
+	}
+	if len(positional) != 1 {
+		return c.fail("usage_error", "prtui pr move-feature: exactly one PRREF is required", "Run 'prtui pr move-feature --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	ref := core.PRRef{Raw: positional[0], Repo: singleValue(values, "repo")}
+	result, err := svc.MovePR(ref, singleValue(values, "feature"))
+	if err != nil {
+		return c.failCore(err)
+	}
+	line := fmt.Sprintf("Moved %s from feature %q to %q (stack %d)", result.PR.URL, result.FromFeature, result.ToFeature, result.PR.Stack)
+	if result.Noop {
+		line = fmt.Sprintf("%s is already in feature %q (no change)", result.PR.URL, result.ToFeature)
+	}
+	return c.printSuccess(result, result.Warnings, line)
+}
+
+func (c *cli) cmdPRStack(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: prtui pr stack <PRREF> <position> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nSet a PR's 1-based stack position within its feature+repo.\n")
+		return 0
+	}
+	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("prtui pr stack: %v", err), "Run 'prtui pr stack --help' for usage")
+	}
+	if len(positional) != 2 {
+		return c.fail("usage_error", "prtui pr stack: a PRREF and a position are required", "Run 'prtui pr stack --help' for usage")
+	}
+	position, err := strconv.Atoi(positional[1])
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("prtui pr stack: position %q is not an integer", positional[1]), "Positions are 1-based within the feature+repo group")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	ref := core.PRRef{Raw: positional[0], Repo: singleValue(values, "repo")}
+	result, err := svc.SetStack(ref, position)
+	if err != nil {
+		return c.failCore(err)
+	}
+	line := fmt.Sprintf("Set stack of %s to %d", result.PR.URL, result.PR.Stack)
+	if result.Noop {
+		line = fmt.Sprintf("%s is already at stack %d (no change)", result.PR.URL, result.PR.Stack)
+	}
+	return c.printSuccess(result, result.Warnings, line)
+}
+
+func (c *cli) cmdPRMark(args []string) int {
+	if len(args) == 0 {
+		return c.fail("usage_error", "prtui pr mark: missing flag name (self-reviewed, team-asked)", "Run 'prtui pr mark --help' for usage")
+	}
+	switch args[0] {
+	case "help", "-h", "--help":
+		fmt.Fprint(c.stdout, "Usage: prtui pr mark <self-reviewed|team-asked> <PRREF> [options]\n\n  self-reviewed [--unset] [--repo <owner/repo>]\n  team-asked [--repo <owner/repo>]\n")
+		return 0
+	case "self-reviewed":
+		return c.cmdPRMarkSelfReviewed(args[1:])
+	case "team-asked":
+		return c.cmdPRMarkTeamAsked(args[1:])
+	default:
+		return c.fail("usage_error", fmt.Sprintf("prtui pr mark: unknown flag %q (self-reviewed, team-asked)", args[0]), "Run 'prtui pr mark --help' for usage")
+	}
+}
+
+func (c *cli) cmdPRMarkSelfReviewed(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: prtui pr mark self-reviewed <PRREF> [--unset] [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nMark a PR self-reviewed (or clear it with --unset).\n")
+		return 0
+	}
+	unset := false
+	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{"unset": &unset})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("prtui pr mark self-reviewed: %v", err), "Run 'prtui pr mark self-reviewed --help' for usage")
+	}
+	if len(positional) != 1 {
+		return c.fail("usage_error", "prtui pr mark self-reviewed: exactly one PRREF is required", "Run 'prtui pr mark self-reviewed --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	ref := core.PRRef{Raw: positional[0], Repo: singleValue(values, "repo")}
+	result, err := svc.MarkSelfReviewed(ref, unset)
+	if err != nil {
+		return c.failCore(err)
+	}
+	line := fmt.Sprintf("Marked %s self-reviewed", result.PR.URL)
+	if unset {
+		line = fmt.Sprintf("Cleared self-reviewed on %s", result.PR.URL)
+	}
+	if result.Noop {
+		if unset {
+			line = fmt.Sprintf("%s is not marked self-reviewed (no change)", result.PR.URL)
+		} else {
+			line = fmt.Sprintf("%s is already self-reviewed (no change)", result.PR.URL)
+		}
+	}
+	return c.printSuccess(result, result.Warnings, line)
+}
+
+func (c *cli) cmdPRMarkTeamAsked(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: prtui pr mark team-asked <PRREF> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nMark team asked now (sets team_asked_at).\n")
+		return 0
+	}
+	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("prtui pr mark team-asked: %v", err), "Run 'prtui pr mark team-asked --help' for usage")
+	}
+	if len(positional) != 1 {
+		return c.fail("usage_error", "prtui pr mark team-asked: exactly one PRREF is required", "Run 'prtui pr mark team-asked --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	ref := core.PRRef{Raw: positional[0], Repo: singleValue(values, "repo")}
+	result, err := svc.MarkTeamAsked(ref)
+	if err != nil {
+		return c.failCore(err)
+	}
+	line := fmt.Sprintf("Marked team asked on %s", result.PR.URL)
+	if result.Noop {
+		line = fmt.Sprintf("%s was already marked team-asked within the last minute (no change)", result.PR.URL)
+	}
+	return c.printSuccess(result, result.Warnings, line)
+}
+
+func (c *cli) cmdPRSnooze(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: prtui pr snooze <PRREF> (--for <dur>|--until <RFC3339>) [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nSnooze reminders for a PR. Durations: 30m, 24h, 2d, 1w, 1h30m.\n")
+		return 0
+	}
+	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false, "for": false, "until": false}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("prtui pr snooze: %v", err), "Run 'prtui pr snooze --help' for usage")
+	}
+	if len(positional) != 1 {
+		return c.fail("usage_error", "prtui pr snooze: exactly one PRREF is required", "Run 'prtui pr snooze --help' for usage")
+	}
+	forDur, untilRaw := singleValue(values, "for"), singleValue(values, "until")
+	if (forDur == "") == (untilRaw == "") {
+		return c.fail("usage_error", "prtui pr snooze: pass exactly one of --for <dur> or --until <RFC3339>", "Run 'prtui pr snooze --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	ref := core.PRRef{Raw: positional[0], Repo: singleValue(values, "repo")}
+	var result core.PRResult
+	if forDur != "" {
+		d, derr := core.ParseDuration(forDur)
+		if derr != nil {
+			return c.fail("invalid_duration", derr.Error(), "Use e.g. --for 30m, --for 24h, --for 2d, --for 1w or --for 1h30m")
+		}
+		result, err = svc.SnoozeFor(ref, d)
+	} else {
+		until, terr := time.Parse(time.RFC3339Nano, untilRaw)
+		if terr != nil {
+			return c.fail("invalid_snooze", fmt.Sprintf("invalid --until %q: %v", untilRaw, terr), "Use RFC3339, e.g. 2026-12-13T09:00:00Z")
+		}
+		result, err = svc.SnoozeUntil(ref, until)
+	}
+	if err != nil {
+		return c.failCore(err)
+	}
+	line := fmt.Sprintf("Snoozed %s until %s", result.PR.URL, result.PR.SnoozedUntil.UTC().Format(time.RFC3339))
+	if result.Noop {
+		line = fmt.Sprintf("%s is already snoozed until %s (no change)", result.PR.URL, result.PR.SnoozedUntil.UTC().Format(time.RFC3339))
+	}
+	return c.printSuccess(result, result.Warnings, line)
+}
+
+func (c *cli) cmdPRUnsnooze(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: prtui pr unsnooze <PRREF> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nClear a PR's snooze.\n")
+		return 0
+	}
+	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("prtui pr unsnooze: %v", err), "Run 'prtui pr unsnooze --help' for usage")
+	}
+	if len(positional) != 1 {
+		return c.fail("usage_error", "prtui pr unsnooze: exactly one PRREF is required", "Run 'prtui pr unsnooze --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	ref := core.PRRef{Raw: positional[0], Repo: singleValue(values, "repo")}
+	result, err := svc.Unsnooze(ref)
+	if err != nil {
+		return c.failCore(err)
+	}
+	line := fmt.Sprintf("Unsnoozed %s", result.PR.URL)
+	if result.Noop {
+		line = fmt.Sprintf("%s is not snoozed (no change)", result.PR.URL)
+	}
+	return c.printSuccess(result, result.Warnings, line)
+}

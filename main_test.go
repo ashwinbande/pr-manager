@@ -48,14 +48,16 @@ func TestVersion(t *testing.T) {
 }
 
 func TestUnknownCommand(t *testing.T) {
-	code, stdout, stderr := runCapture("pr", "list")
+	// `pr` became a real command group in Task 6 (tracking writes);
+	// use a nonsense top-level command for the unknown-command path.
+	code, stdout, stderr := runCapture("frobnicate")
 	if code != 2 {
 		t.Errorf("exit code = %d, want 2 (usage error, SPEC section 10.5)", code)
 	}
 	if stdout != "" {
 		t.Errorf("stdout = %q, want empty", stdout)
 	}
-	if !strings.Contains(stderr, `unknown command "pr"`) {
+	if !strings.Contains(stderr, `unknown command "frobnicate"`) {
 		t.Errorf("stderr = %q, want it to name the unknown command", stderr)
 	}
 }

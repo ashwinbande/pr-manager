@@ -68,7 +68,7 @@ Source of truth for behaviour: `../SPEC.md` v1.2. Every acceptance criterion bel
 **Dependencies:** Tasks 3–4. **Files:** `internal/poll/*` (+ additive `internal/store` state fields/schema, yaml tags in `internal/github/types.go`). **Size:** M.
 
 ### Checkpoint: Reads work (Tasks 3–5)
-- [ ] Stub-driven poll produces correct `state.yaml` across a scripted lifecycle. Human review.
+- [x] Stub-driven poll produces correct `state.yaml` across a scripted lifecycle. Human review. (Coordinator accepted 2026-12-11, at Task 6 start.)
 
 ## Phase 3 — CLI (first usable increment)
 
@@ -76,9 +76,10 @@ Source of truth for behaviour: `../SPEC.md` v1.2. Every acceptance criterion bel
 
 **Description:** Core functions + CLI: `feature create/list/show/archive/unarchive`, `pr add` (atomic multi-URL, repo auto-append via Node edit, github.com-only, duplicate rules incl. archived-name collision §4.2), `pr untrack`, `pr move-feature` (flags preserved, stack renumber both sides), `pr stack`, `pr mark self-reviewed/team-asked`, `pr snooze/unsnooze`. PRREF resolution (§10.3). Confirm-gated set = merge/untrack/archive (§10.6).
 **Acceptance:**
-- [ ] Agent sequence works non-interactively: create feature → add PR → mark self-reviewed → show; duplicate/other-feature errors exit 2 with candidates.
-- [ ] Hand-edited `tracking.yaml` reloaded-and-reapplied correctly on next write (§4).
-**Verification:** `go test ./...`; manual scripted sequence against stub-backed config dir.
+- [x] Agent sequence works non-interactively: create feature → add PR → mark self-reviewed → show; duplicate/other-feature errors exit 2 with candidates.
+- [x] Hand-edited `tracking.yaml` reloaded-and-reapplied correctly on next write (§4).
+**Notes (2026-12-11):** Core lives in new `internal/core` (Service over `internal/store`; CLI adapters `feature_cmd.go`/`pr_cmd.go`/`tracking_cmd.go` in package main, mirroring Task 2's `internal/config` + `config_cmd.go` split). All tracking writes are Node edits via `UpdateTracking` (lock + hash reload-and-reapply); repo auto-append edits `config.yaml` Node tree with warning (`require_ci: true`). Confirm-gating (untrack/archive, §10.6) is enforced in core (`confirmed` arg; exit 4 `confirmation_required`) with the TTY prompt in the CLI adapter — core is what the TUI will call after its modal. Idempotency choices (all exit 0 with `data.noop: true`, no write): re-mark self-reviewed / unset-unset preserves or stays unset; team-asked re-mark within 1 minute preserves timestamp (§10.6), later updates; archive-archived (no confirmation needed) and unarchive-unarchived; snooze reapply of the identical instant; unsnooze when unset; stack to current effective position; move-feature to current feature. Decisions where SPEC is silent: duplicate URL on `pr add`/`feature create --add` is exit 2 naming the owning feature **even when the owner is the target feature** (Task 6 brief: "duplicate URL anywhere rejected"); `feature list --archived` lists archived only (default lists active only); bare PR number without `--repo` is rejected per §10.3 strict forms (candidates named); adding/moving into an archived feature is rejected (unarchive first), while flag/snooze edits on PRs in archived features still work; snooze durations accept only w/d/h/m groups (no seconds, no fractional/duplicate units) and `--until` must be future RFC3339; a missing `config.yaml` is created minimal (`config_version` + auto-appended `repos`) on repo auto-append so the agent sequence works in a bare dir, while a missing `tracking.yaml` reads as empty and is created on first write. `state.yaml` is never written here: move-feature carries snapshots over by URL keying (§4.2), untrack leaves GC to the next poll (§5). No `pr list`/`pr show` (Task 7) and no GitHub writes (Task 11); `pr` unknown-subcommand handling updated the old unknown-command test to a nonsense command.
+**Verification:** `go test ./...` (core + CLI tests incl. atomic-failure byte-unchanged checks, non-TTY exit 4, PRREF variants/ambiguity, snooze table); manual binary sequence in temp dirs (bare-dir create/add/mark/show, move/stack renumber, auto-append warnings, exit codes).
 **Dependencies:** Task 5 (state shape), Task 2 (validation). **Files:** `internal/core/*`, `internal/cli/*`. **Size:** L — split within the task if it threatens one session (features first, then PR ops).
 
 ## Task 7: CLI reads + output contract

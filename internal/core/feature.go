@@ -1,0 +1,269 @@
+package core
+
+import (
+	"fmt"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"prtui/internal/store"
+)
+
+// Feature operations (SPEC sections 4.2, 10.2, 10.6).
+
+// validateFeatureName trims and checks a feature name. Names are the
+// feature identity (case-sensitive); leading/trailing whitespace is
+// trimmed, embedded spaces and slashes are fine.
+func validateFeatureName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", usageError("usage_error", "feature name must not be empty", "Pass a non-empty feature name, e.g. 'prtui feature create \"Entity resolution\"'")
+	}
+	if strings.ContainsAny(name, "\r\n\t") {
+		return "", usageError("usage_error", fmt.Sprintf("invalid feature name %q: must not contain line breaks or tabs", name), "")
+	}
+	return name, nil
+}
+
+// ListFeatures returns features for `feature list`. Default hides
+// archived features (the default tree does too, SPEC section 9.1);
+// archivedOnly=true lists only archived features, so the union of the
+// two calls covers everything. PR lists are omitted (PRCount only) —
+// full reads are Task 7.
+func (s *Service) ListFeatures(archivedOnly bool) ([]Feature, error) {
+	if err := s.requireStore(); err != nil {
+		return nil, err
+	}
+	tr, err := s.loadTrackingDecoded()
+	if err != nil {
+		return nil, err
+	}
+	out := []Feature{}
+	for _, f := range tr.Features {
+		if archivedOnly != f.Archived {
+			continue
+		}
+		out = append(out, featureView(f, false))
+	}
+	return out, nil
+}
+
+// ShowFeature returns one feature (archived or not) with its PRs.
+func (s *Service) ShowFeature(name string) (Feature, error) {
+	if err := s.requireStore(); err != nil {
+		return Feature{}, err
+	}
+	name, err := validateFeatureName(name)
+	if err != nil {
+		return Feature{}, err
+	}
+	tr, err := s.loadTrackingDecoded()
+	if err != nil {
+		return Feature{}, err
+	}
+	f, _, ok := findFeatureDecoded(tr, name)
+	if !ok {
+		return Feature{}, featureNotFoundError(name, tr)
+	}
+	return featureView(f, true), nil
+}
+
+// CreateFeature creates a feature, optionally with an atomic set of
+// PR URLs (SPEC section 10.2: all validate or none is added; unknown
+// repos are auto-appended to config with a warning, section 4.1).
+// Name uniqueness includes archived features: a colliding name is
+// rejected exit 2, with an unarchive hint when the existing feature
+// is archived (SPEC section 4.2).
+func (s *Service) CreateFeature(name string, addURLs []string) (FeatureResult, error) {
+	if err := s.requireStore(); err != nil {
+		return FeatureResult{}, err
+	}
+	name, err := validateFeatureName(name)
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	tr, err := s.loadTrackingDecoded()
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	if existing, _, ok := findFeatureDecoded(tr, name); ok {
+		if existing.Archived {
+			return FeatureResult{}, usageError("feature_exists",
+				fmt.Sprintf("feature %q already exists and is archived", name),
+				fmt.Sprintf("Unarchive it with 'prtui feature unarchive \"%s\"' instead of creating a new one", name))
+		}
+		return FeatureResult{}, usageError("feature_exists",
+			fmt.Sprintf("feature %q already exists", name),
+			"Pick a different name, or use 'prtui feature show <name>'")
+	}
+	canonicals, repos, err := validateAddURLsAllowEmpty(tr, addURLs)
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	warnings, err := func() ([]string, error) {
+		if len(canonicals) == 0 {
+			return nil, nil
+		}
+		_, warnings, err := s.ensureReposInConfig(repos)
+		return warnings, err
+	}()
+	if err != nil {
+		return FeatureResult{}, err
+	}
+
+	err = s.updateTracking(func(doc *yaml.Node) error {
+		if err := ensureTrackingDoc(doc); err != nil {
+			return err
+		}
+		fresh, err := decodeTrackingDoc(doc)
+		if err != nil {
+			return err
+		}
+		if existing, _, ok := findFeatureDecoded(fresh, name); ok {
+			if existing.Archived {
+				return usageError("feature_exists",
+					fmt.Sprintf("feature %q already exists and is archived", name),
+					fmt.Sprintf("Unarchive it with 'prtui feature unarchive \"%s\"'", name))
+			}
+			return usageError("feature_exists", fmt.Sprintf("feature %q already exists", name), "")
+		}
+		if _, _, verr := validateAddURLsAllowEmpty(fresh, canonicals); verr != nil {
+			return verr
+		}
+		seq, err := featuresSeq(doc)
+		if err != nil {
+			return err
+		}
+		node := newFeatureNode(name)
+		for _, u := range canonicals {
+			if _, err := appendPRNode(node, u); err != nil {
+				return err
+			}
+		}
+		unflow(seq)
+		seq.Content = append(seq.Content, node)
+		return nil
+	})
+	if err != nil {
+		return FeatureResult{}, err
+	}
+
+	tr2, err := s.loadTrackingDecoded()
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	f, _, ok := findFeatureDecoded(tr2, name)
+	if !ok {
+		return FeatureResult{}, usageError("feature_not_found", fmt.Sprintf("feature %q not found after create", name), "")
+	}
+	return FeatureResult{Feature: featureView(f, true), Warnings: warnings}, nil
+}
+
+// validateAddURLsAllowEmpty is validateAddURLs without the non-empty
+// requirement (feature create may omit --add entirely).
+func validateAddURLsAllowEmpty(tr store.Tracking, rawURLs []string) ([]string, []string, error) {
+	if len(rawURLs) == 0 {
+		return nil, nil, nil
+	}
+	return validateAddURLs(tr, rawURLs)
+}
+
+// ArchiveFeature archives a feature (SPEC section 10.6 confirm-gated).
+// Idempotency choice: archiving an already-archived feature is a
+// no-op (exit 0, noop) and needs no confirmation, since nothing
+// changes; confirmation is only required to actually archive.
+func (s *Service) ArchiveFeature(name string, confirmed bool) (FeatureResult, error) {
+	if err := s.requireStore(); err != nil {
+		return FeatureResult{}, err
+	}
+	name, err := validateFeatureName(name)
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	tr, err := s.loadTrackingDecoded()
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	f, _, ok := findFeatureDecoded(tr, name)
+	if !ok {
+		return FeatureResult{}, featureNotFoundError(name, tr)
+	}
+	if f.Archived {
+		return FeatureResult{Feature: featureView(f, true), Noop: true}, nil
+	}
+	if !confirmed {
+		return FeatureResult{}, confirmationError(
+			fmt.Sprintf("archiving feature %q requires confirmation", name),
+			"Pass --yes to archive it (non-interactive runs never prompt)")
+	}
+	err = s.updateTracking(func(doc *yaml.Node) error {
+		if err := ensureTrackingDoc(doc); err != nil {
+			return err
+		}
+		seq, err := featuresSeq(doc)
+		if err != nil {
+			return err
+		}
+		node := findFeatureNode(seq, name)
+		if node == nil {
+			return featureNotFoundError(name, tr)
+		}
+		store.MappingSet(node, "archived", store.BoolNode(true))
+		return nil
+	})
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	return s.showFeatureResult(name, false)
+}
+
+// UnarchiveFeature unarchives a feature. Idempotency choice:
+// unarchiving a feature that is not archived is a no-op (exit 0).
+// Unarchive is not confirm-gated (SPEC section 10.6).
+func (s *Service) UnarchiveFeature(name string) (FeatureResult, error) {
+	if err := s.requireStore(); err != nil {
+		return FeatureResult{}, err
+	}
+	name, err := validateFeatureName(name)
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	tr, err := s.loadTrackingDecoded()
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	f, _, ok := findFeatureDecoded(tr, name)
+	if !ok {
+		return FeatureResult{}, featureNotFoundError(name, tr)
+	}
+	if !f.Archived {
+		return FeatureResult{Feature: featureView(f, true), Noop: true}, nil
+	}
+	err = s.updateTracking(func(doc *yaml.Node) error {
+		if err := ensureTrackingDoc(doc); err != nil {
+			return err
+		}
+		seq, err := featuresSeq(doc)
+		if err != nil {
+			return err
+		}
+		node := findFeatureNode(seq, name)
+		if node == nil {
+			return featureNotFoundError(name, tr)
+		}
+		store.MappingSet(node, "archived", store.BoolNode(false))
+		return nil
+	})
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	return s.showFeatureResult(name, false)
+}
+
+func (s *Service) showFeatureResult(name string, noop bool) (FeatureResult, error) {
+	view, err := s.ShowFeature(name)
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	return FeatureResult{Feature: view, Noop: noop}, nil
+}
