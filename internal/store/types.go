@@ -87,12 +87,28 @@ type State struct {
 	GeneratedAt  *time.Time         `yaml:"generated_at,omitempty"`
 	PollError    string             `yaml:"poll_error,omitempty"`
 	PRs          map[string]StatePR `yaml:"prs,omitempty"`
+
+	// Poll backoff bookkeeping (Task 5, additive within schema v1):
+	// PollErrorAt is when PollError was recorded; ConsecutivePollFailures
+	// counts consecutive polls with at least one per-repo fetch failure
+	// (reset to 0 on a fully successful poll); NextPollDelaySeconds is
+	// the delay the daemon should wait before the next poll (0/absent =
+	// use the configured poll interval), doubling per consecutive
+	// failure up to 15 min (SPEC section 5).
+	PollErrorAt             *time.Time `yaml:"poll_error_at,omitempty"`
+	ConsecutivePollFailures int        `yaml:"consecutive_poll_failures,omitempty"`
+	NextPollDelaySeconds    int        `yaml:"next_poll_delay_seconds,omitempty"`
 }
 
 // StatePR is one PR's daemon snapshot record. Snapshot is opaque here: the
 // GitHub snapshot shape is owned by the github/engine packages (Tasks 3-5).
 type StatePR struct {
-	Snapshot        any               `yaml:"snapshot,omitempty"`
+	Snapshot any `yaml:"snapshot,omitempty"`
+	// Baseline is true when this PR's first-ever snapshot was already
+	// MERGED/CLOSED (SPEC section 5 baseline rule, Task 5): the owner
+	// pasted a finished PR, so later tasks must never fire terminal
+	// events (pr_merged/pr_closed) for it.
+	Baseline        bool              `yaml:"baseline,omitempty"`
 	WaitingSince    *time.Time        `yaml:"waiting_since,omitempty"`
 	LastRemindedAt  *time.Time        `yaml:"last_reminded_at,omitempty"`
 	UnresolvedEpoch int               `yaml:"unresolved_epoch"`

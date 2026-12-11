@@ -100,10 +100,16 @@ var StateSchema = fieldsSchema(map[string]*Schema{
 	"state_version": leafSchema(),
 	"generated_at":  leafSchema(),
 	"poll_error":    leafSchema(),
+	// Task 5 poll backoff bookkeeping (additive, schema v1).
+	"poll_error_at":             leafSchema(),
+	"consecutive_poll_failures": leafSchema(),
+	"next_poll_delay_seconds":   leafSchema(),
 	"prs": {
 		AllowAnyKeys: true,
 		Elem: fieldsSchema(map[string]*Schema{
-			"snapshot":         {AllowAnyKeys: true},
+			"snapshot": {AllowAnyKeys: true},
+			// Task 5 baseline rule (additive, schema v1).
+			"baseline":         leafSchema(),
 			"waiting_since":    leafSchema(),
 			"last_reminded_at": leafSchema(),
 			"unresolved_epoch": leafSchema(),

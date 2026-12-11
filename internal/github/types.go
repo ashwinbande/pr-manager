@@ -7,36 +7,39 @@ import "time"
 // derivation itself (CI categories, status precedence) does not live here.
 
 // PR is one tracked pull request as normalised from the GraphQL response.
+// The yaml tags (Task 5, additive) name the state.yaml snapshot keys after
+// the SPEC section 5 GraphQL fields, so a snapshot stored in state.yaml
+// round-trips back into this shape.
 type PR struct {
-	Number         int
-	Title          string
-	URL            string
-	State          string // OPEN | CLOSED | MERGED
-	IsDraft        bool
-	Mergeable      string // MERGEABLE | CONFLICTING | UNKNOWN | "" (null while computing)
-	ReviewDecision string // APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | "" (null)
-	HeadRefOid     string
-	BaseRefOid     string // direct scalar on PullRequest (SPEC section 5)
-	BaseRefName    string
-	HeadRefName    string
-	UpdatedAt      time.Time
-	Additions      int
-	Deletions      int
-	ChangedFiles   int
+	Number         int       `yaml:"number"`
+	Title          string    `yaml:"title"`
+	URL            string    `yaml:"url"`
+	State          string    `yaml:"state"` // OPEN | CLOSED | MERGED
+	IsDraft        bool      `yaml:"isDraft"`
+	Mergeable      string    `yaml:"mergeable"`      // MERGEABLE | CONFLICTING | UNKNOWN | "" (null while computing)
+	ReviewDecision string    `yaml:"reviewDecision"` // APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | "" (null)
+	HeadRefOid     string    `yaml:"headRefOid"`
+	BaseRefOid     string    `yaml:"baseRefOid"` // direct scalar on PullRequest (SPEC section 5)
+	BaseRefName    string    `yaml:"baseRefName"`
+	HeadRefName    string    `yaml:"headRefName"`
+	UpdatedAt      time.Time `yaml:"updatedAt"`
+	Additions      int       `yaml:"additions"`
+	Deletions      int       `yaml:"deletions"`
+	ChangedFiles   int       `yaml:"changedFiles"`
 
 	// Checks is the normalised statusCheckRollup of the head commit.
 	// A null rollup (0-check commit) normalises to an empty, non-nil slice.
-	Checks []Check
+	Checks []Check `yaml:"checks"`
 
-	LatestReviews []Review
+	LatestReviews []Review `yaml:"latestReviews"`
 
 	// ReviewRequests preserves the requestedReviewer union distinctly:
 	// users/bots/mannequins carry Login, teams carry Slug (SPEC section 5).
-	ReviewRequests []ReviewRequest
+	ReviewRequests []ReviewRequest `yaml:"reviewRequests"`
 
 	// UnresolvedThreadCount is the derived count of reviewThreads with
 	// isResolved == false. Only this count is retained (SPEC section 5).
-	UnresolvedThreadCount int
+	UnresolvedThreadCount int `yaml:"unresolvedThreadCount"`
 }
 
 // Check is one statusCheckRollup context, normalised across the
@@ -44,21 +47,21 @@ type PR struct {
 // pending) is the engine's job (Task 4), so the raw per-kind fields are
 // preserved here: Status/Conclusion for CheckRun, State for StatusContext.
 type Check struct {
-	Name string // CheckRun.name or StatusContext.context
-	Kind string // "CheckRun" or "StatusContext" (the GraphQL __typename)
+	Name string `yaml:"name"` // CheckRun.name or StatusContext.context
+	Kind string `yaml:"kind"` // "CheckRun" or "StatusContext" (the GraphQL __typename)
 
 	// CheckRun fields (StatusContext leaves these empty).
-	Status     string // e.g. COMPLETED, IN_PROGRESS, QUEUED
-	Conclusion string // e.g. SUCCESS, FAILURE, SKIPPED ("" while running / null)
+	Status     string `yaml:"status"`     // e.g. COMPLETED, IN_PROGRESS, QUEUED
+	Conclusion string `yaml:"conclusion"` // e.g. SUCCESS, FAILURE, SKIPPED ("" while running / null)
 
 	// StatusContext field (CheckRun leaves this empty).
-	State string // SUCCESS | FAILURE | ERROR | PENDING | EXPECTED
+	State string `yaml:"state"` // SUCCESS | FAILURE | ERROR | PENDING | EXPECTED
 
 	// CompletedAt is CheckRun.completedAt. For a StatusContext it carries
 	// the context's createdAt, mapped in per SPEC section 5 (a
 	// StatusContext has no completedAt of its own; the ci_passed dedup
 	// key needs the mapped value). Zero when a CheckRun has not completed.
-	CompletedAt time.Time
+	CompletedAt time.Time `yaml:"completedAt"`
 }
 
 // Review is one latestReviews entry.
@@ -66,19 +69,19 @@ type Review struct {
 	// AuthorLogin is the review author's login, or "" when GitHub reports
 	// a null author (deleted user). Null authors are tolerated, never an
 	// error (SPEC section 5).
-	AuthorLogin string
-	State       string    // APPROVED | CHANGES_REQUESTED | COMMENTED | DISMISSED | PENDING
-	SubmittedAt time.Time // zero for a pending (unsubmitted) review
-	CommitOid   string    // the head oid the review was submitted against
+	AuthorLogin string    `yaml:"authorLogin"`
+	State       string    `yaml:"state"`       // APPROVED | CHANGES_REQUESTED | COMMENTED | DISMISSED | PENDING
+	SubmittedAt time.Time `yaml:"submittedAt"` // zero for a pending (unsubmitted) review
+	CommitOid   string    `yaml:"commitOid"`   // the head oid the review was submitted against
 }
 
 // ReviewRequest is one reviewRequests entry with the requestedReviewer
 // union preserved distinctly (SPEC section 5): a team slug must never be
 // passed where a user login is expected (SPEC section 11 re-request).
 type ReviewRequest struct {
-	Kind  string // GraphQL __typename: "User", "Team", "Bot", "Mannequin", "EnterpriseTeam", ...
-	Login string // set for User / Bot / Mannequin
-	Slug  string // set for Team / EnterpriseTeam
+	Kind  string `yaml:"kind"`  // GraphQL __typename: "User", "Team", "Bot", "Mannequin", "EnterpriseTeam", ...
+	Login string `yaml:"login"` // set for User / Bot / Mannequin
+	Slug  string `yaml:"slug"`  // set for Team / EnterpriseTeam
 }
 
 // IsTeam reports whether this request is for a team rather than a user-like actor.

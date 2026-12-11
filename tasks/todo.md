@@ -61,10 +61,11 @@ Source of truth for behaviour: `../SPEC.md` v1.2. Every acceptance criterion bel
 
 **Description:** One-shot poll function (later wrapped by Task 10's loop): fetch rule no-snapshot-or-open (§5), silent baseline for first-seen terminal PRs, terminal-stop-fetching, GC of untracked state entries, `poll_error` + backoff bookkeeping, `cr_reviewers`/`waiting_since` persistence hooks, atomic `state.yaml` write.
 **Acceptance:**
-- [ ] Stub sequence open→merged fires snapshot terminal exactly once; re-poll does not refetch merged PRs (stub call-count asserted).
-- [ ] Untracked URL pruned next poll; re-track starts clean.
+- [x] Stub sequence open→merged fires snapshot terminal exactly once; re-poll does not refetch merged PRs (stub call-count asserted).
+- [x] Untracked URL pruned next poll; re-track starts clean.
+**Notes (2026-12-11):** One-shot poll lives in new `internal/poll` (`Poller.PollOnce`, later wrapped by Task 10's loop), not `internal/engine` — Task 4's engine stays pure derivation; poll orchestrates store+github+engine. Additive schema v1 fields only: per-PR `baseline` (true when the first-ever snapshot was MERGED/CLOSED; Task 8 must never fire terminal events for baselined PRs) and poll bookkeeping `poll_error_at` / `consecutive_poll_failures` / `next_poll_delay_seconds` (per failed poll, not per repo; delay = clamped interval doubled per consecutive failure, cap 15 min; 0 = use config interval). `generated_at` advances only on a fully successful poll (SPEC §4.3 "last successful poll"); partial failures keep prior snapshots for the bad repo, update good repos, and set `poll_error` ("<RFC3339>: repo: message; …"). Snapshots are stored as `github.PR` values; yaml tags added to `internal/github` types (additive) name snapshot keys after the §5 GraphQL fields so they round-trip. `waiting_since`/`last_reminded_at`/`unresolved_epoch`/`fired` are preserved untouched (Task 8 lifecycle); `cr_reviewers` maintained via `engine.UpdateCRReviewers`. `Result` returns Fetched/Baseline/Pruned counts, per-repo Failures, and state Transitions for Task 8/10. No CLI in this task.
 **Verification:** `go test ./...` (engine/github/store integration with stub).
-**Dependencies:** Tasks 3–4. **Files:** `internal/engine/poll*.go`, `internal/github` callers. **Size:** M.
+**Dependencies:** Tasks 3–4. **Files:** `internal/poll/*` (+ additive `internal/store` state fields/schema, yaml tags in `internal/github/types.go`). **Size:** M.
 
 ### Checkpoint: Reads work (Tasks 3–5)
 - [ ] Stub-driven poll produces correct `state.yaml` across a scripted lifecycle. Human review.
