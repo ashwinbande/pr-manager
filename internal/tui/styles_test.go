@@ -149,6 +149,161 @@ func TestBorderedPaneDimsAndTitle(t *testing.T) {
 	}
 }
 
+func tableTestModel(cursor int) Model {
+	ts := baseTime
+	feat := &core.FeatureListEntry{
+		Name: "Feat", WorstStatus: "conflict", PRCount: 2,
+		StatusCounts: map[string]int{"conflict": 1, "ci_failed": 1},
+	}
+	repo := &core.RepoListEntry{
+		Repo: "o/r", WorstStatus: "conflict", PRCount: 2,
+		StatusCounts: map[string]int{"conflict": 1, "ci_failed": 1},
+	}
+	pr1 := &core.PRListEntry{
+		Number: 6004, Title: "A long title for the first PR", Status: "ci_failed",
+		CICategory: "failed", SnapshotPresent: true, Stack: 1, StackTotal: 3,
+		BlockedBy: 6001, UnresolvedCount: 2, Snoozed: true, SnoozedUntil: &ts,
+		SelfReviewedAt: &ts,
+	}
+	pr2 := &core.PRListEntry{
+		Number: 6005, Title: "Second PR", Status: "ready_to_merge",
+		CICategory: "green", SnapshotPresent: true, Stack: 2, StackTotal: 3,
+	}
+	return Model{
+		nowFn:     func() time.Time { return baseTime },
+		loaded:    true,
+		cursor:    cursor,
+		collapsed: map[collapseKey]bool{},
+		rows: []row{
+			{kind: rowFeature, feature: "Feat", featureEntry: feat},
+			{kind: rowRepo, feature: "Feat", repo: "o/r", repoEntry: repo},
+			{kind: rowPR, feature: "Feat", repo: "o/r", pr: pr1},
+			{kind: rowPR, feature: "Feat", repo: "o/r", pr: pr2},
+		},
+	}
+}
+
+func colKeys(cols []tableCol) map[string]bool {
+	out := map[string]bool{}
+	for _, c := range cols {
+		out[c.key] = true
+	}
+	return out
+}
+
+func colTotal(cols []tableCol) int {
+	t := 0
+	for _, c := range cols {
+		t += c.width
+	}
+	if len(cols) > 1 {
+		t += len(cols) - 1
+	}
+	return t
+}
+
+func TestTableColsShrinkTitleHideFlagsFirst(t *testing.T) {
+	cols := tableCols(136)
+	if len(cols) != 8 || colTotal(cols) != 136 {
+		t.Fatalf("wide cols = %v total %d, want 8 cols totalling 136", colKeys(cols), colTotal(cols))
+	}
+	cols = tableCols(76)
+	k := colKeys(cols)
+	if k["flags"] || k["blocked"] || k["threads"] {
+		t.Fatalf("76 wide should hide flags/blocked/threads, got %v", k)
+	}
+	if !k["num"] || !k["title"] || !k["status"] || !k["ci"] || !k["stack"] {
+		t.Fatalf("76 wide lost core cols: %v", k)
+	}
+	if colTotal(cols) != 76 {
+		t.Fatalf("76 total = %d, want 76 (%v)", colTotal(cols), cols)
+	}
+	cols = tableCols(36)
+	k = colKeys(cols)
+	if len(cols) != 3 || !k["num"] || !k["title"] || !k["status"] {
+		t.Fatalf("36 wide cols = %v, want num/title/status only", k)
+	}
+	if colTotal(cols) > 36 {
+		t.Fatalf("36 total = %d > 36", colTotal(cols))
+	}
+}
+
+func TestRenderTreeTableFullGridMergedGroup(t *testing.T) {
+	forceRenderer(t, true)
+	m := tableTestModel(2)
+	out := m.renderTreeTable(140, 20)
+	lines := strings.Split(out, "\n")
+	if len(lines) != 20 {
+		t.Fatalf("table lines = %d, want 20:\n%s", len(lines), out)
+	}
+	for i, l := range lines {
+		if w := textWidth(l); w != 140 {
+			t.Fatalf("table line %d width = %d, want 140: %q", i, w, stripANSI([]byte(l)))
+		}
+	}
+	plain := stripANSI([]byte(out))
+	for _, want := range []string{"╭─ prs", "TITLE", "STATUS", "BLOCKED BY", "FLAGS", "┼", "[CI FAIL]", "ci=failed", "stack 1/3", "blocked-by #6001", "⚠2 threads", "snoozed"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("table missing %q:\n%s", want, plain)
+		}
+	}
+	var groupLine, prLine string
+	for _, l := range lines {
+		p := stripANSI([]byte(l))
+		if strings.Contains(p, "Feat") {
+			groupLine = l
+		}
+		if strings.Contains(p, "#6004") && strings.Contains(p, "CI FAIL") {
+			prLine = l
+		}
+	}
+	if groupLine == "" || prLine == "" {
+		t.Fatalf("group or PR line not found:\n%s", plain)
+	}
+	if n := strings.Count(stripANSI([]byte(groupLine)), "│"); n != 2 {
+		t.Fatalf("merged group row │ count = %d, want 2 (edges only): %q", n, stripANSI([]byte(groupLine)))
+	}
+	if n := strings.Count(stripANSI([]byte(prLine)), "│"); n <= 2 {
+		t.Fatalf("PR row │ count = %d, want cell separators too: %q", n, stripANSI([]byte(prLine)))
+	}
+	if !strings.Contains(groupLine, "48;5;238") {
+		t.Fatalf("group row missing grey bg 238: %q", groupLine)
+	}
+	if !strings.Contains(prLine, "48;5;236") {
+		t.Fatalf("selected PR row missing sel bg 236: %q", prLine)
+	}
+	if !strings.Contains(prLine, "[1;97") {
+		t.Fatalf("PR title missing bold bright-white fg (dark): %q", prLine)
+	}
+	heading := lines[1]
+	if !strings.Contains(heading, "[1;97") {
+		t.Fatalf("heading missing bold bright-white fg (dark): %q", heading)
+	}
+	if !strings.Contains(heading, "38;5;75") {
+		t.Fatalf("heading separator missing accent fg 75 (was default white): %q", heading)
+	}
+	if strings.Contains(stripANSI([]byte(lines[4])), "┼") {
+		t.Fatalf("rule under merged group row has ┼ junction (border leak): %q", stripANSI([]byte(lines[4])))
+	}
+	if !strings.Contains(stripANSI([]byte(lines[8])), "┼") {
+		t.Fatalf("rule under PR row missing ┼ junction: %q", stripANSI([]byte(lines[8])))
+	}
+}
+
+func TestTableEnsureVisibleUsesHalfRows(t *testing.T) {
+	m := tableTestModel(25)
+	m.rows = m.rows[:2]
+	for i := 0; i < 28; i++ {
+		pr := &core.PRListEntry{Number: 7000 + i, Title: "t", Status: "draft", CICategory: "none", SnapshotPresent: true}
+		m.rows = append(m.rows, row{kind: rowPR, pr: pr})
+	}
+	m.height = 22 // body 20 -> table rows (20-4)/2 = 8
+	m.ensureVisible()
+	if m.offset != 18 {
+		t.Fatalf("offset = %d, want 18 (cursor 25 in 8 visible rows)", m.offset)
+	}
+}
+
 func TestOverlayBoxedAndTinyFallback(t *testing.T) {
 	m := Model{overlay: overlayConfirm, confirmKind: "untrack", confirmURL: "https://github.com/o/r/pull/1"}
 	out := m.renderOverlay(80, 20)

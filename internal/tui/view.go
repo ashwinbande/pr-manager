@@ -232,7 +232,9 @@ func (m Model) renderBody(width, bodyH int) string {
 		}
 		return m.renderTree(width, treeH) + "\n" + m.renderDetail(width, detailH)
 	}
-	return m.renderTree(width, bodyH)
+	// First view: full-grid table (headings, merged grey group
+	// rows). Split panes above keep the plain tree rows.
+	return m.renderTreeTable(width, bodyH)
 }
 
 // borderedPane wraps content in a rounded border with the

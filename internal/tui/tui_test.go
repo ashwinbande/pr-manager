@@ -437,8 +437,10 @@ func TestInitialRenderShowsFixtureTree(t *testing.T) {
 	svc, st, _ := newFixture(t, baseTime.Add(-time.Minute), "")
 	tm := startProgram(t, newTestModel(svc, st), 110, 28)
 
+	// At 110 wide the table hides the FLAGS column (first to
+	// hide), so self-reviewed is not rendered in this view.
 	waitForText(t, tm, "Entity resolution", "#7002", "CHANGES REQ", "⚠3 threads",
-		"stack 1/3", "blocked-by #7002", "self-reviewed", "Done", "2/2 merged")
+		"stack 1/3", "blocked-by #7002", "Done", "2/2 merged")
 
 	m := finalModel(t, tm)
 	// Selection starts on the first feature row.
@@ -472,7 +474,7 @@ func TestNavigationCollapsePersistAcrossRestart(t *testing.T) {
 	// j j lands on the first backend PR; k returns to the repo row.
 	sendKey(tm, "j")
 	sendKey(tm, "j")
-	waitForText(t, tm, "›     #7002")
+	waitForText(t, tm, "› #7002")
 	sendKey(tm, "k")
 	waitForText(t, tm, "›   ▾ delightiq/diq-backend")
 
@@ -528,6 +530,10 @@ func TestDoneAutoCollapseOncePersistedChoice(t *testing.T) {
 	// The marker text may have coalesced; expanding is the act
 	// under test: l expands the Done feature.
 	sendKey(tm, "l")
+	// Table rows take 2 lines each; #7100 sits below the fold
+	// until the cursor moves onto it.
+	sendKey(tm, "j")
+	sendKey(tm, "j")
 	waitForText(t, tm, "#7100")
 
 	m := finalModel(t, tm)
@@ -539,6 +545,10 @@ func TestDoneAutoCollapseOncePersistedChoice(t *testing.T) {
 	svc2 := core.NewService(st)
 	svc2.Now = func() time.Time { return baseTime }
 	tm2 := startProgram(t, newTestModel(svc2, st), 80, 24)
+	waitForText(t, tm2, "Entity resolution")
+	for i := 0; i < 9; i++ {
+		sendKey(tm2, "j") // scroll the expanded #7100 into the table view
+	}
 	waitForText(t, tm2, "#7100")
 	m2 := finalModel(t, tm2)
 	if !containsInt(rowPRNumbers(m2), 7100) {
@@ -553,7 +563,7 @@ func TestDetailPaneToggleShowsDerivation(t *testing.T) {
 
 	sendKey(tm, "j")
 	sendKey(tm, "j")
-	waitForText(t, tm, "›     #7002")
+	waitForText(t, tm, "› #7002")
 
 	sendKey(tm, "v")
 	waitForText(t, tm, "derivation:", "effective_changes_requested:", "✓ true", "cr_reviewers: alice", "unresolved_count: 3")
@@ -589,7 +599,7 @@ func TestDiffPaneStubRefreshAndEsc(t *testing.T) {
 
 	sendKey(tm, "j")
 	sendKey(tm, "j")
-	waitForText(t, tm, "›     #7002")
+	waitForText(t, tm, "› #7002")
 
 	sendKey(tm, "d")
 	waitForText(t, tm, "stub added line v1")
@@ -658,7 +668,13 @@ func TestTrackingReloadNoticeOnHandEdit(t *testing.T) {
 		t.Fatalf("chtimes: %v", err)
 	}
 
-	waitForText(t, tm, "tracking.yaml reloaded", "HandEdited")
+	waitForText(t, tm, "tracking.yaml reloaded")
+	// HandEdited appends at the end; table shows ~9 rows at
+	// this size, so scroll to the bottom to render it.
+	for i := 0; i < 20; i++ {
+		sendKey(tm, "j")
+	}
+	waitForText(t, tm, "HandEdited")
 	m := finalModel(t, tm)
 	found := false
 	for _, f := range m.view.Features {

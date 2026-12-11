@@ -154,6 +154,14 @@ func (m *Model) ensureVisible() {
 	if treeH < 1 {
 		treeH = 1
 	}
+	// First-view table: each row takes 2 lines (content + rule),
+	// so visible rows are fewer than treeH.
+	if m.inTableMode() {
+		treeH = tableRowsVisible(treeH)
+		if treeH < 1 {
+			treeH = 1
+		}
+	}
 	if m.cursor < m.offset {
 		m.offset = m.cursor
 	}
@@ -272,6 +280,8 @@ func statusBadge(status string) string {
 // values keep the original ANSI-256 picks.
 var (
 	selBg       = lipgloss.AdaptiveColor{Light: "252", Dark: "236"}
+	groupBg     = lipgloss.AdaptiveColor{Light: "254", Dark: "238"}
+	titleFg     = lipgloss.AdaptiveColor{Light: "16", Dark: "15"}
 	headerBg    = lipgloss.AdaptiveColor{Light: "255", Dark: "234"}
 	accentColor = lipgloss.AdaptiveColor{Light: "25", Dark: "75"}
 )
@@ -448,6 +458,46 @@ func renderPlain(selected bool, s string) string {
 	return lipgloss.NewStyle().Background(selBg).Render(s)
 }
 
+// styleWithBg/plainWithBg generalise the per-segment background
+// above: table group rows use groupBg when not selected, selBg
+// when selected (selection always wins).
+func styleWithBg(s lipgloss.Style, bg lipgloss.TerminalColor, active bool) lipgloss.Style {
+	if active {
+		return s.Background(bg)
+	}
+	return s
+}
+
+func plainWithBg(active bool, bg lipgloss.TerminalColor, s string) string {
+	if !active {
+		return s
+	}
+	return lipgloss.NewStyle().Background(bg).Render(s)
+}
+
+func bgFor(selected, group bool) (lipgloss.TerminalColor, bool) {
+	if selected {
+		return selBg, true
+	}
+	if group {
+		return groupBg, true
+	}
+	return nil, false
+}
+
+func titleStyleBg(bg lipgloss.TerminalColor, active bool) lipgloss.Style {
+	return styleWithBg(lipgloss.NewStyle().Bold(true), bg, active)
+}
+func dimStyleBg(bg lipgloss.TerminalColor, active bool) lipgloss.Style {
+	return styleWithBg(lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "242", Dark: "245"}), bg, active)
+}
+func okStyleBg(bg lipgloss.TerminalColor, active bool) lipgloss.Style {
+	return styleWithBg(lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "28", Dark: "42"}).Bold(true), bg, active)
+}
+func badgeStyleBg(status string, bg lipgloss.TerminalColor, active bool) lipgloss.Style {
+	return styleWithBg(lipgloss.NewStyle().Foreground(badgeColor(status)).Bold(true), bg, active)
+}
+
 func (m Model) arrow(indent string, open bool) string {
 	if open {
 		return indent + "▾ "
@@ -456,42 +506,56 @@ func (m Model) arrow(indent string, open bool) string {
 }
 
 func (m Model) featureLine(r row, width int, selected bool) string {
+	return m.featureLineMode(r, width, selected, false)
+}
+
+// featureLineMode is featureLine with an optional group-row
+// background (merged table cell); selection overrides it.
+func (m Model) featureLineMode(r row, width int, selected, group bool) string {
+	bg, active := bgFor(selected, group)
+	plain := func(s string) string { return plainWithBg(active, bg, s) }
 	f := r.featureEntry
 	open := !m.collapsed[collapseKey{feature: r.feature}]
 	var b strings.Builder
-	b.WriteString(renderPlain(selected, m.arrow("", open)))
-	b.WriteString(titleStyleFor(selected).Render(f.Name))
+	b.WriteString(plain(m.arrow("", open)))
+	b.WriteString(titleStyleBg(bg, active).Render(f.Name))
 	switch {
 	case f.Done:
-		b.WriteString(renderPlain(selected, " ") + okStyleFor(selected).Render(fmt.Sprintf("✓ Done — %d/%d merged", f.MergedCount, f.PRCount)))
+		b.WriteString(plain(" ") + okStyleBg(bg, active).Render(fmt.Sprintf("✓ Done — %d/%d merged", f.MergedCount, f.PRCount)))
 	case f.PRCount == 0:
-		b.WriteString(dimStyleFor(selected).Render(" (no PRs)"))
+		b.WriteString(dimStyleBg(bg, active).Render(" (no PRs)"))
 	default:
 		if f.WorstStatus != "" {
-			b.WriteString(renderPlain(selected, " ") + badgeStyleFor(f.WorstStatus, selected).Render("● "+statusBadge(f.WorstStatus)))
+			b.WriteString(plain(" ") + badgeStyleBg(f.WorstStatus, bg, active).Render("● "+statusBadge(f.WorstStatus)))
 		}
 		if summary := statusSummary(f.StatusCounts); summary != "" {
-			b.WriteString(renderPlain(selected, " · "+summary))
+			b.WriteString(plain(" · " + summary))
 		}
-		b.WriteString(renderPlain(selected, fmt.Sprintf(" · %d/%d merged", f.MergedCount, f.PRCount)))
+		b.WriteString(plain(fmt.Sprintf(" · %d/%d merged", f.MergedCount, f.PRCount)))
 	}
 	return fitWidth(b.String(), width)
 }
 
 func (m Model) repoLine(r row, width int, selected bool) string {
+	return m.repoLineMode(r, width, selected, false)
+}
+
+func (m Model) repoLineMode(r row, width int, selected, group bool) string {
+	bg, active := bgFor(selected, group)
+	plain := func(s string) string { return plainWithBg(active, bg, s) }
 	re := r.repoEntry
 	open := !m.collapsed[collapseKey{feature: r.feature, repo: r.repo, repoLevel: true}]
 	var b strings.Builder
-	b.WriteString(renderPlain(selected, m.arrow("  ", open)))
-	b.WriteString(renderPlain(selected, re.Repo))
+	b.WriteString(plain(m.arrow("  ", open)))
+	b.WriteString(plain(re.Repo))
 	if re.PRCount > 0 {
 		if re.WorstStatus != "" {
-			b.WriteString(renderPlain(selected, " ") + badgeStyleFor(re.WorstStatus, selected).Render("● "+statusBadge(re.WorstStatus)))
+			b.WriteString(plain(" ") + badgeStyleBg(re.WorstStatus, bg, active).Render("● "+statusBadge(re.WorstStatus)))
 		}
 		if summary := statusSummary(re.StatusCounts); summary != "" {
-			b.WriteString(renderPlain(selected, " · "+summary))
+			b.WriteString(plain(" · " + summary))
 		}
-		b.WriteString(renderPlain(selected, fmt.Sprintf(" · %d/%d merged", re.MergedCount, re.PRCount)))
+		b.WriteString(plain(fmt.Sprintf(" · %d/%d merged", re.MergedCount, re.PRCount)))
 	}
 	return fitWidth(b.String(), width)
 }
@@ -686,6 +750,297 @@ func (m Model) renderTree(width, height int) string {
 		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// --- First-view full-grid table ---------------------------------
+// Outer rounded border (borderedPane), sticky heading row,
+// │ between cells, ─ under heading and every row. Feature/repo
+// rows are merged cells: one grey line, no inner │. Widths:
+// Title shrinks first, then columns hide Flags → Blocked-by →
+// Threads → Stack → CI; #, Title, Status are last kept.
+
+func (m Model) inTableMode() bool {
+	return !m.detailOpen && !m.diffOpen && m.overlay == overlayNone
+}
+
+// tableRowsVisible: pane height minus border (2) and heading
+// (2), at 2 lines per row (content + rule).
+func tableRowsVisible(height int) int {
+	n := (height - 4) / 2
+	if n < 0 {
+		return 0
+	}
+	return n
+}
+
+type tableCol struct {
+	key, heading string
+	width        int
+}
+
+func tableCols(avail int) []tableCol {
+	if avail < 1 {
+		avail = 1
+	}
+	cols := []tableCol{
+		{"num", "#", 7},
+		{"title", "TITLE", 40},
+		{"status", "STATUS", 18},
+		{"ci", "CI", 13},
+		{"threads", "THREADS", 12},
+		{"stack", "STACK", 12},
+		{"blocked", "BLOCKED BY", 17},
+		{"flags", "FLAGS", 24},
+	}
+	total := func() int {
+		t := 0
+		for _, c := range cols {
+			t += c.width
+		}
+		if len(cols) > 1 {
+			t += len(cols) - 1 // │ separators
+		}
+		return t
+	}
+	idx := func(key string) int {
+		for i, c := range cols {
+			if c.key == key {
+				return i
+			}
+		}
+		return -1
+	}
+	if t := total(); t > avail {
+		if i := idx("title"); i >= 0 {
+			cols[i].width -= t - avail
+			if cols[i].width < 10 {
+				cols[i].width = 10
+			}
+		}
+	}
+	for _, key := range []string{"flags", "blocked", "threads", "stack", "ci"} {
+		if total() <= avail {
+			break
+		}
+		if i := idx(key); i >= 0 {
+			cols = append(cols[:i], cols[i+1:]...)
+		}
+	}
+	if t := total(); t < avail {
+		if i := idx("title"); i >= 0 {
+			cols[i].width += avail - t
+		}
+	} else if t > avail {
+		if i := idx("title"); i >= 0 {
+			cols[i].width -= t - avail
+			if cols[i].width < 0 {
+				cols[i].width = 0
+			}
+		}
+	}
+	if i := idx("title"); i >= 0 && cols[i].width == 0 {
+		cols = append(cols[:i], cols[i+1:]...)
+	}
+	return cols
+}
+
+func padCell(s string, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	s = truncateRunes(s, w)
+	if tw := textWidth(s); tw < w {
+		s += strings.Repeat(" ", w-tw)
+	}
+	return s
+}
+
+func (m Model) tableHeadingLine(cols []tableCol) string {
+	st := lipgloss.NewStyle().Foreground(titleFg).Bold(true)
+	sep := styleWithBg(lipgloss.NewStyle().Foreground(accentColor), headerBg, true).Render("│")
+	parts := make([]string, len(cols))
+	for i, c := range cols {
+		parts[i] = styleWithBg(st, headerBg, true).Render(padCell(c.heading, c.width))
+	}
+	return strings.Join(parts, sep)
+}
+
+// tableRuleLine draws the ─ separator; plain=true drops the ┼
+// junctions so no column ticks touch a merged group cell.
+func tableRuleLine(cols []tableCol, plain bool) string {
+	total := 0
+	bound := map[int]bool{}
+	for i, c := range cols {
+		total += c.width
+		if i < len(cols)-1 {
+			bound[total] = true
+			total++
+		}
+	}
+	runes := make([]rune, total)
+	for i := range runes {
+		if bound[i] && !plain {
+			runes[i] = '┼'
+		} else {
+			runes[i] = '─'
+		}
+	}
+	return lipgloss.NewStyle().Foreground(accentColor).Render(string(runes))
+}
+
+func (m Model) groupTableLine(r row, avail int, selected bool) string {
+	w := avail
+	prefix := ""
+	if selected {
+		w = avail - 2
+		if w < 1 {
+			w = 1
+		}
+		prefix = plainWithBg(true, selBg, "› ")
+	}
+	var line string
+	if r.kind == rowFeature {
+		line = prefix + m.featureLineMode(r, w, selected, !selected)
+	} else {
+		line = prefix + m.repoLineMode(r, w, selected, !selected)
+	}
+	bg, active := bgFor(selected, !selected)
+	if pad := avail - textWidth(line); pad > 0 {
+		line += plainWithBg(active, bg, strings.Repeat(" ", pad))
+	}
+	return fitWidth(line, avail)
+}
+
+func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool) string {
+	pr := r.pr
+	sep := styleWithBg(lipgloss.NewStyle().Foreground(accentColor), selBg, selected).Render("│")
+	marker := " "
+	if selected {
+		marker = "›"
+	}
+	flags := []string{}
+	if pr.Snoozed && pr.SnoozedUntil != nil {
+		flags = append(flags, "snoozed")
+	}
+	if pr.SelfReviewedAt != nil {
+		flags = append(flags, "self-reviewed")
+	}
+	if pr.TeamAskedAt != nil {
+		flags = append(flags, "team-asked "+formatAge(now, *pr.TeamAskedAt))
+	}
+	if pr.WaitingSince != nil {
+		flags = append(flags, "waiting "+formatAge(now, *pr.WaitingSince))
+	}
+	if !pr.SnapshotPresent {
+		flags = append(flags, "no-snapshot")
+	}
+	threads := ""
+	if pr.UnresolvedCount > 0 {
+		threads = fmt.Sprintf("⚠%d threads", pr.UnresolvedCount)
+	}
+	blocked := ""
+	if pr.BlockedBy > 0 {
+		blocked = fmt.Sprintf("blocked-by #%d", pr.BlockedBy)
+	}
+	cell := func(key, plain string, st lipgloss.Style) string {
+		for _, c := range cols {
+			if c.key == key {
+				return st.Render(padCell(plain, c.width))
+			}
+		}
+		return ""
+	}
+	plainSt := styleForSelected(lipgloss.NewStyle(), selected)
+	parts := make([]string, 0, len(cols))
+	for _, c := range cols {
+		switch c.key {
+		case "num":
+			parts = append(parts, cell("num", fmt.Sprintf("%s #%d", marker, pr.Number), plainSt))
+		case "title":
+			titleSt := styleWithBg(lipgloss.NewStyle().Foreground(titleFg).Bold(true), selBg, selected)
+			parts = append(parts, cell("title", displayTitle(pr.Title, pr.SnapshotPresent), titleSt))
+		case "status":
+			parts = append(parts, cell("status", "["+statusBadge(pr.Status)+"]", badgeStyleFor(pr.Status, selected)))
+		case "ci":
+			parts = append(parts, cell("ci", "ci="+pr.CICategory, ciStyleFor(pr.CICategory, selected)))
+		case "threads":
+			parts = append(parts, cell("threads", threads, warnStyleFor(selected)))
+		case "stack":
+			parts = append(parts, cell("stack", fmt.Sprintf("stack %d/%d", pr.Stack, pr.StackTotal), plainSt))
+		case "blocked":
+			parts = append(parts, cell("blocked", blocked, warnStyleFor(selected)))
+		case "flags":
+			st := plainSt
+			if !pr.SnapshotPresent {
+				st = warnStyleFor(selected)
+			}
+			parts = append(parts, cell("flags", strings.Join(flags, " · "), st))
+		}
+	}
+	return strings.Join(parts, sep)
+}
+
+func (m Model) renderTreeTable(width, height int) string {
+	if height < 1 {
+		height = 1
+	}
+	if width < 1 {
+		width = 1
+	}
+	if !m.loaded && m.loadErr == "" && len(m.rows) == 0 {
+		return "loading…"
+	}
+	if len(m.rows) == 0 {
+		return dimStyle.Render("(no PRs tracked)")
+	}
+	avail := width - 4 // borderedPane border + padding
+	if avail < 1 {
+		avail = 1
+	}
+	cols := tableCols(avail)
+	rowsVis := tableRowsVisible(height)
+	if rowsVis < 1 {
+		rowsVis = 1
+	}
+	start := m.offset
+	if m.cursor < start {
+		start = m.cursor
+	}
+	if m.cursor >= start+rowsVis {
+		start = m.cursor - rowsVis + 1
+	}
+	if maxStart := len(m.rows) - rowsVis; start > maxStart {
+		start = maxStart
+	}
+	if start < 0 {
+		start = 0
+	}
+	end := start + rowsVis
+	if end > len(m.rows) {
+		end = len(m.rows)
+	}
+	now := m.now()
+	rule := fitWidth(tableRuleLine(cols, false), avail)
+	plainRule := fitWidth(tableRuleLine(cols, true), avail)
+	lines := []string{fitWidth(m.tableHeadingLine(cols), avail), rule}
+	for i := start; i < end; i++ {
+		r := m.rows[i]
+		selected := i == m.cursor
+		var line string
+		switch r.kind {
+		case rowFeature, rowRepo:
+			line = m.groupTableLine(r, avail, selected)
+		case rowPR:
+			line = fitWidth(m.prTableLine(r, cols, now, selected), avail)
+		}
+		// No ┼ junctions on rules touching a merged group cell.
+		rowRule := rule
+		if r.kind != rowPR || (i+1 < end && m.rows[i+1].kind != rowPR) {
+			rowRule = plainRule
+		}
+		lines = append(lines, line, rowRule)
+	}
+	return borderedPane("prs", strings.Join(lines, "\n"), width, height)
 }
 
 func padTo(s string, width int) string {
