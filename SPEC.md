@@ -481,7 +481,7 @@ Accepted, in order: full PR URL; `<number>` with `--repo <owner/repo>`; `<owner/
 ### 10.6 Idempotency and non-interactivity
 
 - Re-marking an already-set flag (`self-reviewed` when set, `team-asked` within the same minute, archive an archived feature, add an already-tracked URL *by the same command that would add it again*) → exit 0, `data.noop: true`. Different-feature duplicate URL on `pr add` is **not** a no-op: exit 2 naming the owning feature.
-- When stdin or stdout is not a TTY: never prompt. Missing `--yes` for a **confirm-gated** op → exit 4 `confirmation_required`. Confirm-gated ops are exactly: `pr merge`, `pr untrack`, `feature archive`. (Approve/comment/re-request are not confirm-gated — the explicit command/flags are the intent; the TUI composer/modal still guard them interactively.) Missing required flags → exit 2. Editor-based input never occurs; `--body/--body-file` only.
+- When `--json` is set or stdin or stdout is not a TTY: never prompt. Missing `--yes` for a **confirm-gated** op → exit 4 `confirmation_required`. Confirm-gated ops are exactly: `pr merge`, `pr untrack`, `feature archive`. (Approve/comment/re-request are not confirm-gated — the explicit command/flags are the intent; the TUI composer/modal still guard them interactively.) Missing required flags → exit 2. Editor-based input never occurs; `--body/--body-file` only.
 - All mutating commands print the resulting entity (or its URL/name list) in `--json` mode, so callers never need a follow-up read to confirm effect.
 
 ---

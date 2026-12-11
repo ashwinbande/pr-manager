@@ -222,6 +222,35 @@ func TestCLINonTTYConfirmGatedExit4(t *testing.T) {
 	}
 }
 
+func TestCLICorruptTrackingCarriesHint(t *testing.T) {
+	dir := t.TempDir()
+	initViaCLI(t, dir)
+	// Corrupt tracking.yaml (unclosed flow sequence): store parse
+	// errors reach failCore without a core.Error hint.
+	if err := os.WriteFile(filepath.Join(dir, "tracking.yaml"), []byte("tracking_version: 1\nfeatures:\n  - name: [unclosed\n"), 0o644); err != nil {
+		t.Fatalf("write corrupt tracking: %v", err)
+	}
+	for _, rest := range [][]string{
+		{"feature", "list"},
+		{"pr", "list"},
+	} {
+		code, stdout, stderr := runCapture(argsFor(dir, append([]string{"--json"}, rest...)...)...)
+		if code != 2 {
+			t.Fatalf("%v exit=%d, want 2; stdout=%q stderr=%q", rest, code, stdout, stderr)
+		}
+		if stdout != "" {
+			t.Errorf("%v stdout = %q, want empty on JSON error", rest, stdout)
+		}
+		env := decodeJSONEnvelope(t, stderr)
+		if env.OK || env.Error.Code != "tracking_invalid" {
+			t.Fatalf("%v error envelope = %+v, want tracking_invalid", rest, env.Error)
+		}
+		if strings.TrimSpace(env.Error.Hint) == "" || !strings.Contains(env.Error.Hint, "tracking.yaml") {
+			t.Errorf("%v error hint = %q, want a non-empty hint naming tracking.yaml", rest, env.Error.Hint)
+		}
+	}
+}
+
 func TestCLIArchivedCollisionHint(t *testing.T) {
 	dir := t.TempDir()
 	initViaCLI(t, dir)
@@ -344,6 +373,21 @@ func TestCLISnoozeFlags(t *testing.T) {
 	}
 	// Combined duration syntax.
 	mustRun(t, dir, "pr", "snooze", cliBackend7002, "--for", "1h30m")
+}
+
+func TestCLIPRMarkWording(t *testing.T) {
+	dir := t.TempDir()
+	code, _, stderr := runCapture(argsFor(dir, "pr", "mark")...)
+	if code != 2 || !strings.Contains(stderr, "missing mark name (self-reviewed, team-asked)") {
+		t.Errorf("pr mark exit=%d stderr=%q, want 2 with 'missing mark name'", code, stderr)
+	}
+	code, _, stderr = runCapture(argsFor(dir, "pr", "mark", "snooze", cliBackend7002)...)
+	if code != 2 || !strings.Contains(stderr, `unknown mark "snooze" (self-reviewed, team-asked)`) {
+		t.Errorf("pr mark snooze exit=%d stderr=%q, want 2 with 'unknown mark'", code, stderr)
+	}
+	if strings.Contains(stderr, "unknown flag") {
+		t.Errorf("pr mark snooze stderr = %q, must not say 'unknown flag'", stderr)
+	}
 }
 
 func TestCLIMoveStackAndUsage(t *testing.T) {

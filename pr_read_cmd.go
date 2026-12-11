@@ -62,11 +62,23 @@ func (c *cli) cmdPRList(args []string) int {
 	return 0
 }
 
+const staleHintText = "daemon state is stale; run 'pr-manager daemon status' (and 'pr-manager doctor' if needed) — do not present this data as current"
+
 // printStaleHint names the concrete next command for exit-5 stale reads
 // (Task 16 error-hint audit). It goes to stderr so stdout JSON stays
-// parseable; the exit code and labelled output are unchanged.
+// parseable; the exit code and labelled output are unchanged. In
+// --json mode stderr carries the standard error envelope (code
+// stale_state); in text mode it stays the plain `hint: ...` line.
 func (c *cli) printStaleHint() {
-	fmt.Fprintln(c.stderr, "hint: daemon state is stale; run 'pr-manager daemon status' (and 'pr-manager doctor' if needed) — do not present this data as current")
+	if c.opts.json {
+		writeJSON(c.stderr, errorEnvelope{
+			SchemaVersion: 1,
+			OK:            false,
+			Error:         errorBody{Code: "stale_state", Message: "daemon state is stale", Hint: staleHintText},
+		})
+		return
+	}
+	fmt.Fprintf(c.stderr, "hint: %s\n", staleHintText)
 }
 
 func (c *cli) cmdPRShow(args []string) int {

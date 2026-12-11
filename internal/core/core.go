@@ -349,7 +349,7 @@ func decodeTrackingDoc(doc *yaml.Node) (store.Tracking, error) {
 		return store.Tracking{}, usageError("tracking_invalid", fmt.Sprintf("tracking.yaml: %v", err), "Fix the YAML in tracking.yaml; nothing was written")
 	}
 	if tr.TrackingVersion > 1 {
-		return store.Tracking{}, usageError("tracking_invalid", fmt.Sprintf("tracking.yaml: tracking_version is %d, but this build supports version 1", tr.TrackingVersion), "")
+		return store.Tracking{}, usageError("tracking_invalid", fmt.Sprintf("tracking.yaml: tracking_version is %d, but this build supports version 1", tr.TrackingVersion), "Fix the YAML in tracking.yaml; nothing was written")
 	}
 	if tr.Features == nil {
 		tr.Features = []store.TrackingFeature{}

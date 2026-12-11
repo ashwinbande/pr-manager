@@ -128,6 +128,22 @@ type configValidateData struct {
 	UnknownKeys []string       `json:"unknown_keys"`
 }
 
+// configLoadHint selects the hint for a failed config.yaml load:
+// a missing file keeps the caller's init hint, a permission error
+// names the path and the read-permission fix (plus the command to
+// re-run), and any other error (parse, ...) keeps the caller's
+// fallback hint. The error code is unchanged by callers.
+func configLoadHint(err error, configPath, missingHint, fallbackHint, rerun string) string {
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		return fmt.Sprintf("Check read permission on %s, then re-run '%s'", configPath, rerun)
+	case errors.Is(err, fs.ErrNotExist):
+		return missingHint
+	default:
+		return fallbackHint
+	}
+}
+
 func (c *cli) cmdConfigValidate(args []string) int {
 	if hasHelpFlag(args) {
 		fmt.Fprint(c.stdout, "Usage: pr-manager config validate [--strict] [--config-dir <path>] [--json]\n\nValidate config.yaml. Unknown keys are warnings (exit 0) unless --strict makes them errors (exit 2).\n")
@@ -148,12 +164,14 @@ func (c *cli) cmdConfigValidate(args []string) int {
 	}
 	f, err := s.LoadConfig()
 	if err != nil {
-		hint := "Fix the YAML at the reported line; pr-manager never rewrites a malformed config.yaml"
 		code := "config_invalid"
 		if errors.Is(err, fs.ErrNotExist) {
 			code = "config_not_found"
-			hint = "Run 'pr-manager config init' to create a starter config.yaml"
 		}
+		hint := configLoadHint(err, s.ConfigPath(),
+			"Run 'pr-manager config init' to create a starter config.yaml",
+			"Fix the YAML at the reported line; pr-manager never rewrites a malformed config.yaml",
+			"pr-manager config validate")
 		return c.fail(code, err.Error(), hint)
 	}
 

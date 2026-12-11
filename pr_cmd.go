@@ -205,7 +205,7 @@ func (c *cli) cmdPRStack(args []string) int {
 
 func (c *cli) cmdPRMark(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "pr-manager pr mark: missing flag name (self-reviewed, team-asked)", "Run 'pr-manager pr mark --help' for usage")
+		return c.fail("usage_error", "pr-manager pr mark: missing mark name (self-reviewed, team-asked)", "Run 'pr-manager pr mark --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -216,7 +216,7 @@ func (c *cli) cmdPRMark(args []string) int {
 	case "team-asked":
 		return c.cmdPRMarkTeamAsked(args[1:])
 	default:
-		return c.fail("usage_error", fmt.Sprintf("pr-manager pr mark: unknown flag %q (self-reviewed, team-asked)", args[0]), "Run 'pr-manager pr mark --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr mark: unknown mark %q (self-reviewed, team-asked)", args[0]), "Run 'pr-manager pr mark --help' for usage")
 	}
 }
 

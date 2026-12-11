@@ -55,7 +55,7 @@ func runWithClock(args []string, stdout, stderr io.Writer, nowFn func() time.Tim
 		return c.fail("usage_error", err.Error(), "Run 'pr-manager --help' for usage")
 	}
 	c := &cli{stdout: stdout, stderr: stderr, opts: opts, stdin: os.Stdin, now: nowFn,
-		interactive: isTerminalFile(stdout) && isTerminalFile(os.Stdin)}
+		interactive: isInteractiveMode(opts.json, stdout, os.Stdin)}
 
 	if len(rest) == 0 {
 		// No subcommand launches the TUI (Task 12); the global

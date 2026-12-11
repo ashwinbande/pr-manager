@@ -161,6 +161,52 @@ func TestDaemonInstallStatusRestartUninstallCLI(t *testing.T) {
 	}
 }
 
+func TestRenderDaemonStatusTextPlistPathBranches(t *testing.T) {
+	base := daemon.Status{Label: "com.pr-manager.daemon", ConfigDir: "/cfg", PlistPath: "/plist", PIDFile: "/cfg/daemon.pid", DaemonLogPath: "/cfg/daemon.log"}
+	cases := []struct {
+		name    string
+		st      daemon.Status
+		want    string
+		notWant string
+	}{
+		{
+			name: "installed but unreadable",
+			st: func() daemon.Status {
+				s := base
+				s.Installed = true
+				s.PlistError = "open /plist: operation not permitted"
+				return s
+			}(),
+			want:    "plist PATH: unknown (plist unreadable: open /plist: operation not permitted)",
+			notWant: "daemon not installed",
+		},
+		{
+			name: "installed, readable, no PATH",
+			st:   func() daemon.Status { s := base; s.Installed = true; return s }(),
+			want: "plist PATH: unknown (no EnvironmentVariables.PATH in plist)",
+		},
+		{
+			name: "not installed",
+			st:   base,
+			want: "plist PATH: unknown (daemon not installed)",
+		},
+		{
+			name: "installed with PATH",
+			st:   func() daemon.Status { s := base; s.Installed = true; s.PlistPATH = "/usr/bin:/bin"; return s }(),
+			want: "plist PATH: /usr/bin:/bin",
+		},
+	}
+	for _, tc := range cases {
+		got := renderDaemonStatusText(tc.st)
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("%s: rendered status missing %q\n---\n%s", tc.name, tc.want, got)
+		}
+		if tc.notWant != "" && strings.Contains(got, tc.notWant) {
+			t.Errorf("%s: rendered status unexpectedly contains %q\n---\n%s", tc.name, tc.notWant, got)
+		}
+	}
+}
+
 func TestDaemonRunSecondInstanceRefusedByCLI(t *testing.T) {
 	dir := t.TempDir()
 	writeTextFile(t, filepath.Join(dir, "config.yaml"), "config_version: 1\npoll_interval_seconds: 90\n")

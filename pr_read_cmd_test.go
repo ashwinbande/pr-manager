@@ -518,14 +518,38 @@ func TestPRReadFreshnessRequireFreshExit5(t *testing.T) {
 	if fresh := dataMap(t, env)["freshness"].(map[string]any); fresh["stale"] != true {
 		t.Fatalf("require-fresh freshness = %v, want stale true", fresh)
 	}
-	// Task 16 hint audit: stdout stays the success envelope, but stderr
-	// names the concrete next command for the stale (exit 5) read.
-	if !strings.Contains(stderr, "hint:") || !strings.Contains(stderr, "daemon status") {
-		t.Errorf("require-fresh stderr = %q, want a hint naming 'daemon status'", stderr)
+	// Task 16 hint audit + Task 17: stdout stays the success envelope,
+	// but stderr now carries the standard error envelope (code
+	// stale_state) naming the concrete next command for the stale
+	// (exit 5) read.
+	staleEnv := decodeJSONEnvelope(t, stderr)
+	if staleEnv.OK || staleEnv.Error.Code != "stale_state" || staleEnv.Error.Message != "daemon state is stale" {
+		t.Errorf("require-fresh stderr envelope = %+v, want stale_state/'daemon state is stale'", staleEnv.Error)
 	}
-	code, stdout, _ = runPinned(argsFor(dir, "pr", "show", "delightiq/diq-backend#7002", "--require-fresh")...)
+	if !strings.Contains(staleEnv.Error.Hint, "daemon status") || !strings.Contains(staleEnv.Error.Hint, "doctor") {
+		t.Errorf("require-fresh stderr hint = %q, want a hint naming 'daemon status'/'doctor'", staleEnv.Error.Hint)
+	}
+	// pr show shares the helper: same JSON stale envelope on stderr.
+	code, stdout, stderr = runPinned(argsFor(dir, "--json", "pr", "show", "delightiq/diq-backend#7002", "--require-fresh")...)
+	if code != 5 {
+		t.Fatalf("require-fresh stale show --json exit=%d, want 5; stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	env = decodeJSONEnvelope(t, stdout)
+	if !env.OK {
+		t.Errorf("require-fresh stale show stdout envelope = %+v, want success", env)
+	}
+	staleEnv = decodeJSONEnvelope(t, stderr)
+	if staleEnv.OK || staleEnv.Error.Code != "stale_state" {
+		t.Errorf("require-fresh stale show stderr envelope = %+v, want stale_state", staleEnv.Error)
+	}
+	code, stdout, stderr = runPinned(argsFor(dir, "pr", "show", "delightiq/diq-backend#7002", "--require-fresh")...)
 	if code != 5 || !strings.Contains(stdout, "daemon stale") {
 		t.Fatalf("require-fresh stale show exit=%d out=%q, want 5 labelled", code, stdout)
+	}
+	// Text mode keeps the plain hint line byte-identical.
+	wantStaleLine := "hint: daemon state is stale; run 'pr-manager daemon status' (and 'pr-manager doctor' if needed) — do not present this data as current\n"
+	if stderr != wantStaleLine {
+		t.Errorf("require-fresh stale show text stderr = %q, want %q", stderr, wantStaleLine)
 	}
 
 	// Stale by poll_error even with a recent generated_at.

@@ -30,11 +30,30 @@ func (c *cli) coreService() (*core.Service, bool) {
 	return svc, true
 }
 
+// fallbackHintForCode supplies a hint for code-mapped store/core
+// errors that arrive without one (SPEC section 10.5: errors carry a
+// hint). Only the file-invalid codes get a fallback; other codes
+// keep their existing (possibly empty) hint.
+func fallbackHintForCode(code string) string {
+	switch code {
+	case "tracking_invalid":
+		return "Fix the YAML in tracking.yaml; nothing was written"
+	case "config_invalid":
+		return "Fix the YAML in config.yaml (run 'pr-manager config validate'); nothing was written"
+	default:
+		return ""
+	}
+}
+
 // failCore maps a core/store error to the envelope + exit code.
 func (c *cli) failCore(err error) int {
 	var ce *core.Error
 	if errors.As(err, &ce) {
-		return c.failExit(ce.Code, ce.Message, ce.Hint, ce.ExitCode)
+		hint := ce.Hint
+		if hint == "" {
+			hint = fallbackHintForCode(ce.Code)
+		}
+		return c.failExit(ce.Code, ce.Message, hint, ce.ExitCode)
 	}
 	// Store errors (parse, lock, IO): exit 2 validation-style, with a
 	// file-flavoured code when the message names the file.
@@ -44,7 +63,7 @@ func (c *cli) failCore(err error) int {
 	} else if strings.Contains(err.Error(), "tracking.yaml") {
 		code = "tracking_invalid"
 	}
-	return c.fail(code, err.Error(), "")
+	return c.fail(code, err.Error(), fallbackHintForCode(code))
 }
 
 // printSuccess renders a successful mutation: JSON envelope in --json

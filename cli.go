@@ -30,7 +30,8 @@ type cli struct {
 
 	// stdin/interactive support SPEC section 10.6 confirm prompts:
 	// interactive is true only when both stdin and stdout are TTYs
-	// (in tests stdout is a buffer, so interactive is always false
+	// and --json is not set (--json never prompts, even in a PTY;
+	// in tests stdout is a buffer, so interactive is always false
 	// and confirm-gated ops require --yes).
 	stdin       io.Reader
 	interactive bool
@@ -55,6 +56,13 @@ func (c *cli) nowTime() time.Time {
 		return c.now().UTC()
 	}
 	return time.Now().UTC()
+}
+
+// isInteractiveMode reports whether confirm prompts may be shown:
+// never in --json mode, and only when both stdout and stdin are
+// TTYs (SPEC section 10.6).
+func isInteractiveMode(jsonMode bool, stdout, stdin any) bool {
+	return !jsonMode && isTerminalFile(stdout) && isTerminalFile(stdin)
 }
 
 // isTerminalFile reports whether w/r is an *os.File attached to a

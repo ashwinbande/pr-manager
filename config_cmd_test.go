@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,6 +49,37 @@ func initViaCLI(t *testing.T, dir string) {
 	code, stdout, stderr := runCapture("--config-dir", dir, "config", "init")
 	if code != 0 {
 		t.Fatalf("config init exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+func TestConfigLoadHintSelection(t *testing.T) {
+	path := "/cfg/config.yaml"
+	initHint := "MISSING-HINT"
+	fallback := "PARSE-HINT"
+
+	// Permission (wrapped, deterministic — no chmod): names the
+	// path + read permission and the re-run command, for both
+	// doctor and validate rerun strings.
+	permErr := fmt.Errorf("open %s: %w", path, fs.ErrPermission)
+	if got, want := configLoadHint(permErr, path, initHint, fallback, "pr-manager doctor"),
+		"Check read permission on "+path+", then re-run 'pr-manager doctor'"; got != want {
+		t.Errorf("doctor permission hint = %q, want %q", got, want)
+	}
+	if got, want := configLoadHint(permErr, path, initHint, fallback, "pr-manager config validate"),
+		"Check read permission on "+path+", then re-run 'pr-manager config validate'"; got != want {
+		t.Errorf("validate permission hint = %q, want %q", got, want)
+	}
+
+	// Missing keeps the init hint.
+	missingErr := fmt.Errorf("open %s: %w", path, fs.ErrNotExist)
+	if got := configLoadHint(missingErr, path, initHint, fallback, "pr-manager doctor"); got != initHint {
+		t.Errorf("missing hint = %q, want %q", got, initHint)
+	}
+
+	// Parse/other errors keep the caller's fallback.
+	parseErr := fmt.Errorf("%s: yaml: line 3: bad", path)
+	if got := configLoadHint(parseErr, path, initHint, fallback, "pr-manager doctor"); got != fallback {
+		t.Errorf("parse hint = %q, want %q", got, fallback)
 	}
 }
 

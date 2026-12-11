@@ -119,7 +119,10 @@ func runDoctor(s *store.Store) doctorOutcome {
 	switch {
 	case err != nil:
 		configFailed = true
-		configHint = "Run 'pr-manager config init' to create a starter config.yaml, then 'pr-manager config validate'"
+		configHint = configLoadHint(err, s.ConfigPath(),
+			"Run 'pr-manager config init' to create a starter config.yaml, then 'pr-manager config validate'",
+			"Run 'pr-manager config init' to create a starter config.yaml, then 'pr-manager config validate'",
+			"pr-manager doctor")
 		if errors.Is(err, fs.ErrNotExist) {
 			data.Checks = append(data.Checks, doctorCheck{Name: "config", Status: "fail",
 				Detail: fmt.Sprintf("config file not found at %s", s.ConfigPath())})

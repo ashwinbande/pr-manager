@@ -331,6 +331,8 @@ func renderDaemonStatusText(st daemon.Status) string {
 	}
 	if st.PlistPATH != "" {
 		fmt.Fprintf(&b, "plist PATH: %s\n", st.PlistPATH)
+	} else if st.Installed && st.PlistError != "" {
+		fmt.Fprintf(&b, "plist PATH: unknown (plist unreadable: %s)\n", st.PlistError)
 	} else if st.Installed && st.PlistError == "" {
 		b.WriteString("plist PATH: unknown (no EnvironmentVariables.PATH in plist)\n")
 	} else {
