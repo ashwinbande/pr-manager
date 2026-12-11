@@ -184,6 +184,20 @@ func (m Model) renderBody(width, bodyH int) string {
 	}
 	if m.detailOpen {
 		if width >= 90 {
+			// Bordered table columns: each pane in a rounded box
+			// (title on the top border), 1-col gap between. Falls
+			// back to the plain " │ " divider when too small.
+			if bodyH >= 8 {
+				treeOuterW := width * 55 / 100
+				detailOuterW := width - treeOuterW - 1
+				treeInnerW, detailInnerW := treeOuterW-4, detailOuterW-4
+				if treeInnerW >= 10 && detailInnerW >= 10 {
+					innerH := bodyH - 2
+					left := borderedPane("tree", m.renderTree(treeInnerW, innerH), treeOuterW, bodyH)
+					right := borderedPane("detail", m.renderDetail(detailInnerW, innerH), detailOuterW, bodyH)
+					return joinSideBySide(left, right)
+				}
+			}
 			treeW := width * 55 / 100
 			detailW := width - treeW - 3 // " │ " divider incl. spaces
 			if detailW < 10 {
@@ -194,7 +208,8 @@ func (m Model) renderBody(width, bodyH int) string {
 			detail := m.renderDetail(detailW, bodyH)
 			return lipgloss.JoinHorizontal(lipgloss.Top, tree, dimStyle.Render(" │ "), detail)
 		}
-		// Narrow terminal: stack the detail pane below the tree.
+		// Narrow terminal: stack bordered panes below each other
+		// when height allows, else plain stacked panes.
 		treeH := bodyH / 2
 		if treeH < 1 {
 			treeH = 1
@@ -207,9 +222,74 @@ func (m Model) renderBody(width, bodyH int) string {
 				treeH = 1
 			}
 		}
+		if bodyH >= 10 && width >= 10 {
+			innerW := width - 4
+			if treeH-2 >= 3 && detailH-2 >= 3 {
+				top := borderedPane("tree", m.renderTree(innerW, treeH-2), width, treeH)
+				bottom := borderedPane("detail", m.renderDetail(innerW, detailH-2), width, detailH)
+				return top + "\n" + bottom
+			}
+		}
 		return m.renderTree(width, treeH) + "\n" + m.renderDetail(width, detailH)
 	}
 	return m.renderTree(width, bodyH)
+}
+
+// borderedPane wraps content in a rounded border with the
+// title riding the top border (lipgloss 1.1 has no border-title
+// API; building the box manually keeps exact outer dimensions
+// and costs no extra row for the title). Outer dims include
+// border (2 cols, 2 rows) and padding (1 col each side):
+// inner width = outerW-4, inner height = outerH-2.
+func borderedPane(title, content string, outerW, outerH int) string {
+	if outerW < 6 || outerH < 3 {
+		return content
+	}
+	innerW, innerH := outerW-4, outerH-2
+	lines := strings.Split(content, "\n")
+	if len(lines) > innerH {
+		lines = lines[:innerH]
+	}
+	for len(lines) < innerH {
+		lines = append(lines, "")
+	}
+	borderSt := lipgloss.NewStyle().Foreground(accentColor)
+	title = truncateLine(title, outerW-6)
+	dashes := outerW - 5 - textWidth(title)
+	if dashes < 0 {
+		dashes = 0
+	}
+	out := make([]string, 0, outerH)
+	out = append(out, borderSt.Render("╭─ ")+sectionStyle.Render(title)+
+		borderSt.Render(" "+strings.Repeat("─", dashes)+"╮"))
+	for _, l := range lines {
+		out = append(out, borderSt.Render("│")+" "+padTo(l, innerW)+" "+borderSt.Render("│"))
+	}
+	out = append(out, borderSt.Render("╰"+strings.Repeat("─", outerW-2)+"╯"))
+	return strings.Join(out, "\n")
+}
+
+// joinSideBySide puts two equal-height blocks side by side
+// with a 1-column gap.
+func joinSideBySide(a, b string) string {
+	la := strings.Split(a, "\n")
+	lb := strings.Split(b, "\n")
+	n := len(la)
+	if len(lb) > n {
+		n = len(lb)
+	}
+	out := make([]string, 0, n)
+	for i := 0; i < n; i++ {
+		l, r := "", ""
+		if i < len(la) {
+			l = la[i]
+		}
+		if i < len(lb) {
+			r = lb[i]
+		}
+		out = append(out, l+" "+r)
+	}
+	return strings.Join(out, "\n")
 }
 
 func (m Model) renderDiff(width, height int) string {

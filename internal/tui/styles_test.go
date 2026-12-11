@@ -123,6 +123,32 @@ func TestFooterStyledPlainTextUnchanged(t *testing.T) {
 	}
 }
 
+func TestBorderedPaneDimsAndTitle(t *testing.T) {
+	out := borderedPane("tree", "one\ntwo", 20, 5)
+	lines := strings.Split(out, "\n")
+	if len(lines) != 5 {
+		t.Fatalf("pane lines = %d, want 5:\n%s", len(lines), out)
+	}
+	for i, l := range lines {
+		if w := textWidth(l); w != 20 {
+			t.Fatalf("pane line %d width = %d, want 20: %q", i, w, l)
+		}
+	}
+	plain := stripANSI([]byte(out))
+	if !strings.Contains(plain, "╭─ tree ") || !strings.HasSuffix(plain, "╯") {
+		t.Fatalf("pane title/border wrong:\n%s", plain)
+	}
+	if !strings.Contains(plain, "│ one") {
+		t.Fatalf("pane content misplaced:\n%s", plain)
+	}
+	joined := joinSideBySide(borderedPane("tree", "a", 10, 3), borderedPane("detail", "b", 12, 3))
+	for i, l := range strings.Split(joined, "\n") {
+		if w := textWidth(l); w != 23 {
+			t.Fatalf("joined line %d width = %d, want 23: %q", i, w, l)
+		}
+	}
+}
+
 func TestOverlayBoxedAndTinyFallback(t *testing.T) {
 	m := Model{overlay: overlayConfirm, confirmKind: "untrack", confirmURL: "https://github.com/o/r/pull/1"}
 	out := m.renderOverlay(80, 20)
