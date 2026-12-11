@@ -849,9 +849,11 @@ func tableRowsVisible(height int) int {
 }
 
 // tableContentRowsVisible: content height minus heading (2),
-// at 2 lines per row.
+// at 2 lines per row. No trailing rule after the last row, so n
+// rows render 2n+1 lines (heading+rule, then row+rule… last row
+// bare): max n with 2n+1 <= contentH.
 func tableContentRowsVisible(contentH int) int {
-	n := (contentH - 2) / 2
+	n := (contentH - 1) / 2
 	if n < 0 {
 		return 0
 	}
@@ -1261,14 +1263,7 @@ func (m Model) renderTreeTable(width, height int) string {
 		innerH = 1
 	}
 	content := m.renderTreeTableContent(avail, innerH)
-	// Shrink the pane to its content: padding a short table to full
-	// terminal height leaves a void inside the border. Split panes
-	// keep full height for side-by-side alignment.
-	paneH := len(strings.Split(content, "\n")) + 2
-	if paneH > height {
-		paneH = height
-	}
-	return borderedPane("PRs", content, width, paneH)
+	return borderedPane("PRs", content, width, height)
 }
 
 // renderTreeTableContent renders heading + rows + rules at the
@@ -1333,6 +1328,16 @@ func (m Model) renderTreeTableContent(width, height int) string {
 			}
 			lines = append(lines, rowRule)
 		}
+	}
+	// Exact-fill: a full window can leave one slack line (parity).
+	// The trailing rule fills it so no blank line sits inside the
+	// pane; short windows (few rows) keep the clean bare last row.
+	if len(lines) == height-1 && end-start == rowsVis && end > start {
+		filler := rule
+		if m.rows[end-1].kind != rowPR {
+			filler = plainRule
+		}
+		lines = append(lines, filler)
 	}
 	return strings.Join(lines, "\n")
 }

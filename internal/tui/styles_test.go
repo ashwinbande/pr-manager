@@ -85,6 +85,22 @@ func TestPRLineWideColumnsAlignCI(t *testing.T) {
 	}
 }
 
+func TestRenderTreeTableFullWindowFillsPaneNoBlanks(t *testing.T) {
+	forceRenderer(t, true)
+	m := tableTestModel(2)
+	// Height 12 => inner 10 (even): 4 rows fill 9 lines + filler rule.
+	out := m.renderTreeTable(140, 12)
+	lines := strings.Split(out, "\n")
+	if len(lines) != 12 {
+		t.Fatalf("table lines = %d, want 12:\n%s", len(lines), out)
+	}
+	for i, l := range lines[1 : len(lines)-1] {
+		if strings.TrimSpace(strings.Trim(stripANSI([]byte(l)), "│")) == "" {
+			t.Fatalf("interior line %d blank:\n%s", i+1, out)
+		}
+	}
+}
+
 func TestFooterSummaryRightAligned(t *testing.T) {
 	ts := baseTime
 	m := Model{
@@ -264,11 +280,8 @@ func TestRenderTreeTableFullGridMergedGroup(t *testing.T) {
 	m := tableTestModel(2)
 	out := m.renderTreeTable(140, 20)
 	lines := strings.Split(out, "\n")
-	if len(lines) >= 20 {
-		t.Fatalf("table lines = %d, want shrink-to-fit < 20:\n%s", len(lines), out)
-	}
-	if !strings.Contains(lines[len(lines)-1], "╰") {
-		t.Fatalf("table bottom border not last line: %q", lines[len(lines)-1])
+	if len(lines) != 20 {
+		t.Fatalf("table lines = %d, want 20:\n%s", len(lines), out)
 	}
 	for i, l := range lines {
 		if w := textWidth(l); w != 140 {
@@ -430,10 +443,10 @@ func TestTableEnsureVisibleUsesHalfRows(t *testing.T) {
 		pr := &core.PRListEntry{Number: 7000 + i, Title: "t", Status: "draft", CICategory: "none", SnapshotPresent: true}
 		m.rows = append(m.rows, row{kind: rowPR, pr: pr})
 	}
-	m.height = 22 // body 20 -> table rows (20-4)/2 = 8
+	m.height = 22 // body 21 -> table rows (21-3)/2 = 9
 	m.ensureVisible()
-	if m.offset != 18 {
-		t.Fatalf("offset = %d, want 18 (cursor 25 in 8 visible rows)", m.offset)
+	if m.offset != 17 {
+		t.Fatalf("offset = %d, want 17 (cursor 25 in 9 visible rows)", m.offset)
 	}
 }
 
