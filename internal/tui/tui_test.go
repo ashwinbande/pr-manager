@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -240,17 +241,137 @@ func stripANSI(b []byte) string {
 	return string(out)
 }
 
+// testOutput accumulates a teatest program's output in the
+// background. teatest's Output() is a destructive buffer:
+// teatest.WaitFor drains it (io.ReadAll) on every call, so bytes
+// consumed by one wait are invisible to the next — and BubbleTea's
+// diff renderer never re-emits unchanged lines. Successive waits
+// could therefore starve (e.g. startup output carrying both the
+// keybindings notice and the loaded tree, drained by the first
+// wait, leaves the second wait with empty output forever).
+// Draining continuously into an accumulator fixes that: waits
+// search the accumulated (ANSI-stripped) text from a cursor that
+// advances just past each successful match, so text emitted after
+// a previous wait's match stays visible to later waits while a
+// repeated wait still requires a fresh emission.
+type testOutput struct {
+	mu     sync.Mutex
+	raw    []byte
+	cursor int
+	stopCh chan struct{}
+	doneCh chan struct{}
+	once   sync.Once
+}
+
+func startTestOutput(r io.Reader) *testOutput {
+	o := &testOutput{stopCh: make(chan struct{}), doneCh: make(chan struct{})}
+	go o.drain(r)
+	return o
+}
+
+func (o *testOutput) drain(r io.Reader) {
+	defer close(o.doneCh)
+	buf := make([]byte, 32*1024)
+	for {
+		select {
+		case <-o.stopCh:
+			return
+		default:
+		}
+		n, _ := r.Read(buf) // empty buffer reports EOF; just retry
+		if n > 0 {
+			o.mu.Lock()
+			o.raw = append(o.raw, buf[:n]...)
+			o.mu.Unlock()
+			continue
+		}
+		select {
+		case <-o.stopCh:
+			return
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+func (o *testOutput) halt() {
+	o.once.Do(func() { close(o.stopCh) })
+	<-o.doneCh
+}
+
+// search checks substrs against the accumulated stripped text at
+// or after the cursor. On success the cursor advances past the
+// latest match end.
+func (o *testOutput) search(substrs []string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	text := stripANSI(o.raw)
+	if o.cursor > len(text) {
+		o.cursor = len(text)
+	}
+	end := o.cursor
+	for _, s := range substrs {
+		i := strings.Index(text[o.cursor:], s)
+		if i < 0 {
+			return false
+		}
+		if e := o.cursor + i + len(s); e > end {
+			end = e
+		}
+	}
+	o.cursor = end
+	return true
+}
+
+func (o *testOutput) unconsumed() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	text := stripANSI(o.raw)
+	if o.cursor > len(text) {
+		return ""
+	}
+	return text[o.cursor:]
+}
+
+var (
+	testOutputsMu sync.Mutex
+	testOutputs   = map[*teatest.TestModel]*testOutput{}
+)
+
+func outputFor(t *testing.T, tm *teatest.TestModel) *testOutput {
+	t.Helper()
+	testOutputsMu.Lock()
+	defer testOutputsMu.Unlock()
+	if o, ok := testOutputs[tm]; ok {
+		return o
+	}
+	o := startTestOutput(tm.Output())
+	testOutputs[tm] = o
+	t.Cleanup(func() {
+		o.halt()
+		dropOutput(tm)
+	})
+	return o
+}
+
+func dropOutput(tm *teatest.TestModel) {
+	testOutputsMu.Lock()
+	delete(testOutputs, tm)
+	testOutputsMu.Unlock()
+}
+
 func waitForText(t *testing.T, tm *teatest.TestModel, substrs ...string) {
 	t.Helper()
-	teatest.WaitFor(t, tm.Output(), func(bts []byte) bool {
-		text := stripANSI(bts)
-		for _, s := range substrs {
-			if !strings.Contains(text, s) {
-				return false
-			}
+	acc := outputFor(t, tm)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if acc.search(substrs) {
+			return
 		}
-		return true
-	}, teatest.WithDuration(5*time.Second), teatest.WithCheckInterval(20*time.Millisecond))
+		if time.Now().After(deadline) {
+			t.Fatalf("WaitFor: condition not met after %s. Last output:\n%s", 5*time.Second, acc.unconsumed())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func sendKey(tm *teatest.TestModel, key string) {
@@ -273,9 +394,12 @@ func sendKey(tm *teatest.TestModel, key string) {
 func startProgram(t *testing.T, m Model, w, h int) *teatest.TestModel {
 	t.Helper()
 	tm := teatest.NewTestModel(t, m, teatest.WithInitialTermSize(w, h))
+	acc := outputFor(t, tm)
 	t.Cleanup(func() {
 		_ = tm.Quit()
 		tm.WaitFinished(t, teatest.WithFinalTimeout(3*time.Second))
+		acc.halt()
+		dropOutput(tm)
 	})
 	return tm
 }
