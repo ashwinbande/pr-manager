@@ -326,6 +326,81 @@ func TestHelpLegendExplainsStateIcons(t *testing.T) {
 	}
 }
 
+func TestMarqueeWindow(t *testing.T) {
+	cases := []struct {
+		s             string
+		width, offset int
+		want          string
+	}{
+		{"abc", 5, 3, "abc"},
+		{"0123456789ABC", 0, 2, ""},
+		{"0123456789ABC", 5, 0, "01234"},
+		{"0123456789ABC", 5, 4, "45678"},
+		{"0123456789ABC", 5, 99, "89ABC"},
+	}
+	for _, tc := range cases {
+		if got := marqueeWindow(tc.s, tc.width, tc.offset); got != tc.want {
+			t.Errorf("marqueeWindow(%q,%d,%d) = %q, want %q", tc.s, tc.width, tc.offset, got, tc.want)
+		}
+	}
+}
+
+func TestMarqueeScrollsSelectedRowOnly(t *testing.T) {
+	m := tableTestModel(2)
+	m.width, m.height = 80, 24
+	if over := m.selectedMarqueeOverflow(); over <= 0 {
+		t.Fatalf("overflow = %d, want > 0 for long title at 80", over)
+	}
+	step := func(n int) {
+		t.Helper()
+		for i := 0; i < n; i++ {
+			next, _ := m.Update(marqueeMsg{})
+			m = next.(Model)
+		}
+	}
+	step(marqueeDwellTicks)
+	if m.marqueeOffset != 0 {
+		t.Fatalf("offset after dwell = %d, want 0", m.marqueeOffset)
+	}
+	step(2)
+	if m.marqueeOffset != 2 {
+		t.Fatalf("offset after dwell+2 = %d, want 2", m.marqueeOffset)
+	}
+	plain := stripANSI([]byte(m.renderTreeTable(80, 20)))
+	want := marqueeWindow("A long title for the first PR", 12, 2)
+	if !strings.Contains(plain, want) {
+		t.Fatalf("selected title window %q missing:\n%s", want, plain)
+	}
+	if strings.Contains(plain, "…") {
+		t.Fatalf("selected row still truncated with ellipsis:\n%s", plain)
+	}
+	// Move to a row with no overflow: chain stops, state resets.
+	m.cursor = 3
+	next, cmd := m.Update(marqueeMsg{})
+	m = next.(Model)
+	if cmd != nil {
+		t.Fatalf("marquee chain continued on non-overflowing row")
+	}
+	if m.marqueeOffset != 0 || m.marqueeFor != 0 || m.marqueeRunning {
+		t.Fatalf("marquee state not reset: %+v", m)
+	}
+	// pr1 unselected now: back to ellipsis truncation.
+	plain = stripANSI([]byte(m.renderTreeTable(80, 20)))
+	if !strings.Contains(plain, "…") {
+		t.Fatalf("unselected long title should keep ellipsis:\n%s", plain)
+	}
+}
+
+func TestMarqueeReviewersOnlyOverflow(t *testing.T) {
+	m := tableTestModel(2)
+	m.width, m.height = 140, 24
+	m.rows[2].pr.Reviewers = []string{"alice1", "bob222", "carol3", "dave44", "erin55"}
+	// Joined capped text is 5*6+4 = 34 cols vs 20-wide column.
+	if over := m.selectedMarqueeOverflow(); over != 14 {
+		t.Fatalf("overflow = %d, want 14 (reviewers only)", over)
+	}
+}
+
 func TestTableEnsureVisibleUsesHalfRows(t *testing.T) {
 	m := tableTestModel(25)
 	m.rows = m.rows[:2]

@@ -119,6 +119,17 @@ func (s fileSig) equal(o fileSig) bool {
 
 type tickMsg time.Time
 
+// marqueeMsg drives the selected-row marquee (see stepMarquee in
+// tree.go). The chain runs only while the selected row has an
+// overflowing TITLE/REVIEWERS cell; the poll tickMsg starts it.
+type marqueeMsg time.Time
+
+const marqueeInterval = 150 * time.Millisecond
+
+// marqueeDwellTicks is the pause at each end of the scroll, in
+// marquee ticks (~1s at marqueeInterval).
+const marqueeDwellTicks = 7
+
 type listLoadedMsg struct {
 	view            core.PRListView
 	err             error
@@ -174,6 +185,13 @@ type Model struct {
 
 	notice      string
 	noticeTicks int
+
+	// Selected-row marquee state (tree.go stepMarquee). marqueeFor
+	// is the PR number the offset belongs to; 0 = none.
+	marqueeOffset  int
+	marqueeHold    int
+	marqueeFor     int
+	marqueeRunning bool
 
 	// Task 13 overlay state (single modal at a time; see actions.go).
 	// All of it lives in the Model so a tracking.yaml reload
@@ -301,6 +319,10 @@ func (m Model) tickCmd() tea.Cmd {
 	return tea.Tick(m.pollInterval, func(t time.Time) tea.Msg { return tickMsg(t) })
 }
 
+func (m Model) marqueeCmd() tea.Cmd {
+	return tea.Tick(marqueeInterval, func(t time.Time) tea.Msg { return marqueeMsg(t) })
+}
+
 func (m Model) loadListCmd(trackingChanged bool) tea.Cmd {
 	svc := m.svc
 	return func() tea.Msg {
@@ -338,7 +360,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.resizeDiff()
 		m.ensureVisible()
+		m.marqueeOffset, m.marqueeHold, m.marqueeFor = 0, 0, 0
 		return m, nil
+
+	case marqueeMsg:
+		if !m.stepMarquee() {
+			m.marqueeRunning = false
+			return m, nil
+		}
+		m.marqueeRunning = true
+		return m, m.marqueeCmd()
 
 	case tickMsg:
 		if m.noticeTicks > 0 {
@@ -378,10 +409,19 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		// SPEC 9.3: cheap stat only on the ticker; a change
 		// re-reads through core. The next tick is always chained.
+		cmds := []tea.Cmd{m.tickCmd()}
 		if changed {
-			return m, tea.Batch(m.loadListCmd(trackingChanged), m.tickCmd())
+			cmds = append(cmds, m.loadListCmd(trackingChanged))
 		}
-		return m, m.tickCmd()
+		// Marquee kickoff: start the fast chain only when the
+		// selected row overflows. Selection changes reach this
+		// within one poll interval; the chain stops itself via
+		// stepMarquee when the row stops overflowing.
+		if !m.marqueeRunning && m.selectedMarqueeOverflow() > 0 {
+			m.marqueeRunning = true
+			cmds = append(cmds, m.marqueeCmd())
+		}
+		return m, tea.Batch(cmds...)
 
 	case listLoadedMsg:
 		if msg.err != nil {

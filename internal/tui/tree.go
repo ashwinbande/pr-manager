@@ -989,6 +989,165 @@ func (m Model) groupTableLine(r row, avail int, selected bool) string {
 	return fitWidth(line, avail)
 }
 
+// reviewersCellText is the REVIEWERS cell content: names capped
+// at 6 letters, space-separated.
+func reviewersCellText(pr *core.PRListEntry) string {
+	capped := make([]string, len(pr.Reviewers))
+	for i, name := range pr.Reviewers {
+		capped[i] = capReviewerName(name)
+	}
+	return strings.Join(capped, " ")
+}
+
+// marqueeWindow returns the width-rune window of s starting at
+// offset (clamped to the last full window). Text that fits is
+// returned unchanged. Used only for the selected row's TITLE and
+// REVIEWERS cells; other rows keep truncateRunes ellipsis.
+func marqueeWindow(s string, width, offset int) string {
+	if width <= 0 {
+		return ""
+	}
+	if textWidth(s) <= width {
+		return s
+	}
+	runes := []rune(s)
+	maxOff := len(runes) - width
+	if maxOff < 0 {
+		maxOff = 0
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > maxOff {
+		offset = maxOff
+	}
+	end := offset + width
+	if end > len(runes) {
+		end = len(runes)
+	}
+	return string(runes[offset:end])
+}
+
+// scrollCell renders s through marqueeWindow at offset, padded
+// to width (no ellipsis).
+func scrollCell(s string, width, offset int, st lipgloss.Style) string {
+	win := marqueeWindow(s, width, offset)
+	if tw := textWidth(win); tw < width {
+		win += strings.Repeat(" ", width-tw)
+	}
+	return st.Render(win)
+}
+
+// treeContentWidth is the width handed to renderTreeTableContent
+// for the current layout, mirroring renderBody/renderDiffBody.
+// Used to size marquee overflow outside the render path.
+func (m Model) treeContentWidth() int {
+	width := m.effectiveWidth()
+	atLeast1 := func(n int) int {
+		if n < 1 {
+			return 1
+		}
+		return n
+	}
+	if m.diffOpen {
+		_, _, wide, stacked := m.diffLayout()
+		switch {
+		case wide:
+			return atLeast1(width*55/100 - 4)
+		case stacked:
+			return atLeast1(width - 4)
+		default:
+			return width
+		}
+	}
+	if m.detailOpen {
+		if width >= 90 {
+			body := m.bodyHeight()
+			treeOuterW := width * 55 / 100
+			if body >= 8 && treeOuterW-4 >= 10 && width-treeOuterW-1-4 >= 10 {
+				return treeOuterW - 4
+			}
+			treeW := treeOuterW
+			if detailW := width - treeW - 3; detailW < 10 {
+				treeW = atLeast1(width - 10 - 3)
+			}
+			return treeW
+		}
+		if m.bodyHeight() >= 10 && width >= 10 {
+			th, dh := detailStackHeights(m.bodyHeight())
+			if th-2 >= 3 && dh-2 >= 3 {
+				return atLeast1(width - 4)
+			}
+		}
+		return width
+	}
+	return atLeast1(width - 4)
+}
+
+// selectedMarqueeOverflow is the largest overflow (in columns)
+// among the selected PR row's TITLE and REVIEWERS cells, or 0
+// when the selected row is not a PR or nothing overflows.
+func (m Model) selectedMarqueeOverflow() int {
+	if !m.loaded || m.cursor < 0 || m.cursor >= len(m.rows) {
+		return 0
+	}
+	r := m.rows[m.cursor]
+	if r.kind != rowPR || r.pr == nil {
+		return 0
+	}
+	over := 0
+	for _, c := range tableCols(m.treeContentWidth()) {
+		var s string
+		switch c.key {
+		case "title":
+			s = displayTitle(r.pr.Title, r.pr.SnapshotPresent)
+		case "reviewers":
+			s = reviewersCellText(r.pr)
+		default:
+			continue
+		}
+		if o := textWidth(s) - c.width; o > over {
+			over = o
+		}
+	}
+	return over
+}
+
+// stepMarquee advances the marquee state machine one tick and
+// reports whether the chain should continue. Cycle: dwell at
+// start, scroll 1 col/tick to the longest overflow, dwell at
+// end, jump back. Selection change (marqueeFor mismatch) resets.
+func (m *Model) stepMarquee() bool {
+	reset := func() bool {
+		m.marqueeOffset, m.marqueeHold, m.marqueeFor = 0, 0, 0
+		return false
+	}
+	if m.overlay != overlayNone {
+		return reset()
+	}
+	over := m.selectedMarqueeOverflow()
+	if over <= 0 {
+		return reset()
+	}
+	num := m.rows[m.cursor].pr.Number
+	if num != m.marqueeFor {
+		m.marqueeFor = num
+		m.marqueeOffset, m.marqueeHold = 0, 0
+	}
+	switch {
+	case m.marqueeOffset == 0 && m.marqueeHold < marqueeDwellTicks:
+		m.marqueeHold++
+	case m.marqueeOffset < over:
+		m.marqueeOffset++
+		m.marqueeHold = 0
+	case m.marqueeHold < marqueeDwellTicks:
+		m.marqueeHold++
+	default:
+		m.marqueeOffset, m.marqueeHold = 0, 0
+	}
+	return true
+}
+
 // capReviewerName caps a reviewer login/slug at 6 letters for
 // the REVIEWERS column; full names stay in detail/--json.
 func capReviewerName(s string) string {
@@ -1052,7 +1211,11 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 			parts = append(parts, cell("num", fmt.Sprintf("%s #%d", marker, pr.Number), plainSt))
 		case "title":
 			titleSt := styleWithBg(lipgloss.NewStyle().Foreground(titleFg).Bold(true), selBg, selected)
-			parts = append(parts, cell("title", displayTitle(pr.Title, pr.SnapshotPresent), titleSt))
+			if selected && m.marqueeFor == pr.Number {
+				parts = append(parts, scrollCell(displayTitle(pr.Title, pr.SnapshotPresent), c.width, m.marqueeOffset, titleSt))
+			} else {
+				parts = append(parts, cell("title", displayTitle(pr.Title, pr.SnapshotPresent), titleSt))
+			}
 		case "status":
 			parts = append(parts, cell("status", statusBadge(pr.Status), badgeStyleFor(pr.Status, selected)))
 		case "state":
@@ -1068,11 +1231,11 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 		case "blocked":
 			parts = append(parts, cell("blocked", blocked, warnStyleFor(selected)))
 		case "reviewers":
-			capped := make([]string, len(pr.Reviewers))
-			for i, name := range pr.Reviewers {
-				capped[i] = capReviewerName(name)
+			if selected && m.marqueeFor == pr.Number {
+				parts = append(parts, scrollCell(reviewersCellText(pr), c.width, m.marqueeOffset, plainSt))
+			} else {
+				parts = append(parts, cell("reviewers", reviewersCellText(pr), plainSt))
 			}
-			parts = append(parts, cell("reviewers", strings.Join(capped, " "), plainSt))
 		}
 	}
 	return strings.Join(parts, sep)
