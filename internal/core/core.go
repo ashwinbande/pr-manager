@@ -111,12 +111,16 @@ type PR struct {
 // Feature is the read view of one feature (SPEC section 4.2). PRs is
 // populated by ShowFeature/CreateFeature results and for archive
 // results; ListFeatures leaves it empty (PRCount carries the size).
+// Freshness is populated only by the `feature show` CLI adapter (via
+// Service.Freshness, Task 7) so the read carries the same freshness
+// block as pr list/show; it stays nil (omitted) elsewhere.
 type Feature struct {
-	Name     string                `json:"name"`
-	Archived bool                  `json:"archived"`
-	PRCount  int                   `json:"pr_count"`
-	PRs      []PR                  `json:"prs,omitempty"`
-	Reminder *store.ReminderConfig `json:"reminder,omitempty"`
+	Name      string                `json:"name"`
+	Archived  bool                  `json:"archived"`
+	PRCount   int                   `json:"pr_count"`
+	PRs       []PR                  `json:"prs,omitempty"`
+	Reminder  *store.ReminderConfig `json:"reminder,omitempty"`
+	Freshness *Freshness            `json:"freshness,omitempty"`
 }
 
 // FeatureResult is the outcome of a feature mutation.

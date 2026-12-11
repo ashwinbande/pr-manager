@@ -73,7 +73,8 @@ func (c *cli) cmdFeatureCreate(args []string) int {
 }
 
 type featureListData struct {
-	Features []core.Feature `json:"features"`
+	Features  []core.Feature `json:"features"`
+	Freshness core.Freshness `json:"freshness"`
 }
 
 func (c *cli) cmdFeatureList(args []string) int {
@@ -98,7 +99,12 @@ func (c *cli) cmdFeatureList(args []string) int {
 		return c.failCore(err)
 	}
 	if c.opts.json {
-		c.printJSONSuccess(featureListData{Features: features})
+		// Additive (Task 7): reads carry freshness, like pr list/show.
+		fresh, ferr := svc.Freshness()
+		if ferr != nil {
+			return c.failCore(ferr)
+		}
+		c.printJSONSuccess(featureListData{Features: features, Freshness: fresh})
 		return 0
 	}
 	if len(features) == 0 {
@@ -138,6 +144,13 @@ func (c *cli) cmdFeatureShow(args []string) int {
 		return c.failCore(err)
 	}
 	if c.opts.json {
+		// Additive (Task 7): freshness rides on the feature object,
+		// keeping the Task 6 shape (data.name, data.prs, ...) intact.
+		fresh, ferr := svc.Freshness()
+		if ferr != nil {
+			return c.failCore(ferr)
+		}
+		view.Freshness = &fresh
 		c.printJSONSuccess(view)
 		return 0
 	}

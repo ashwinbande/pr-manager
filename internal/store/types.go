@@ -40,8 +40,8 @@ func (r RepoConfig) RequireCIValue() bool {
 // ReminderConfig is the reminder block shape shared by config, feature and
 // PR overrides (precedence PR > feature > config, SPEC section 4.1).
 type ReminderConfig struct {
-	TimeoutHours int `yaml:"timeout_hours,omitempty"`
-	RepeatHours  int `yaml:"repeat_hours,omitempty"`
+	TimeoutHours int `yaml:"timeout_hours,omitempty" json:"timeout_hours,omitempty"`
+	RepeatHours  int `yaml:"repeat_hours,omitempty" json:"repeat_hours,omitempty"`
 }
 
 type MergeConfig struct {

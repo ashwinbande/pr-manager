@@ -23,7 +23,11 @@ func (c *cli) coreService() (*core.Service, bool) {
 	if !ok {
 		return nil, false
 	}
-	return core.NewService(s), true
+	svc := core.NewService(s)
+	if c.now != nil {
+		svc.Now = c.now
+	}
+	return svc, true
 }
 
 // failCore maps a core/store error to the envelope + exit code.

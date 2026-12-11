@@ -9,12 +9,16 @@ import (
 )
 
 // `prtui pr ...` tracking writes (SPEC sections 10.2, 10.3, 10.6;
-// Task 6). Thin CLI adapter over internal/core. Read commands
-// (pr list/show/open/diff) and GitHub writes land in Tasks 7/11.
+// Task 6) and reads (pr list/show, SPEC sections 9.1, 10.5; Task 7,
+// in pr_read_cmd.go). Thin CLI adapters over internal/core. GitHub
+// writes (open/diff/approve/...) land in Task 11.
 
-const prUsage = `Usage: prtui pr <add|untrack|move-feature|stack|mark|snooze|unsnooze> [options]
+const prUsage = `Usage: prtui pr <list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze> [options]
 
 Commands:
+  list [--feature <name>] [--repo <owner/repo>] [--status <s>] [--open-only] [--require-fresh]
+                                       List tracked PRs as a Feature > Repo > PR tree
+  show <PRREF> [--require-fresh]       Show one tracked PR in full detail
   add <url>... --feature <name>          Add PR URL(s) to a feature (atomic)
   untrack <PRREF> [--yes]                Stop tracking a PR (confirm-gated)
   move-feature <PRREF> --feature <name>  Move a PR to another feature
@@ -30,12 +34,16 @@ Global flags: --config-dir <path>, --json, --yes
 
 func (c *cli) cmdPR(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "prtui pr: missing subcommand (add, untrack, move-feature, stack, mark, snooze, unsnooze)", "Run 'prtui pr --help' for usage")
+		return c.fail("usage_error", "prtui pr: missing subcommand (list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze)", "Run 'prtui pr --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
 		fmt.Fprint(c.stdout, prUsage)
 		return 0
+	case "list":
+		return c.cmdPRList(args[1:])
+	case "show":
+		return c.cmdPRShow(args[1:])
 	case "add":
 		return c.cmdPRAdd(args[1:])
 	case "untrack":

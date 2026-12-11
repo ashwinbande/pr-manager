@@ -1,0 +1,15 @@
+Entity resolution [1 ci_failed · 1 changes_requested · 1 ci_pending · 1 ready_to_merge] (0/4 merged)
+  delightiq/diq-backend [1 ci_failed · 1 changes_requested · 1 ci_pending]
+    #7002 email/meeting APIs v2 [CHANGES REQ] ci=green ⚠3 threads stack 1/3 snoozed until 2026-12-13T09:00:00Z self-reviewed team-asked 2h waiting 1d
+    #7003 models + migrations [CI FAIL] ci=failed stack 2/3 blocked-by #7002
+    #7004 handlers [CI PENDING] ci=ci_pending stack 3/3 blocked-by #7002
+  delightiq/diq-frontend [1 ready_to_merge]
+    #8001 timezone picker [READY] ci=none stack 1/1
+Canon timezone ✓ Done — 2/2 merged
+  delightiq/diq-backend [2 merged]
+    #7100 canon base [MERGED] ci=green stack 1/2
+    #7101 canon top [MERGED] ci=green stack 2/2
+Never polled [1 unknown] (0/1 merged)
+  delightiq/diq-backend [1 unknown]
+    #7200 (no snapshot) [NO-SNAPSHOT] stack 1/1 no-snapshot
+freshness: generated_at=2026-12-11T11:59:00Z poll_interval_seconds=90 stale=false poll_error=""

@@ -408,7 +408,7 @@ func TestCLIHelpAndUsageErrors(t *testing.T) {
 		{"feature", "show"},
 		{"pr"},
 		{"pr", "bogus"},
-		{"pr", "list"}, // Task 7 command: still unknown in Task 6
+		{"pr", "show"}, // Task 7 command: missing PRREF is exit 2
 		{"pr", "mark"},
 		{"pr", "mark", "bogus", cliBackend7002},
 		{"pr", "add", cliBackend7002, "--bogus", "x", "--feature", "F"},

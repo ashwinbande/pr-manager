@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"prtui/internal/store"
 )
@@ -32,6 +33,18 @@ type cli struct {
 	// and confirm-gated ops require --yes).
 	stdin       io.Reader
 	interactive bool
+
+	// now supplies the current time for read rendering (ages,
+	// freshness-relative text). Nil means time.Now. Tests inject a
+	// pinned clock via runWithClock so golden output is deterministic.
+	now func() time.Time
+}
+
+func (c *cli) nowTime() time.Time {
+	if c != nil && c.now != nil {
+		return c.now().UTC()
+	}
+	return time.Now().UTC()
 }
 
 // isTerminalFile reports whether w/r is an *os.File attached to a

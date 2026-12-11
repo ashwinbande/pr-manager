@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 )
 
 // version is the prtui build version. It can be overridden at build time:
@@ -24,7 +25,7 @@ Commands:
   config      Manage config.yaml: init, validate, path
   doctor      Check gh, auth, and config validity
   feature     Manage features: create, list, show, archive, unarchive
-  pr          Track PRs: add, untrack, move-feature, stack, mark, snooze, unsnooze
+  pr          Track PRs: list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze
 
 Global flags (all commands): --config-dir <path>, --json, --yes
 With no command, prtui will eventually launch the TUI; in this build it shows this help.
@@ -37,12 +38,18 @@ func main() {
 
 // run dispatches top-level args and returns the process exit code.
 func run(args []string, stdout, stderr io.Writer) int {
+	return runWithClock(args, stdout, stderr, time.Now)
+}
+
+// runWithClock is run with an injectable clock (golden tests pin it;
+// production passes time.Now via run).
+func runWithClock(args []string, stdout, stderr io.Writer, nowFn func() time.Time) int {
 	opts, rest, err := splitGlobalFlags(args)
 	if err != nil {
 		c := &cli{stdout: stdout, stderr: stderr, opts: opts}
 		return c.fail("usage_error", err.Error(), "Run 'prtui --help' for usage")
 	}
-	c := &cli{stdout: stdout, stderr: stderr, opts: opts, stdin: os.Stdin,
+	c := &cli{stdout: stdout, stderr: stderr, opts: opts, stdin: os.Stdin, now: nowFn,
 		interactive: isTerminalFile(stdout) && isTerminalFile(os.Stdin)}
 
 	if len(rest) == 0 {
