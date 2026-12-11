@@ -1,0 +1,9 @@
+/prtui
+*.log
+config.yaml
+tracking.yaml
+state.yaml
+ui.yaml
+actions.log
+daemon.pid
+*.lock

@@ -1,0 +1,169 @@
+# Task List: prtui — plan only, spike skipped (owner decision 2026-12-11)
+
+Source of truth for behaviour: `../SPEC.md` v1.2. Every acceptance criterion below cites the governing SPEC section. Build commands per task: `go test ./...` and `go build -o prtui .` (finalised in Task 1).
+
+## Task 0: Owner decision — repo home, name, module path
+
+**Description:** Decide where the code lives before Task 1 writes anything: new GitHub repo (e.g. under `delightiq`) vs local-only repo on this Mac; final binary name (SPEC placeholder: `prtui`); Go module path; minimum macOS version.
+**DECIDED 2026-12-11 (owner, in chat):** NOT delightiq — personal space. Local-only repo at `/Users/gyaan/PycharmProjects/prtui` (initiated: git init + SPEC/plan/tasks copied), binary and Go module name `prtui`, macOS 14+ assumed floor.
+**Acceptance:**
+- [x] Repo location, binary name, module path, macOS floor recorded here by owner decision.
+**Verification:** Owner confirms in chat; recorded on item 57.
+**Dependencies:** None. **Size:** XS (decision only). **Files:** this file.
+
+## Phase 1 — Foundation
+
+## Task 1: Binary skeleton + `store` (YAML files, locks, atomic writes)
+
+**Description:** `main` with subcommand dispatch (help/version stubs), internal package layout; `store` package: load/save `config.yaml`/`tracking.yaml` via `yaml.Node` trees, `state.yaml`/`ui.yaml` via structs; atomic temp+rename writes; `O_EXCL` lockfiles with PID + dead-PID breaking (§4); hash/mtime reload-and-reapply guard for `tracking.yaml`; unknown-key detection by Node walk (§19).
+**Acceptance:**
+- [ ] A hand-commented `tracking.yaml` survives a flag toggle byte-for-byte outside the edited node (comment-preservation test).
+- [ ] Concurrent writers serialise on the lockfile; a lock with a dead PID is broken, a live PID's lock is waited on (sleep-safe, §4).
+- [ ] Malformed YAML yields a precise parse error and modifies nothing.
+**Verification:** `go test ./internal/store/...`, full `go test ./...` green; `go build` succeeds.
+**Dependencies:** Task 0. **Files:** `main.go`, `internal/store/*.go`, `internal/store/*_test.go`. **Size:** M.
+
+## Task 2: `config init` / `config validate [--strict]` / path + `doctor` (subset)
+
+**Description:** Starter `config.yaml` generator (hooks commented, §8.1/§14); validator covering schema keys, github.com-only hosts + `require_ci` shape (§4.1), hook placeholder existence + quote-state scanner (§8.2), keybinding format/reserved set + lowercase normalisation (§9.4); unknown keys warn by default, exit 2 under `--strict` (§19). `doctor` reports `gh` presence/auth and config validity (launchd-PATH check lands in Task 10).
+**Acceptance:**
+- [ ] `config validate` rejects `'{{title}}'` and `"Hello {{title}}"` (quote-state), accepts bare `{{title}}` and `"$PRTUI_TITLE"`.
+- [ ] `--strict` turns an unknown-key warning into exit 2; without it, exit 0 with the warning listed.
+**Verification:** `go test ./...`; manual: init into a temp `--config-dir`, validate, introduce a typo'd key.
+**Dependencies:** Task 1. **Files:** `internal/config/*`, CLI wiring for these commands. **Size:** M.
+
+### Checkpoint: Foundation (Tasks 0–2)
+- [ ] Tests pass, binary builds, `config init/validate` work end-to-end. Human review before Phase 2.
+
+## Phase 2 — GitHub reads + derivation engine
+
+## Task 3: Fake-`gh` harness + GraphQL client
+
+**Description:** Stub-`gh` test harness (script on PATH serving canned GraphQL JSON, recording write argv — SPEC §16); `github` package: per-repo batched query over tracked PR numbers, union normalisation (`CheckRun`/`StatusContext` incl. `createdAt→completedAt`, null rollup→empty), pagination `first:100`+cursor with 100-page cap, reviewer union (User login / Team slug), author-null tolerance (§5). One manual read-only run against a real PR to confirm the query shape.
+**Acceptance:**
+- [ ] Stub fixtures cover: pagination across 2 pages, legacy StatusContext, null rollup, team reviewRequest, null author.
+- [ ] Manual read-only verification against one real PR recorded (query + raw output skimmed, no writes).
+**Verification:** `go test ./internal/github/...` with stub on PATH.
+**Dependencies:** Task 2. **Files:** `internal/github/*`, `testdata/fakegh/*`, `internal/github/*_test.go`. **Size:** M.
+
+## Task 4: Derivation engine — CI categories, status precedence, stack, CR set
+
+**Description:** Pure functions in `engine`: per-check category mapping (§5), CI green/failed/pending/none, `require_ci` handling, status precedence incl. effective-changes-requested with persisted `cr_reviewers` + non-empty bypass guard (§5/§7.1), stack-blocked (open-only blockers, §2), rollups (§7.4). Fake clock injected.
+**Acceptance:**
+- [ ] Table tests: CR→COMMENTED-not-re-requested stays `changes_requested`; CR→re-requested falls to `awaiting_review`; approved + leftover requests = `approved`/`ready_to_merge`; closed lower sibling does not block; zero-check `require_ci:false` repo never `ci_pending`.
+**Verification:** `go test ./internal/engine/...`.
+**Dependencies:** Task 3. **Files:** `internal/engine/derive*.go`, tests. **Size:** M.
+
+## Task 5: Daemon state writer — poll, baseline, GC, errors
+
+**Description:** One-shot poll function (later wrapped by Task 10's loop): fetch rule no-snapshot-or-open (§5), silent baseline for first-seen terminal PRs, terminal-stop-fetching, GC of untracked state entries, `poll_error` + backoff bookkeeping, `cr_reviewers`/`waiting_since` persistence hooks, atomic `state.yaml` write.
+**Acceptance:**
+- [ ] Stub sequence open→merged fires snapshot terminal exactly once; re-poll does not refetch merged PRs (stub call-count asserted).
+- [ ] Untracked URL pruned next poll; re-track starts clean.
+**Verification:** `go test ./...` (engine/github/store integration with stub).
+**Dependencies:** Tasks 3–4. **Files:** `internal/engine/poll*.go`, `internal/github` callers. **Size:** M.
+
+### Checkpoint: Reads work (Tasks 3–5)
+- [ ] Stub-driven poll produces correct `state.yaml` across a scripted lifecycle. Human review.
+
+## Phase 3 — CLI (first usable increment)
+
+## Task 6: CLI tracking writes — features, PRs, manual flags
+
+**Description:** Core functions + CLI: `feature create/list/show/archive/unarchive`, `pr add` (atomic multi-URL, repo auto-append via Node edit, github.com-only, duplicate rules incl. archived-name collision §4.2), `pr untrack`, `pr move-feature` (flags preserved, stack renumber both sides), `pr stack`, `pr mark self-reviewed/team-asked`, `pr snooze/unsnooze`. PRREF resolution (§10.3). Confirm-gated set = merge/untrack/archive (§10.6).
+**Acceptance:**
+- [ ] Agent sequence works non-interactively: create feature → add PR → mark self-reviewed → show; duplicate/other-feature errors exit 2 with candidates.
+- [ ] Hand-edited `tracking.yaml` reloaded-and-reapplied correctly on next write (§4).
+**Verification:** `go test ./...`; manual scripted sequence against stub-backed config dir.
+**Dependencies:** Task 5 (state shape), Task 2 (validation). **Files:** `internal/core/*`, `internal/cli/*`. **Size:** L — split within the task if it threatens one session (features first, then PR ops).
+
+## Task 7: CLI reads + output contract
+
+**Description:** `pr list` (text tree + `--json`), `pr show`, `feature show/list --archived`, `--freshness` + `--require-fresh` (exit 5), JSON envelopes + error shape, exit-code table (§10.5), idempotent no-ops (§10.6), non-TTY behaviour (no prompts, `confirmation_required` exit 4).
+**Acceptance:**
+- [ ] Golden-JSON contract tests at `schema_version: 1`; every exit code in §10.5 exercised.
+- [ ] `pr list` text mode output matches the TUI tree information content (§9.1) when piped.
+**Verification:** `go test ./...`; manual: run list/show with and without TTY/`--json`.
+**Dependencies:** Task 6. **Files:** `internal/cli/*`, golden files. **Size:** M.
+
+### Checkpoint: CLI usable (Tasks 6–7) — first genuinely useful increment
+- [ ] Full tracking workflow scriptable against a stub-backed config; JSON contract locked. Human review — this is the parity foundation the TUI must not outgrow.
+
+## Phase 4 — Events, hooks, daemon
+
+## Task 8: Event detection — transitions, dedup, reminder lifecycle
+
+**Description:** In `engine`: previous-vs-current comparison per SPEC §7.2 table (unresolved epoch, `ci_failed` set-gain, `ci_passed` completion-time key incl. reruns, `pr_conflicted` baseRefOid, terminal-once, `stack_unblocked` post-recompute ordering); reminder lifecycle exactly per §7.3 (start conditions incl. self-reviewed gate, reset on `team_asked_at`, preserve across `ci_pending`/snooze, clear set).
+**Acceptance:**
+- [ ] Table tests replay every review-round scenario: 1→2→1→2 unresolved refires; check A then A+B both fire `ci_failed`; conflict→clear→conflict refires; snooze past timeout fires on expiry; trivial rebase (`ci_pending` blip) does not restart the 48h clock.
+**Verification:** `go test ./internal/engine/...` with fake clock.
+**Dependencies:** Task 5. **Files:** `internal/engine/events*.go`, reminder tests. **Size:** M.
+
+## Task 9: Hooks runner, action log, `hooks test/list/log`
+
+**Description:** Command rendering (bare-placeholder shell-escaping + `PRTUI_*` env, §8.2), `sh -c` execution with timeouts/process-group kill, sequential multi-command, failure isolation; `actions.log` JSONL append + 10 MB rotation under `actions.log.lock`; `hooks test` (dry-run default, `--execute`), `hooks list`, `hooks log` reverse-chunked tail (§8.4–8.5).
+**Acceptance:**
+- [ ] Hostile title (`x' $(id)`) in a bare placeholder cannot inject (stub-recorded argv proves quoting); quoted placeholder fails validation before any run.
+- [ ] Concurrent daemon append + `hooks test --execute` never interleave or corrupt rotation.
+**Verification:** `go test ./...`; manual `hooks test` dry-run + `--execute` against a harmless owner command (`true`/`echo` to a temp file).
+**Dependencies:** Task 8 (event contexts). **Files:** `internal/hooks/*`, `internal/cli/hooks*.go`. **Size:** M.
+
+## Task 10: Daemon loop + launchd + SIGUSR1 + doctor completion
+
+**Description:** `daemon run` loop (poll interval from config, failure backoff §5, single-instance via `daemon.pid`, SIGTERM clean exit, SIGUSR1 queued async poll §6); `daemon install/uninstall/restart/status` with captured-PATH plist + `environment.PATH` override (§4.1/§6); startup log rotation; `doctor` launchd-PATH check completed.
+**Acceptance:**
+- [ ] Installed plist's `PATH` contains `gh`'s directory; daemon under launchd polls successfully (stub `gh` on that PATH in test; one real poll manually).
+- [ ] `SIGUSR1` begins a poll within seconds (acceptance #10 phrasing); second `daemon run` refuses with holder PID named.
+**Verification:** `go test ./...`; manual install → status → restart via launchctl, realtime checks on the owner's Mac.
+**Dependencies:** Tasks 8–9. **Files:** `internal/daemon/*`, CLI daemon commands. **Size:** M.
+
+### Checkpoint: Autonomous (Tasks 8–10)
+- [ ] Stub-driven lifecycle (pending→approved→merged, reminder_due) fires hooks end-to-end with daemon running. Human review.
+
+## Phase 5 — GitHub writes + safeguards
+
+## Task 11: Write operations + merge preflight
+
+**Description:** `pr open`, `pr diff` (text + JSON), `pr re-request` (users `reviewers[]` / teams `team_reviewers[]`, fallback set §11 — no `--yes`), `pr approve` / `pr comment` (body/body-file, `0600` temp files, never interpolated), `pr merge` with live preflight: hard blocks `ci_not_green` (with `require_ci:false` zero-check exception) / `conflicting` / `unresolved_threads`, stack warning → `--override-stack`, blocked = exit 4 machine code, `gh pr merge` never invoked when blocked (§12). Post-write best-effort `SIGUSR1` (§3).
+**Acceptance:**
+- [ ] Stub-argv assertions for every write op; blocked merge leaves stub write-log empty for each machine code.
+- [ ] Re-request against a team-reviewer fixture uses `team_reviewers[]`.
+**Verification:** `go test ./...`; manual read-only `pr diff` against a real PR (no writes manually — writes verified via stub only until dogfood).
+**Dependencies:** Task 10 (SIGUSR1), Task 7 (exit contract). **Files:** `internal/github/write*.go`, `internal/core/write*.go`, CLI. **Size:** M.
+
+## Phase 6 — TUI
+
+## Task 12: TUI tree, detail/diff panes, staleness
+
+**Description:** BubbleTea tree (Feature > Repo > PR, rollups, badges §9.1, collapse persisted to `ui.yaml` structured entries), navigation/expand keys, detail pane (`v`), read-only diff pane (`d`, `gh pr diff` via core), `state.yaml` mtime watch + stale banner (§9.3), hand-edit reload notice. Navigation/view only — no write actions yet beyond existing core calls.
+**Acceptance:**
+- [ ] `teatest` script: navigate, collapse (persisted across restart), toggle panes.
+- [ ] Stale daemon banner appears when `generated_at` exceeds 3× poll interval (fixture).
+**Verification:** `go test ./internal/tui/...`; manual run against stub-backed config.
+**Dependencies:** Task 11 (diff core op). **Files:** `internal/tui/*`. **Size:** L — split tree/panes from diff pane if needed.
+
+## Task 13: TUI actions — composer, merge modal, prompts, custom keybindings
+
+**Description:** Remaining §9.2 keys wired to core: composer for approve/comment (temp-file bodies), merge confirm modal with hard-block display + stack second-confirm (blocked path never calls write), snooze menu incl. Unsnooze, new-feature/add-PR multi-line URL prompts, move-feature picker, archive/untrack confirms, help overlay, daemon menu (`D`), log pane (`L`); owner keybindings with lowercase normalisation (§9.4).
+**Acceptance:**
+- [ ] Parity matrix (§10.4) fully covered — every TUI action has its CLI twin already shipping from Phases 3–5.
+- [ ] `teatest`: blocked merge modal cannot reach the stub write call; composer cancel discards.
+**Verification:** `go test ./...`; manual full-keymap pass against stub config.
+**Dependencies:** Task 12. **Files:** `internal/tui/*`. **Size:** L — split modals/composer from prompts/pickers if needed.
+
+### Checkpoint: Feature-complete vs stub (Tasks 11–13)
+- [ ] Entire §9.2 keymap + §10 CLI surface working against fake-`gh`. Human review before touching real GitHub writes.
+
+## Phase 7 — Hardening + dogfood
+
+## Task 14: Acceptance pass, budgets, docs, dogfood migration
+
+**Description:** Run SPEC §17 acceptance #1–10 as a checklist (real GitHub, owner-witnessed for writes); measure idle RSS daemon/TUI (`/usr/bin/time -l`) vs §13 budgets; README (install, config init, launchd, hook examples); migrate owner's real features/PRs into `tracking.yaml`; dogfood on ~5 PRs with notify-only hooks before full migration and tab-group retirement.
+**Acceptance:**
+- [ ] §17 criteria 1–10 each evidenced (test output, timing/RSS numbers, or witnessed real-PR event) — gaps recorded as follow-up tasks, not silently waived.
+- [ ] Owner confirms tab groups can be retired.
+**Verification:** §17 checklist sign-off recorded here; `go test ./...` clean.
+**Dependencies:** Task 13. **Files:** `README.md`, this file's checklist. **Size:** M (mostly verification).
+
+### Checkpoint: Complete
+- [ ] SPEC §17 satisfied; v1.0 tag/release decision to owner.
