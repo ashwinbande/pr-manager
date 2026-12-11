@@ -6,19 +6,33 @@ import (
 	"fmt"
 	"io/fs"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"prtui/internal/config"
+	"prtui/internal/daemon"
 	"prtui/internal/store"
 )
 
-// `prtui doctor` subset (Task 2): gh present + authed, config validates,
-// config-dir paths reported. The launchd-plist PATH check lands in Task 10.
+// `prtui doctor` (Tasks 2+10): gh present + authed, config validates,
+// config-dir paths reported, and the launchd environment verified
+// (SPEC 6/10.2): the installed plist's EnvironmentVariables.PATH must
+// contain the directory of the gh resolved from the current shell.
+//
+// Exit-code ranking for the plist check (Task 10 decision): a plist
+// PATH failure is a defective *installed daemon configuration*, so it
+// ranks with config failures — exit 2, just below config.yaml itself
+// and above the gh checks (existing precedence config(2) > gh(3)).
+// When the daemon is not installed the check is a WARN, not a failure:
+// running without a daemon is a supported state (SPEC 6), so doctor
+// still exits 0. A WARN also covers "gh not on the shell PATH", where
+// there is no directory to test the plist against (the gh failure
+// itself already exits 3; masking it as exit 2 would be wrong).
 
 type doctorCheck struct {
 	Name   string `json:"name"`
-	Status string `json:"status"` // "pass" or "fail"
+	Status string `json:"status"` // "pass", "fail" or "warn"
 	Detail string `json:"detail"`
 }
 
@@ -41,7 +55,7 @@ type doctorOutcome struct {
 
 func (c *cli) cmdDoctor(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui doctor [--config-dir <path>] [--json]\n\nCheck gh presence/auth, config validity, and report config-dir paths.\n")
+		fmt.Fprint(c.stdout, "Usage: prtui doctor [--config-dir <path>] [--json]\n\nCheck gh presence/auth, config validity, the installed launchd plist PATH, and report config-dir paths.\n")
 		return 0
 	}
 	positional, err := parseBoolFlags(args, map[string]*bool{})
@@ -81,8 +95,8 @@ func (c *cli) printDoctorReport(o doctorOutcome) {
 	fmt.Fprintf(c.stdout, "state file: %s\n", o.data.StatePath)
 	fmt.Fprintf(c.stdout, "ui file: %s\n", o.data.UIPath)
 	for _, check := range o.data.Checks {
-		status := "PASS"
-		if check.Status != "pass" {
+		status := strings.ToUpper(check.Status)
+		if status != "PASS" && status != "FAIL" && status != "WARN" {
 			status = "FAIL"
 		}
 		fmt.Fprintf(c.stdout, "%s %s: %s\n", status, check.Name, check.Detail)
@@ -97,8 +111,8 @@ func runDoctor(s *store.Store) doctorOutcome {
 		StatePath:    s.StatePath(),
 		UIPath:       s.UIPath(),
 	}
-	var configFailed, ghFailed bool
-	var configHint, ghHint string
+	var configFailed, ghFailed, plistFailed bool
+	var configHint, ghHint, plistHint string
 
 	// Config check: exists and validates (warnings do not fail doctor).
 	f, err := s.LoadConfig()
@@ -153,12 +167,28 @@ func runDoctor(s *store.Store) doctorOutcome {
 		}
 	}
 
+	// Launchd environment check (Task 10, SPEC 6): the installed
+	// plist's PATH must contain the current shell gh's directory.
+	plistCheck, plistIsFailed := doctorPlistCheck(ghPath, ghErr)
+	data.Checks = append(data.Checks, plistCheck)
+	plistFailed = plistIsFailed
+	if plistFailed {
+		plistHint = "Run 'prtui daemon install' again so the installed plist PATH is recaptured, then re-run 'prtui doctor'"
+	}
+
 	outcome := doctorOutcome{data: data}
 	switch {
 	case configFailed:
 		outcome.exitCode = 2
 		outcome.failCode = "config_invalid"
 		outcome.hint = configHint
+		outcome.failMessage = failedCheckDetails(data)
+	case plistFailed:
+		// Config-class failure (exit 2), ranked below config.yaml
+		// itself and above gh (3); see the file doc comment.
+		outcome.exitCode = 2
+		outcome.failCode = "daemon_plist_path_invalid"
+		outcome.hint = plistHint
 		outcome.failMessage = failedCheckDetails(data)
 	case ghFailed:
 		outcome.exitCode = 3
@@ -176,11 +206,50 @@ func runDoctor(s *store.Store) doctorOutcome {
 func failedCheckDetails(data doctorData) string {
 	var parts []string
 	for _, check := range data.Checks {
-		if check.Status != "pass" {
+		if check.Status == "fail" {
 			parts = append(parts, fmt.Sprintf("%s: %s", check.Name, check.Detail))
 		}
 	}
 	return strings.Join(parts, "; ")
+}
+
+// doctorPlistCheck is the launchd-environment check (SPEC 6): pass when
+// the installed plist PATH contains the gh directory resolved from the
+// current shell; fail (config-class) when installed but wrong/missing/
+// unparseable; warn when the daemon is not installed (a supported
+// state) or when gh is not on the shell PATH (nothing to test against).
+func doctorPlistCheck(ghPath string, ghErr error) (doctorCheck, bool) {
+	const name = "daemon plist PATH"
+	plistPath, perr := daemon.DefaultPlistPath()
+	if perr != nil {
+		return doctorCheck{Name: name, Status: "warn",
+			Detail: fmt.Sprintf("cannot locate the LaunchAgents plist (%v); daemon install state unknown", perr)}, false
+	}
+	info, present, rerr := daemon.ReadPlist(plistPath)
+	if !present {
+		return doctorCheck{Name: name, Status: "warn",
+			Detail: fmt.Sprintf("daemon not installed (no plist at %s); run 'prtui daemon install' to run the background daemon", plistPath)}, false
+	}
+	if rerr != nil {
+		return doctorCheck{Name: name, Status: "fail",
+			Detail: fmt.Sprintf("installed plist at %s is unparseable: %v; fix: run 'prtui daemon install' again", plistPath, rerr)}, true
+	}
+	if ghErr != nil || ghPath == "" {
+		return doctorCheck{Name: name, Status: "warn",
+			Detail: fmt.Sprintf("daemon installed (plist %s) but gh is not on the current shell PATH, so its directory cannot be checked against the plist PATH", plistPath)}, false
+	}
+	ghDir := filepath.Dir(ghPath)
+	plistPATH := info.EnvPATH()
+	if plistPATH == "" {
+		return doctorCheck{Name: name, Status: "fail",
+			Detail: fmt.Sprintf("installed plist at %s has no EnvironmentVariables.PATH; the launchd daemon may not find gh (in %s); fix: run 'prtui daemon install' again", plistPath, ghDir)}, true
+	}
+	if !daemon.PATHContains(plistPATH, ghDir) {
+		return doctorCheck{Name: name, Status: "fail",
+			Detail: fmt.Sprintf("plist PATH %q does not contain gh directory %s (gh resolved from the current shell); the launchd daemon cannot find gh; fix: run 'prtui daemon install' again", plistPATH, ghDir)}, true
+	}
+	return doctorCheck{Name: name, Status: "pass",
+		Detail: fmt.Sprintf("plist %s PATH contains gh directory %s", plistPath, ghDir)}, false
 }
 
 // checkGhAuth runs `gh auth status` (read-only) with a short timeout and

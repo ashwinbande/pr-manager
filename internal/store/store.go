@@ -148,3 +148,10 @@ func (s *Store) UIPath() string       { return filepath.Join(s.Dir, "ui.yaml") }
 // ActionsLogPath is the append-only hook action log (SPEC section 8.5).
 // Its lockfile is ActionsLogPath()+".lock" via AcquireLock.
 func (s *Store) ActionsLogPath() string { return filepath.Join(s.Dir, "actions.log") }
+
+// DaemonPIDPath is the daemon single-instance pidfile (SPEC section 6).
+func (s *Store) DaemonPIDPath() string { return filepath.Join(s.Dir, "daemon.pid") }
+
+// DaemonLogPath is the daemon's stdout/stderr log under launchd
+// (SPEC section 6). The daemon itself only rotates it at startup.
+func (s *Store) DaemonLogPath() string { return filepath.Join(s.Dir, "daemon.log") }

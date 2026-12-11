@@ -1,0 +1,196 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"prtui/internal/daemon"
+	"prtui/internal/store"
+)
+
+// Task 10 CLI tests for `daemon install/uninstall/restart/status`
+// against a fake launchctl (no real launchd in unit tests), plus the
+// second-instance refusal through the real `run` wiring (pidfile
+// seeded with this test process's live PID, so Run returns at once).
+
+type fakeCLIKendctl struct {
+	mu     sync.Mutex
+	calls  []string
+	loaded bool
+}
+
+func (f *fakeCLIKendctl) run(name string, args ...string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, strings.Join(append([]string{name}, args...), " "))
+	switch args[0] {
+	case "bootstrap":
+		f.loaded = true
+		return "", nil
+	case "bootout":
+		if !f.loaded {
+			return "Boot-out failed: 3: No such process", errors.New("bootout: not loaded")
+		}
+		f.loaded = false
+		return "", nil
+	case "print":
+		if !f.loaded {
+			return "", errors.New("print: not loaded")
+		}
+		return "state = running", nil
+	case "kickstart":
+		if !f.loaded {
+			return "Could not find service", errors.New("kickstart: not loaded")
+		}
+		return "", nil
+	}
+	return "", errors.New("unexpected launchctl args: " + strings.Join(args, " "))
+}
+
+func runDaemonCLI(dir string, fake *fakeCLIKendctl, jsonMode bool, args ...string) (int, string, string) {
+	var stdout, stderr bytes.Buffer
+	c := &cli{
+		stdout:       &stdout,
+		stderr:       &stderr,
+		opts:         globalOptions{configDir: dir, json: jsonMode},
+		stdin:        strings.NewReader(""),
+		daemonRunner: fake.run,
+		daemonUID:    501,
+		daemonBinary: "/tmp/prtui-under-test",
+	}
+	code := c.cmdDaemon(args)
+	return code, stdout.String(), stderr.String()
+}
+
+func TestDaemonInstallStatusRestartUninstallCLI(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "/tmp/stub-gh:/usr/bin:/bin")
+	dir := t.TempDir()
+	writeTextFile(t, filepath.Join(dir, "config.yaml"), "config_version: 1\npoll_interval_seconds: 90\nrepos:\n  - name: delightiq/diq-backend\n")
+	fake := &fakeCLIKendctl{}
+
+	code, stdout, stderr := runDaemonCLI(dir, fake, true, "install")
+	if code != 0 {
+		t.Fatalf("daemon install --json exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	env := decodeJSONEnvelope(t, stdout)
+	data := dataMap(t, env)
+	plistPath := filepath.Join(home, "Library", "LaunchAgents", "com.prtui.daemon.plist")
+	if data["plist_path"] != plistPath || data["loaded"] != true {
+		t.Errorf("install data = %v, want plist %s loaded", data, plistPath)
+	}
+	if got, _ := data["plist_environment_path"].(string); got != "/tmp/stub-gh:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin" {
+		t.Errorf("install PATH = %q, want stub dir first + fallbacks deduped", got)
+	}
+	info, present, err := daemon.ReadPlist(plistPath)
+	if err != nil || !present {
+		t.Fatalf("installed plist present=%v err=%v", present, err)
+	}
+	wantArgs := "/tmp/prtui-under-test daemon run --config-dir " + dir
+	if strings.Join(info.ProgramArguments, " ") != wantArgs {
+		t.Errorf("plist args = %v, want %q", info.ProgramArguments, wantArgs)
+	}
+
+	// Status (JSON): loaded via fake print, running via a live
+	// pidfile (this process), last-poll fields from seeded state.
+	st, err := store.New(dir)
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+	if err := os.WriteFile(st.DaemonPIDPath(), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644); err != nil {
+		t.Fatalf("seed pidfile: %v", err)
+	}
+	gen := time.Date(2026, 12, 11, 11, 59, 0, 0, time.UTC)
+	if err := st.SaveState(&store.State{StateVersion: 1, GeneratedAt: &gen, PRs: map[string]store.StatePR{}}); err != nil {
+		t.Fatalf("seed state: %v", err)
+	}
+	code, stdout, stderr = runDaemonCLI(dir, fake, true, "status")
+	if code != 0 {
+		t.Fatalf("daemon status --json exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	sdata := dataMap(t, decodeJSONEnvelope(t, stdout))
+	if sdata["loaded"] != true || sdata["running"] != true || sdata["installed"] != true {
+		t.Errorf("status data = %v, want loaded/running/installed true", sdata)
+	}
+	if sdata["last_poll_at"] != "2026-12-11T11:59:00Z" {
+		t.Errorf("status last_poll_at = %v, want the seeded generated_at", sdata["last_poll_at"])
+	}
+	if sdata["next_poll_at"] == nil || sdata["next_poll_unknown"] == true {
+		t.Errorf("status next poll = %v unknown=%v, want an estimate while running", sdata["next_poll_at"], sdata["next_poll_unknown"])
+	}
+
+	// Text status shows the same facts human-readably.
+	code, stdout, _ = runDaemonCLI(dir, fake, false, "status")
+	if code != 0 || !strings.Contains(stdout, "loaded: yes") || !strings.Contains(stdout, "pid: "+strconv.Itoa(os.Getpid())+" (running") {
+		t.Errorf("text status exit=%d stdout=%q, want loaded+running lines", code, stdout)
+	}
+
+	// Restart succeeds while loaded; uninstall removes the plist;
+	// restart afterwards fails clearly (exit 2, install hint).
+	code, stdout, _ = runDaemonCLI(dir, fake, false, "restart")
+	if code != 0 || !strings.Contains(stdout, "restarted com.prtui.daemon") {
+		t.Errorf("restart exit=%d stdout=%q, want restarted line", code, stdout)
+	}
+	code, stdout, stderr = runDaemonCLI(dir, fake, true, "uninstall")
+	if code != 0 {
+		t.Fatalf("uninstall exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	udata := dataMap(t, decodeJSONEnvelope(t, stdout))
+	if udata["plist_removed"] != true || udata["loaded"] != false {
+		t.Errorf("uninstall data = %v, want plist_removed true loaded false", udata)
+	}
+	if _, err := os.Stat(plistPath); !os.IsNotExist(err) {
+		t.Fatalf("plist after uninstall: stat err=%v, want absent", err)
+	}
+	code, _, stderr = runDaemonCLI(dir, fake, false, "restart")
+	if code != 2 || !strings.Contains(stderr, "daemon install") {
+		t.Errorf("restart after uninstall exit=%d stderr=%q, want 2 naming the install fix", code, stderr)
+	}
+	// Uninstall again is a tolerant no-op (exit 0).
+	code, stdout, _ = runDaemonCLI(dir, fake, false, "uninstall")
+	if code != 0 || !strings.Contains(stdout, "nothing to remove") {
+		t.Errorf("second uninstall exit=%d stdout=%q, want tolerant no-op", code, stdout)
+	}
+}
+
+func TestDaemonRunSecondInstanceRefusedByCLI(t *testing.T) {
+	dir := t.TempDir()
+	writeTextFile(t, filepath.Join(dir, "config.yaml"), "config_version: 1\npoll_interval_seconds: 90\n")
+	if err := os.WriteFile(filepath.Join(dir, "daemon.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644); err != nil {
+		t.Fatalf("seed pidfile: %v", err)
+	}
+	code, stdout, stderr := runCapture("--config-dir", dir, "daemon", "run")
+	if code != 2 {
+		t.Fatalf("second daemon run exit=%d stdout=%q stderr=%q, want 2", code, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "already running") || !strings.Contains(stderr, strconv.Itoa(os.Getpid())) {
+		t.Errorf("stderr = %q, want refusal naming holder pid %d", stderr, os.Getpid())
+	}
+	// The holder's pidfile must survive the refused start.
+	if data, err := os.ReadFile(filepath.Join(dir, "daemon.pid")); err != nil || !strings.Contains(string(data), strconv.Itoa(os.Getpid())) {
+		t.Errorf("pidfile after refusal = %q err=%v, want holder intact", data, err)
+	}
+}
+
+func TestDaemonCLIHelpAndUnknown(t *testing.T) {
+	code, stdout, _ := runCapture("daemon", "--help")
+	if code != 0 || !strings.Contains(stdout, "kickstart") {
+		t.Errorf("daemon --help exit=%d stdout=%q, want usage", code, stdout)
+	}
+	code, _, stderr := runCapture("daemon", "frobnicate")
+	if code != 2 || !strings.Contains(stderr, "unknown subcommand") {
+		t.Errorf("daemon frobnicate exit=%d stderr=%q, want 2", code, stderr)
+	}
+	code, _, _ = runCapture("daemon")
+	if code != 2 {
+		t.Errorf("daemon (no subcommand) exit=%d, want 2", code)
+	}
+}

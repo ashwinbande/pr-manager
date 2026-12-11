@@ -27,10 +27,10 @@ Commands:
   feature     Manage features: create, list, show, archive, unarchive
   pr          Track PRs: list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze
   hooks       Inspect hooks: list, test, log
+  daemon      Background poll loop: run, install, uninstall, restart, status
 
 Global flags (all commands): --config-dir <path>, --json, --yes
 With no command, prtui will eventually launch the TUI; in this build it shows this help.
-Daemon commands arrive in a later task.
 `
 
 func main() {
@@ -75,6 +75,8 @@ func runWithClock(args []string, stdout, stderr io.Writer, nowFn func() time.Tim
 		return c.cmdPR(rest[1:])
 	case "hooks":
 		return c.cmdHooks(rest[1:])
+	case "daemon":
+		return c.cmdDaemon(rest[1:])
 	default:
 		return c.fail("usage_error", fmt.Sprintf("unknown command %q", rest[0]), "Run 'prtui --help' for usage")
 	}

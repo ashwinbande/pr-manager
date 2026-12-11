@@ -58,6 +58,15 @@ func writeFileAtomic(path string, data []byte) error {
 	return nil
 }
 
+// WriteFileAtomic writes raw bytes to path atomically (temp file in the
+// same directory, fsync, rename) without taking path's lockfile. It is
+// for files whose writer provides its own serialisation — the daemon
+// pidfile (serialised by a short lockfile hold around the
+// check-and-write, Task 10) and the launchd plist (single installer).
+func WriteFileAtomic(path string, data []byte) error {
+	return writeFileAtomic(path, data)
+}
+
 // WriteAtomic writes raw bytes to path under path's lockfile, atomically
 // (temp file in the same directory, fsync, rename). It is for files whose
 // content is generated as text rather than edited as a node tree — today

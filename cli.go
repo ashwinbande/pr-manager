@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"prtui/internal/daemon"
 	"prtui/internal/store"
 )
 
@@ -38,6 +39,15 @@ type cli struct {
 	// freshness-relative text). Nil means time.Now. Tests inject a
 	// pinned clock via runWithClock so golden output is deterministic.
 	now func() time.Time
+
+	// Daemon launchd seams (Task 10; nil/zero = production defaults):
+	// daemonRunner runs launchctl, daemonUID is the gui domain owner
+	// (0 = os.Getuid), daemonBinary overrides os.Executable for the
+	// plist ProgramArguments. Unit tests set these to avoid real
+	// launchd; `daemon run` itself needs no seam (channels + signals).
+	daemonRunner daemon.CommandRunner
+	daemonUID    int
+	daemonBinary string
 }
 
 func (c *cli) nowTime() time.Time {

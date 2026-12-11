@@ -147,6 +147,11 @@ func (l *fileLock) Release() error {
 	return nil
 }
 
+// PIDAlive reports whether pid refers to a live process (see pidAlive).
+// Exported for the daemon pidfile single-instance check and
+// `daemon status` (Task 10).
+func PIDAlive(pid int) bool { return pidAlive(pid) }
+
 // pidAlive reports whether pid refers to a live process: kill(pid, 0)
 // succeeding, or failing with EPERM (alive, owned by someone else), means
 // alive; ESRCH means dead.

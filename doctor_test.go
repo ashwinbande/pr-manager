@@ -14,6 +14,10 @@ import (
 func writeFakeGH(t *testing.T, mode string) {
 	t.Helper()
 	dir := t.TempDir()
+	// Isolate HOME so the doctor launchd-plist check is deterministic:
+	// no plist exists under this fresh home unless a test writes one
+	// (plist tests re-point HOME at their own fixture home).
+	t.Setenv("HOME", t.TempDir())
 	if mode == "missing" {
 		t.Setenv("PATH", dir)
 		return
@@ -60,6 +64,7 @@ func TestDoctorPassesWithFakeGhAndStockConfig(t *testing.T) {
 		"PASS config:",
 		"PASS gh present:",
 		"PASS gh authed:",
+		"WARN daemon plist PATH:",
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("doctor stdout missing %q\n--- stdout ---\n%s", want, stdout)
@@ -92,12 +97,15 @@ func TestDoctorPassesWithFakeGhAndStockConfig(t *testing.T) {
 	if env.SchemaVersion != 1 || !env.OK || env.Data.ConfigPath != filepath.Join(dir, "config.yaml") {
 		t.Fatalf("doctor envelope = %+v", env)
 	}
-	if len(env.Data.Checks) != 3 {
-		t.Fatalf("doctor checks = %+v, want 3", env.Data.Checks)
+	if len(env.Data.Checks) != 4 {
+		t.Fatalf("doctor checks = %+v, want 4 (config, gh present, gh authed, daemon plist PATH)", env.Data.Checks)
 	}
-	for _, check := range env.Data.Checks {
-		if check.Status != "pass" {
-			t.Errorf("check %q status = %q, want pass", check.Name, check.Status)
+	// Daemon not installed (fresh HOME from writeFakeGH): the plist
+	// check is an explicit WARN, not a failure — doctor still exits 0.
+	wantStatuses := []string{"pass", "pass", "pass", "warn"}
+	for i, check := range env.Data.Checks {
+		if check.Status != wantStatuses[i] {
+			t.Errorf("check %d %q status = %q, want %q", i, check.Name, check.Status, wantStatuses[i])
 		}
 	}
 }
@@ -164,5 +172,109 @@ func TestDoctorConfigProblemsExit2(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "FAIL config:") || !strings.Contains(stdout, "must not be quoted") {
 		t.Errorf("doctor stdout = %q, want the config validation failure", stdout)
+	}
+}
+
+// --- Task 10: launchd plist PATH check (fixture plists, fake gh) ---------------
+
+// writeDoctorPlistFixture writes a hand-written plist under home (which
+// must be the current $HOME) with the given EnvironmentVariables.PATH
+// value; pathValue "" writes a plist with no PATH entry at all.
+func writeDoctorPlistFixture(t *testing.T, home, pathValue string) {
+	t.Helper()
+	envDict := ""
+	if pathValue != "" {
+		envDict = "<key>EnvironmentVariables</key>\n<dict>\n<key>PATH</key>\n<string>" + pathValue + "</string>\n</dict>\n"
+	}
+	content := `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+<key>Label</key>
+<string>com.prtui.daemon</string>
+<key>ProgramArguments</key>
+<array><string>/tmp/prtui</string><string>daemon</string><string>run</string></array>
+<key>RunAtLoad</key>
+<true/>
+<key>KeepAlive</key>
+<true/>
+` + envDict + `</dict>
+</plist>
+`
+	writeTextFile(t, filepath.Join(home, "Library", "LaunchAgents", "com.prtui.daemon.plist"), content)
+}
+
+func TestDoctorPlistPathPassFailAbsent(t *testing.T) {
+	writeFakeGH(t, "authed") // PATH is exactly the fake-gh dir
+	ghDir := os.Getenv("PATH")
+	if filepath.Base(ghDir) == ghDir {
+		t.Fatalf("fake gh PATH %q is not a directory path", ghDir)
+	}
+	dir := t.TempDir()
+	initViaCLI(t, dir)
+
+	// PASS: plist PATH contains the fake gh directory.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	writeDoctorPlistFixture(t, home, ghDir+":/usr/bin:/bin")
+	code, stdout, _ := runCapture("--config-dir", dir, "doctor")
+	if code != 0 {
+		t.Fatalf("doctor (plist PATH ok) exit=%d stdout=%q, want 0", code, stdout)
+	}
+	if !strings.Contains(stdout, "PASS daemon plist PATH:") || !strings.Contains(stdout, ghDir) {
+		t.Errorf("doctor stdout = %q, want PASS daemon plist PATH naming gh dir", stdout)
+	}
+
+	// FAIL: installed plist PATH lacks the gh directory. Config-class
+	// failure: exit 2 (not gh's 3), naming the install fix.
+	writeDoctorPlistFixture(t, home, "/usr/bin:/bin")
+	code, stdout, _ = runCapture("--config-dir", dir, "doctor")
+	if code != 2 {
+		t.Fatalf("doctor (plist PATH missing gh dir) exit=%d stdout=%q, want 2", code, stdout)
+	}
+	if !strings.Contains(stdout, "FAIL daemon plist PATH:") || !strings.Contains(stdout, "prtui daemon install") || !strings.Contains(stdout, ghDir) {
+		t.Errorf("doctor stdout = %q, want FAIL naming gh dir and the install fix", stdout)
+	}
+	code, stdout, stderr := runCapture("--config-dir", dir, "--json", "doctor")
+	if code != 2 || stdout != "" {
+		t.Fatalf("doctor --json (plist fail) exit=%d stdout=%q, want 2 with empty stdout", code, stdout)
+	}
+	if env := decodeEnvelope(t, stderr); env.OK || env.Error.Code != "daemon_plist_path_invalid" {
+		t.Fatalf("doctor --json envelope = %+v, want daemon_plist_path_invalid", env)
+	}
+
+	// FAIL: installed plist with no PATH entry at all.
+	writeDoctorPlistFixture(t, home, "")
+	code, stdout, _ = runCapture("--config-dir", dir, "doctor")
+	if code != 2 || !strings.Contains(stdout, "FAIL daemon plist PATH:") {
+		t.Errorf("doctor (plist no PATH) exit=%d stdout=%q, want 2 FAIL", code, stdout)
+	}
+
+	// ABSENT: no plist under HOME -> explicit WARN, still exit 0.
+	t.Setenv("HOME", t.TempDir())
+	code, stdout, _ = runCapture("--config-dir", dir, "doctor")
+	if code != 0 {
+		t.Fatalf("doctor (no plist) exit=%d stdout=%q, want 0 (not-installed is a warning)", code, stdout)
+	}
+	if !strings.Contains(stdout, "WARN daemon plist PATH:") || !strings.Contains(stdout, "not installed") {
+		t.Errorf("doctor stdout = %q, want WARN daemon not installed", stdout)
+	}
+}
+
+func TestDoctorPlistFailureOutranksGhFailure(t *testing.T) {
+	// Ranking (Task 10): plist PATH is a config-class (exit 2)
+	// failure, above gh auth (exit 3) — with both failing, exit 2.
+	writeFakeGH(t, "unauthed")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	writeDoctorPlistFixture(t, home, "/usr/bin:/bin")
+	dir := t.TempDir()
+	initViaCLI(t, dir)
+
+	code, stdout, _ := runCapture("--config-dir", dir, "doctor")
+	if code != 2 {
+		t.Fatalf("doctor (plist fail + unauthed gh) exit=%d stdout=%q, want 2 (plist config-class outranks gh)", code, stdout)
+	}
+	if !strings.Contains(stdout, "FAIL daemon plist PATH:") || !strings.Contains(stdout, "FAIL gh authed:") {
+		t.Errorf("doctor stdout = %q, want both failures reported", stdout)
 	}
 }
