@@ -22,12 +22,19 @@ go build -o pr-manager .
 ./pr-manager --help
 ```
 
-Shell completion (generated from the command table; add one line to your rc):
+Shell completion (generated from the command table):
 
 ```sh
-source <(pr-manager completion bash)   # bash
-source <(pr-manager completion zsh)    # zsh
-pr-manager completion fish | source    # fish
+# bash
+source <(pr-manager completion bash)
+# fish
+pr-manager completion fish | source
+# zsh: install as a completion file on your fpath (do NOT source/eval it:
+# the script registers via #compdef when compinit loads _pr-manager)
+mkdir -p ~/.zsh/completions
+pr-manager completion zsh > ~/.zsh/completions/_pr-manager
+# ensure ~/.zsh/completions is on $fpath before compinit in ~/.zshrc, then:
+autoload -Uz compinit && compinit
 ```
 
 ## First run: config
