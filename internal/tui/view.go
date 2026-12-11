@@ -736,6 +736,9 @@ func reviewRequestLabel(req core.ReviewRequestView) string {
 	if name == "" {
 		return kind
 	}
+	if strings.EqualFold(req.Kind, "User") {
+		return name
+	}
 	return kind + " " + name
 }
 
