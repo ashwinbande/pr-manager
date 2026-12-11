@@ -13,9 +13,9 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/exp/teatest"
 
-	"prtui/internal/core"
-	"prtui/internal/github"
-	"prtui/internal/store"
+	"pr-manager/internal/core"
+	"pr-manager/internal/github"
+	"pr-manager/internal/store"
 )
 
 // Task 12 teatest suite: tree render, navigation, collapse

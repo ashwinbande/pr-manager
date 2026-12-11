@@ -110,7 +110,7 @@ func writeLockContent(f *os.File, content string) error {
 // timeout, a dead/unparseable holder's lock is broken. Exported for the
 // actions.log append path (SPEC section 8.5), which needs the same
 // lockfile protocol around a non-YAML file: daemon appends and
-// `prtui hooks test --execute` appends must serialise — including
+// `pr-manager hooks test --execute` appends must serialise — including
 // across log rotation — so a manual test run can never race a daemon
 // rotation mid-rename. The returned release function is idempotent.
 func (s *Store) AcquireLock(target string) (func() error, error) {

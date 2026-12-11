@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"prtui/internal/store"
+	"pr-manager/internal/store"
 )
 
 // actions.log (SPEC section 8.5): append-only JSONL, one object per
@@ -19,7 +19,7 @@ import (
 // actions.log.lock using the SPEC section 4 lockfile pattern (via
 // store.Store.AcquireLock: O_EXCL, recorded PID, dead-PID breaking,
 // live holder waited on up to the lock timeout). Rotation at 10 MB
-// shifts .1/.2/.3 under the same lock; `prtui hooks log` reads the
+// shifts .1/.2/.3 under the same lock; `pr-manager hooks log` reads the
 // live file only.
 
 // DefaultMaxLogBytes is the rotation threshold: when actions.log
@@ -29,7 +29,7 @@ const DefaultMaxLogBytes = 10 << 20
 // LogEntry is one actions.log record (SPEC section 8.5):
 // {ts, event, pr_url, rendered_command, exit_code, timed_out,
 // duration_ms, stdout_tail, stderr_tail, via}. These fields are the
-// schema_version 1 shape `prtui hooks log --json` emits (via
+// schema_version 1 shape `pr-manager hooks log --json` emits (via
 // internal/hooks.LogEntry); additions must stay additive.
 type LogEntry struct {
 	Ts              time.Time `json:"ts"`
@@ -45,7 +45,7 @@ type LogEntry struct {
 }
 
 // LogWriter appends LogEntries to one actions.log file under its
-// lock. The daemon and `prtui hooks test --execute` each construct
+// lock. The daemon and `pr-manager hooks test --execute` each construct
 // their own writer for the same path; the lockfile (not the writer
 // instance) is what serialises them, including across rotation.
 type LogWriter struct {

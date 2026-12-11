@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"prtui/internal/store"
+	"pr-manager/internal/store"
 )
 
 // Task 10 plist/manager tests: golden plist generation (default and
@@ -22,10 +22,10 @@ const goldenPlistDefault = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
 <key>Label</key>
-<string>com.prtui.daemon</string>
+<string>com.pr-manager.daemon</string>
 <key>ProgramArguments</key>
 <array>
-<string>/opt/homebrew/bin/prtui</string>
+<string>/opt/homebrew/bin/pr-manager</string>
 <string>daemon</string>
 <string>run</string>
 </array>
@@ -34,9 +34,9 @@ const goldenPlistDefault = `<?xml version="1.0" encoding="UTF-8"?>
 <key>KeepAlive</key>
 <true/>
 <key>StandardOutPath</key>
-<string>/Users/test/.config/prtui/daemon.log</string>
+<string>/Users/test/.config/pr-manager/daemon.log</string>
 <key>StandardErrorPath</key>
-<string>/Users/test/.config/prtui/daemon.log</string>
+<string>/Users/test/.config/pr-manager/daemon.log</string>
 <key>EnvironmentVariables</key>
 <dict>
 <key>PATH</key>
@@ -51,23 +51,23 @@ const goldenPlistCustom = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
 <key>Label</key>
-<string>com.prtui.daemon</string>
+<string>com.pr-manager.daemon</string>
 <key>ProgramArguments</key>
 <array>
-<string>/opt/homebrew/bin/prtui</string>
+<string>/opt/homebrew/bin/pr-manager</string>
 <string>daemon</string>
 <string>run</string>
 <string>--config-dir</string>
-<string>/tmp/prtui-cfg</string>
+<string>/tmp/pr-manager-cfg</string>
 </array>
 <key>RunAtLoad</key>
 <true/>
 <key>KeepAlive</key>
 <true/>
 <key>StandardOutPath</key>
-<string>/tmp/prtui-cfg/daemon.log</string>
+<string>/tmp/pr-manager-cfg/daemon.log</string>
 <key>StandardErrorPath</key>
-<string>/tmp/prtui-cfg/daemon.log</string>
+<string>/tmp/pr-manager-cfg/daemon.log</string>
 <key>EnvironmentVariables</key>
 <dict>
 <key>PATH</key>
@@ -79,8 +79,8 @@ const goldenPlistCustom = `<?xml version="1.0" encoding="UTF-8"?>
 
 func TestGeneratePlistGoldenDefaultAndCustom(t *testing.T) {
 	def, err := GeneratePlist(PlistParams{
-		BinaryPath:       "/opt/homebrew/bin/prtui",
-		ConfigDir:        "/Users/test/.config/prtui",
+		BinaryPath:       "/opt/homebrew/bin/pr-manager",
+		ConfigDir:        "/Users/test/.config/pr-manager",
 		IncludeConfigDir: false,
 		Environment:      map[string]string{"PATH": "/stub-gh:/usr/bin:/opt/homebrew/bin:/usr/local/bin"},
 	})
@@ -92,8 +92,8 @@ func TestGeneratePlistGoldenDefaultAndCustom(t *testing.T) {
 	}
 
 	custom, err := GeneratePlist(PlistParams{
-		BinaryPath:       "/opt/homebrew/bin/prtui",
-		ConfigDir:        "/tmp/prtui-cfg",
+		BinaryPath:       "/opt/homebrew/bin/pr-manager",
+		ConfigDir:        "/tmp/pr-manager-cfg",
 		IncludeConfigDir: true,
 		Environment:      map[string]string{"PATH": "/custom-only"},
 	})
@@ -118,7 +118,7 @@ func TestGeneratePlistGoldenDefaultAndCustom(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParsePlist default: %v", err)
 	}
-	if got := strings.Join(info.ProgramArguments, " "); got != "/opt/homebrew/bin/prtui daemon run" {
+	if got := strings.Join(info.ProgramArguments, " "); got != "/opt/homebrew/bin/pr-manager daemon run" {
 		t.Errorf("default args = %q, want no --config-dir", got)
 	}
 }
@@ -149,10 +149,10 @@ const fixturePlistNoPATH = `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.prtui.daemon</string>
+  <string>com.pr-manager.daemon</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/tmp/prtui</string>
+    <string>/tmp/pr-manager</string>
     <string>daemon</string>
     <string>run</string>
   </array>
@@ -224,7 +224,7 @@ func (f *fakeLaunchctl) run(name string, args ...string) (string, error) {
 		if !f.loaded {
 			return "Bad request", errors.New("print: not loaded")
 		}
-		return "com.prtui.daemon = {\n\tstate = running\n}", nil
+		return "com.pr-manager.daemon = {\n\tstate = running\n}", nil
 	case "kickstart":
 		if !f.loaded {
 			return "Could not find service", errors.New("kickstart: not loaded")
@@ -254,7 +254,7 @@ func newTestManager(home, configDir string, fake *fakeLaunchctl) *Manager {
 		Store:        &store.Store{Dir: configDir},
 		HomeDir:      home,
 		UID:          501,
-		BinaryPath:   "/tmp/prtui-under-test",
+		BinaryPath:   "/tmp/pr-manager-under-test",
 		CapturedPATH: "/tmp/stub-gh:/usr/bin:/opt/homebrew/bin",
 		Runner:       fake.run,
 	}
@@ -271,7 +271,7 @@ func TestManagerInstallStatusRestartUninstallWithFakeLaunchctl(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Install: %v", err)
 	}
-	wantPlist := filepath.Join(home, "Library", "LaunchAgents", "com.prtui.daemon.plist")
+	wantPlist := filepath.Join(home, "Library", "LaunchAgents", "com.pr-manager.daemon.plist")
 	if result.PlistPath != wantPlist || !result.Loaded {
 		t.Fatalf("install result = %+v, want plist %s loaded", result, wantPlist)
 	}
@@ -283,7 +283,7 @@ func TestManagerInstallStatusRestartUninstallWithFakeLaunchctl(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse installed plist: %v", err)
 	}
-	wantArgs := []string{"/tmp/prtui-under-test", "daemon", "run", "--config-dir", configDir}
+	wantArgs := []string{"/tmp/pr-manager-under-test", "daemon", "run", "--config-dir", configDir}
 	if strings.Join(info.ProgramArguments, "\x00") != strings.Join(wantArgs, "\x00") {
 		t.Errorf("plist args = %v, want %v", info.ProgramArguments, wantArgs)
 	}
@@ -358,7 +358,7 @@ func TestManagerInstallStatusRestartUninstallWithFakeLaunchctl(t *testing.T) {
 	if _, err := mgr.Restart(); err != nil {
 		t.Fatalf("Restart loaded: %v", err)
 	}
-	if fake.countCall("launchctl kickstart -k gui/501/com.prtui.daemon") != 1 {
+	if fake.countCall("launchctl kickstart -k gui/501/com.pr-manager.daemon") != 1 {
 		t.Errorf("kickstart calls = %v, want one kickstart -k", fake.calls)
 	}
 

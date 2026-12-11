@@ -190,9 +190,9 @@ func writeDoctorPlistFixture(t *testing.T, home, pathValue string) {
 <plist version="1.0">
 <dict>
 <key>Label</key>
-<string>com.prtui.daemon</string>
+<string>com.pr-manager.daemon</string>
 <key>ProgramArguments</key>
-<array><string>/tmp/prtui</string><string>daemon</string><string>run</string></array>
+<array><string>/tmp/pr-manager</string><string>daemon</string><string>run</string></array>
 <key>RunAtLoad</key>
 <true/>
 <key>KeepAlive</key>
@@ -200,7 +200,7 @@ func writeDoctorPlistFixture(t *testing.T, home, pathValue string) {
 ` + envDict + `</dict>
 </plist>
 `
-	writeTextFile(t, filepath.Join(home, "Library", "LaunchAgents", "com.prtui.daemon.plist"), content)
+	writeTextFile(t, filepath.Join(home, "Library", "LaunchAgents", "com.pr-manager.daemon.plist"), content)
 }
 
 func TestDoctorPlistPathPassFailAbsent(t *testing.T) {
@@ -231,7 +231,7 @@ func TestDoctorPlistPathPassFailAbsent(t *testing.T) {
 	if code != 2 {
 		t.Fatalf("doctor (plist PATH missing gh dir) exit=%d stdout=%q, want 2", code, stdout)
 	}
-	if !strings.Contains(stdout, "FAIL daemon plist PATH:") || !strings.Contains(stdout, "prtui daemon install") || !strings.Contains(stdout, ghDir) {
+	if !strings.Contains(stdout, "FAIL daemon plist PATH:") || !strings.Contains(stdout, "pr-manager daemon install") || !strings.Contains(stdout, ghDir) {
 		t.Errorf("doctor stdout = %q, want FAIL naming gh dir and the install fix", stdout)
 	}
 	code, stdout, stderr := runCapture("--config-dir", dir, "--json", "doctor")

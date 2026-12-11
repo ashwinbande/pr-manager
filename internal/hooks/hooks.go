@@ -11,7 +11,7 @@
 // '\”). Config validation (internal/config) already rejects quoted
 // placeholders and unknown tokens; Render re-checks with the same
 // quote-state scanner and fails safe (error, no execution) on anything
-// it cannot render. The PRTUI_* environment variables mirror the
+// it cannot render. The PR_MANAGER_* environment variables mirror the
 // placeholders for use inside the owner's own quoted strings.
 //
 // Execution (SPEC section 8.3): commands run via `sh -c <rendered>`
@@ -32,7 +32,7 @@
 // commands still appends one actions.log record whose
 // rendered_command is exactly NoHooksRenderedCommand
 // ("event-detected (no hooks configured)") and whose EventResult has
-// NoHooks=true — visible in `prtui hooks log`, never silent. The same
+// NoHooks=true — visible in `pr-manager hooks log`, never silent. The same
 // applies to a `hooks test --execute` run of an event with no commands
 // (via=hooks-test on the synthesised record).
 package hooks
@@ -52,9 +52,9 @@ import (
 	"syscall"
 	"time"
 
-	"prtui/internal/config"
-	"prtui/internal/engine"
-	"prtui/internal/store"
+	"pr-manager/internal/config"
+	"pr-manager/internal/engine"
+	"pr-manager/internal/store"
 )
 
 // Via values recorded in actions.log (SPEC section 8.5).
@@ -103,23 +103,23 @@ func LoadConfig(s *store.Store) (store.Config, error) {
 }
 
 // placeholderEnvPairs maps each SPEC section 8.2 placeholder to its
-// PRTUI_* environment variable, in spec order.
+// PR_MANAGER_* environment variable, in spec order.
 var placeholderEnvPairs = []struct{ placeholder, env string }{
-	{"event", "PRTUI_EVENT"},
-	{"pr_url", "PRTUI_PR_URL"},
-	{"pr_number", "PRTUI_PR_NUMBER"},
-	{"title", "PRTUI_TITLE"},
-	{"repo", "PRTUI_REPO"},
-	{"feature", "PRTUI_FEATURE"},
-	{"reviewer", "PRTUI_REVIEWER"},
-	{"reviewers", "PRTUI_REVIEWERS"},
-	{"failing_checks", "PRTUI_FAILING_CHECKS"},
-	{"unresolved_count", "PRTUI_UNRESOLVED_COUNT"},
-	{"waiting", "PRTUI_WAITING_HOURS"},
-	{"status", "PRTUI_STATUS"},
-	{"stack_position", "PRTUI_STACK_POSITION"},
-	{"blocked_by", "PRTUI_BLOCKED_BY"},
-	{"config_dir", "PRTUI_CONFIG_DIR"},
+	{"event", "PR_MANAGER_EVENT"},
+	{"pr_url", "PR_MANAGER_PR_URL"},
+	{"pr_number", "PR_MANAGER_PR_NUMBER"},
+	{"title", "PR_MANAGER_TITLE"},
+	{"repo", "PR_MANAGER_REPO"},
+	{"feature", "PR_MANAGER_FEATURE"},
+	{"reviewer", "PR_MANAGER_REVIEWER"},
+	{"reviewers", "PR_MANAGER_REVIEWERS"},
+	{"failing_checks", "PR_MANAGER_FAILING_CHECKS"},
+	{"unresolved_count", "PR_MANAGER_UNRESOLVED_COUNT"},
+	{"waiting", "PR_MANAGER_WAITING_HOURS"},
+	{"status", "PR_MANAGER_STATUS"},
+	{"stack_position", "PR_MANAGER_STACK_POSITION"},
+	{"blocked_by", "PR_MANAGER_BLOCKED_BY"},
+	{"config_dir", "PR_MANAGER_CONFIG_DIR"},
 }
 
 // PlaceholderValues returns the raw (unescaped) value of every SPEC
@@ -168,7 +168,7 @@ func ShellEscape(value string) string {
 // shell-escaped value from ctx. It fails safe — error, and the caller
 // must not execute anything — on any placeholder it cannot render:
 // quoted, unknown, empty or unterminated tokens, and unknown
-// $PRTUI_* environment variables, all detected by the same
+// $PR_MANAGER_* environment variables, all detected by the same
 // quote-state scanner config validation uses (config.ScanCommand).
 // The scanner also rejects unterminated quotes.
 func Render(command string, ctx engine.EventContext) (string, error) {
@@ -204,15 +204,15 @@ func Render(command string, ctx engine.EventContext) (string, error) {
 }
 
 // EnvFor builds the child process environment for one event: the
-// owner's current environment with every inherited PRTUI_* variable
-// removed, then the SPEC section 8.2 PRTUI_* variables set from ctx
+// owner's current environment with every inherited PR_MANAGER_* variable
+// removed, then the SPEC section 8.2 PR_MANAGER_* variables set from ctx
 // (raw, unescaped values — the shell expands them).
 func EnvFor(ctx engine.EventContext) []string {
 	values := PlaceholderValues(ctx)
 	env := make([]string, 0, len(os.Environ())+len(placeholderEnvPairs))
 	for _, kv := range os.Environ() {
 		key, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(key, "PRTUI_") {
+		if strings.HasPrefix(key, "PR_MANAGER_") {
 			continue
 		}
 		env = append(env, kv)
@@ -369,7 +369,7 @@ func (r *Runner) RunEvents(ctx context.Context, events []engine.Event) []EventRe
 
 // RunEvent runs the configured commands for one event with the given
 // actions.log via value (ViaDaemon for the daemon, ViaHooksTest for
-// `prtui hooks test --execute`).
+// `pr-manager hooks test --execute`).
 func (r *Runner) RunEvent(ctx context.Context, ev engine.Event, via string) EventResult {
 	if ctx == nil {
 		ctx = context.Background()

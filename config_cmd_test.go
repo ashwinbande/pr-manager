@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"prtui/internal/config"
+	"pr-manager/internal/config"
 )
 
 type envelope struct {
@@ -216,7 +216,7 @@ func TestConfigValidateQuotedPlaceholderViaCLI(t *testing.T) {
 	}
 
 	// Bare placeholder + quoted env var is accepted.
-	writeConfigFile(t, dir, "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\nhooks:\n  ci_failed:\n    - command: 'echo {{title}} \"$PRTUI_TITLE\"'\n")
+	writeConfigFile(t, dir, "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\nhooks:\n  ci_failed:\n    - command: 'echo {{title}} \"$PR_MANAGER_TITLE\"'\n")
 	code, stdout, stderr = runCapture("--config-dir", dir, "config", "validate")
 	if code != 0 {
 		t.Fatalf("bare/env validate exit=%d stdout=%q stderr=%q, want 0", code, stdout, stderr)
@@ -263,11 +263,11 @@ func TestConfigCommandUsageErrors(t *testing.T) {
 	}
 
 	code, stdout, _ := runCapture("config", "--help")
-	if code != 0 || !strings.Contains(stdout, "Usage: prtui config") || !strings.Contains(stdout, "validate [--strict]") {
+	if code != 0 || !strings.Contains(stdout, "Usage: pr-manager config") || !strings.Contains(stdout, "validate [--strict]") {
 		t.Errorf("config --help exit=%d stdout=%q", code, stdout)
 	}
 	code, stdout, _ = runCapture("config", "validate", "--help")
-	if code != 0 || !strings.Contains(stdout, "Usage: prtui config validate") {
+	if code != 0 || !strings.Contains(stdout, "Usage: pr-manager config validate") {
 		t.Errorf("config validate --help exit=%d stdout=%q", code, stdout)
 	}
 }

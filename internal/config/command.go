@@ -8,7 +8,7 @@ import (
 // Hook/keybinding command validation (SPEC section 8.2): the known
 // placeholder and environment-variable names, and the shell quote-state
 // scanner that rejects placeholders anywhere inside single or double
-// quotes while accepting bare tokens and $PRTUI_* env vars inside quotes.
+// quotes while accepting bare tokens and $PR_MANAGER_* env vars inside quotes.
 
 // KnownPlaceholders are the {{name}} tokens of SPEC section 8.2, in spec
 // order.
@@ -18,14 +18,14 @@ var KnownPlaceholders = []string{
 	"waiting", "status", "stack_position", "blocked_by", "config_dir",
 }
 
-// KnownEnvVars are the PRTUI_* environment variables mirroring the
+// KnownEnvVars are the PR_MANAGER_* environment variables mirroring the
 // placeholders (SPEC section 8.2).
 var KnownEnvVars = []string{
-	"PRTUI_EVENT", "PRTUI_PR_URL", "PRTUI_PR_NUMBER", "PRTUI_TITLE",
-	"PRTUI_REPO", "PRTUI_FEATURE", "PRTUI_REVIEWER", "PRTUI_REVIEWERS",
-	"PRTUI_FAILING_CHECKS", "PRTUI_UNRESOLVED_COUNT", "PRTUI_WAITING_HOURS",
-	"PRTUI_STATUS", "PRTUI_STACK_POSITION", "PRTUI_BLOCKED_BY",
-	"PRTUI_CONFIG_DIR",
+	"PR_MANAGER_EVENT", "PR_MANAGER_PR_URL", "PR_MANAGER_PR_NUMBER", "PR_MANAGER_TITLE",
+	"PR_MANAGER_REPO", "PR_MANAGER_FEATURE", "PR_MANAGER_REVIEWER", "PR_MANAGER_REVIEWERS",
+	"PR_MANAGER_FAILING_CHECKS", "PR_MANAGER_UNRESOLVED_COUNT", "PR_MANAGER_WAITING_HOURS",
+	"PR_MANAGER_STATUS", "PR_MANAGER_STACK_POSITION", "PR_MANAGER_BLOCKED_BY",
+	"PR_MANAGER_CONFIG_DIR",
 }
 
 // KnownEvents are the daemon-detected events of SPEC section 7.2.
@@ -65,11 +65,11 @@ type CommandProblem struct {
 // keybinding command. It reports, per problem found:
 //   - a {{placeholder}} encountered while single- or double-quoted
 //     (anywhere in the quoted span, not just adjacent to the quote char),
-//   - an unknown {{placeholder}} or unknown $PRTUI_* env var where the
+//   - an unknown {{placeholder}} or unknown $PR_MANAGER_* env var where the
 //     shell would expand it (unquoted or double-quoted context),
 //   - an unterminated placeholder or quote.
 //
-// Bare {{placeholders}} and env vars such as "$PRTUI_TITLE" inside double
+// Bare {{placeholders}} and env vars such as "$PR_MANAGER_TITLE" inside double
 // quotes are accepted. Backslash escapes the next character in unquoted
 // and double-quoted states and is literal in single-quoted state.
 func ScanCommand(command string) []CommandProblem {
@@ -97,7 +97,7 @@ func ScanCommand(command string) []CommandProblem {
 				problems = append(problems, CommandProblem{
 					Token:   token,
 					Offset:  i,
-					Message: fmt.Sprintf("placeholder %s must not be quoted (in %s quotes) in command %q; use it bare or use the matching $PRTUI_* environment variable inside quotes", token, quoteName(state), command),
+					Message: fmt.Sprintf("placeholder %s must not be quoted (in %s quotes) in command %q; use it bare or use the matching $PR_MANAGER_* environment variable inside quotes", token, quoteName(state), command),
 				})
 			case inner == "":
 				problems = append(problems, CommandProblem{
@@ -118,7 +118,7 @@ func ScanCommand(command string) []CommandProblem {
 
 		// Env vars expand in unquoted and double-quoted contexts only.
 		if command[i] == '$' && state != quoteSingle {
-			if name, length, isPRTUI := parsePRTUIEnvVar(command[i:]); isPRTUI {
+			if name, length, isPRManager := parsePRManagerEnvVar(command[i:]); isPRManager {
 				if !knownEnvVars[name] {
 					problems = append(problems, CommandProblem{
 						Token:   command[i : i+length],
@@ -194,18 +194,18 @@ func knownPlaceholderTokens() []string {
 	return tokens
 }
 
-// parsePRTUIEnvVar parses $PRTUI_NAME or ${PRTUI_NAME} at the start of s.
+// parsePRManagerEnvVar parses $PR_MANAGER_NAME or ${PR_MANAGER_NAME} at the start of s.
 // It reports false for any other $ construct ($HOME, $$, $1, ...), which
 // this validator does not police.
-func parsePRTUIEnvVar(s string) (name string, length int, ok bool) {
-	if strings.HasPrefix(s, "${PRTUI_") {
+func parsePRManagerEnvVar(s string) (name string, length int, ok bool) {
+	if strings.HasPrefix(s, "${PR_MANAGER_") {
 		end := strings.IndexByte(s, '}')
 		if end < 0 {
 			return "", 0, false
 		}
 		return s[2:end], end + 1, true
 	}
-	if !strings.HasPrefix(s, "$PRTUI_") {
+	if !strings.HasPrefix(s, "$PR_MANAGER_") {
 		return "", 0, false
 	}
 	end := 1

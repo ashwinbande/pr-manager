@@ -9,7 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"prtui/internal/store"
+	"pr-manager/internal/store"
 )
 
 // PR operations (SPEC sections 4.2, 10.2, 10.3, 10.6; Task 6).
@@ -97,7 +97,7 @@ func matchesToError(raw string, matches []prMatch, knownRepo string, tr store.Tr
 		} else {
 			msg += "; no PRs are tracked yet"
 		}
-		return ResolvedPR{}, usageError("pr_not_found", msg, "Track it first with 'prtui pr add <url> --feature <name>' or check 'prtui feature list'")
+		return ResolvedPR{}, usageError("pr_not_found", msg, "Track it first with 'pr-manager pr add <url> --feature <name>' or check 'pr-manager feature list'")
 	default:
 		parts := make([]string, 0, len(matches))
 		for _, m := range matches {
@@ -244,7 +244,7 @@ func (s *Service) AddPRs(featureName string, rawURLs []string) (AddPRResult, err
 	if target.Archived {
 		return AddPRResult{}, usageError("feature_archived",
 			fmt.Sprintf("feature %q is archived", featureName),
-			fmt.Sprintf("Unarchive it with 'prtui feature unarchive \"%s\"' before adding PRs", featureName))
+			fmt.Sprintf("Unarchive it with 'pr-manager feature unarchive \"%s\"' before adding PRs", featureName))
 	}
 	canonicals, repos, err := validateAddURLs(tr, rawURLs)
 	if err != nil {
@@ -268,7 +268,7 @@ func (s *Service) AddPRs(featureName string, rawURLs []string) (AddPRResult, err
 			return featureNotFoundError(featureName, fresh)
 		}
 		if ft.Archived {
-			return usageError("feature_archived", fmt.Sprintf("feature %q is archived", featureName), fmt.Sprintf("Unarchive it with 'prtui feature unarchive \"%s\"'", featureName))
+			return usageError("feature_archived", fmt.Sprintf("feature %q is archived", featureName), fmt.Sprintf("Unarchive it with 'pr-manager feature unarchive \"%s\"'", featureName))
 		}
 		if _, _, verr := validateAddURLs(fresh, canonicals); verr != nil {
 			return verr
@@ -386,7 +386,7 @@ func (s *Service) MovePR(ref PRRef, destFeature string) (MovePRResult, error) {
 	if dest.Archived {
 		return MovePRResult{}, usageError("feature_archived",
 			fmt.Sprintf("destination feature %q is archived", destFeature),
-			fmt.Sprintf("Unarchive it with 'prtui feature unarchive \"%s\"' first", destFeature))
+			fmt.Sprintf("Unarchive it with 'pr-manager feature unarchive \"%s\"' first", destFeature))
 	}
 	if destFeature == resolved.Feature {
 		return MovePRResult{PR: resolved.PR, FromFeature: resolved.Feature, ToFeature: destFeature, Noop: true}, nil
@@ -404,7 +404,7 @@ func (s *Service) MovePR(ref PRRef, destFeature string) (MovePRResult, error) {
 		sourceNode := findFeatureNode(seq, source)
 		destNode := findFeatureNode(seq, destFeature)
 		if sourceNode == nil || destNode == nil {
-			return usageError("feature_not_found", "source or destination feature no longer exists (hand edit?)", "Nothing was written; re-check 'prtui feature list'")
+			return usageError("feature_not_found", "source or destination feature no longer exists (hand edit?)", "Nothing was written; re-check 'pr-manager feature list'")
 		}
 		_, prNode, err := findPRNode(doc, resolved.PR.URL)
 		if err != nil {

@@ -5,12 +5,12 @@ import (
 	"os"
 	"time"
 
-	"prtui/internal/config"
-	"prtui/internal/daemon"
-	"prtui/internal/engine"
-	"prtui/internal/hooks"
-	"prtui/internal/poll"
-	"prtui/internal/store"
+	"pr-manager/internal/config"
+	"pr-manager/internal/daemon"
+	"pr-manager/internal/engine"
+	"pr-manager/internal/hooks"
+	"pr-manager/internal/poll"
+	"pr-manager/internal/store"
 )
 
 // TUI read/execute operations (SPEC sections 6, 8.5, 9.3-9.4; Task 13):
@@ -47,7 +47,7 @@ func (s *Service) LoadKeybindings() (map[string]string, error) {
 
 // RunKeybinding executes one owner keybinding command exactly like a
 // hook command (SPEC sections 8.2-8.3, 9.4): {{placeholder}} rendering
-// from ectx, PRTUI_* environment, hook_defaults timeout,
+// from ectx, PR_MANAGER_* environment, hook_defaults timeout,
 // `sh -c` in the config dir, and an actions.log record with
 // via=keybinding (hooks.ViaKeybinding). ectx.ConfigDir is filled from
 // the store when empty. A render failure executes nothing and writes
@@ -81,7 +81,7 @@ func (s *Service) RunKeybinding(ctx context.Context, command string, ectx engine
 // ActionLogTail returns the last n actions.log entries for prURL (all
 // entries when prURL is "") in chronological order, via the hooks
 // reverse-chunked tail (SPEC section 8.5). A missing log reads empty.
-// This backs the TUI `L` pane (`prtui hooks log` parity, SPEC 10.4).
+// This backs the TUI `L` pane (`pr-manager hooks log` parity, SPEC 10.4).
 func (s *Service) ActionLogTail(prURL string, n int) ([]hooks.LogEntry, error) {
 	if err := s.requireStore(); err != nil {
 		return nil, err
@@ -92,7 +92,7 @@ func (s *Service) ActionLogTail(prURL string, n int) ([]hooks.LogEntry, error) {
 // DaemonStatusView is the file-based daemon status the TUI `D` menu
 // displays (SPEC section 6; Task 13). It is deliberately read-only and
 // launchctl-free: Loaded (the live launchd question) is a CLI
-// `prtui daemon status` concern; the TUI shows the plist's presence
+// `pr-manager daemon status` concern; the TUI shows the plist's presence
 // (Installed), the pidfile PID and its liveness, and the last-poll
 // facts from state.yaml, plus CLI hints. Nothing here installs,
 // uninstalls or restarts anything.

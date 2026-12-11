@@ -7,7 +7,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
-	"prtui/internal/core"
+	"pr-manager/internal/core"
 )
 
 // Row kinds in the flattened, selectable tree (SPEC 9.1). Only

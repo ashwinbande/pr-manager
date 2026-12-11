@@ -5,14 +5,14 @@ import (
 	"strings"
 	"time"
 
-	"prtui/internal/engine"
+	"pr-manager/internal/engine"
 )
 
 // Hook test context (SPEC section 8.4; Task 9): builds the
 // engine.EventContext a hook command would fire with for one tracked
 // PR, from the PR's current snapshot (state.yaml) + tracking entry
 // via the same join/derivation `pr show` uses (ShowPR). This is the
-// context `prtui hooks test` renders with; the daemon path gets its
+// context `pr-manager hooks test` renders with; the daemon path gets its
 // contexts from engine.Detect during PollOnce instead, and both fill
 // ConfigDir from the store dir.
 

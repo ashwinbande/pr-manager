@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"prtui/internal/engine"
-	"prtui/internal/github"
-	"prtui/internal/poll"
-	"prtui/internal/store"
+	"pr-manager/internal/engine"
+	"pr-manager/internal/github"
+	"pr-manager/internal/poll"
+	"pr-manager/internal/store"
 )
 
 // Task 8 poll-integration tests: PollOnce runs engine detection for

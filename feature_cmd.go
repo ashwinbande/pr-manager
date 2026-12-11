@@ -3,14 +3,14 @@ package main
 import (
 	"fmt"
 
-	"prtui/internal/core"
+	"pr-manager/internal/core"
 )
 
-// `prtui feature ...` (SPEC sections 4.2, 10.2; Task 6). Thin CLI
+// `pr-manager feature ...` (SPEC sections 4.2, 10.2; Task 6). Thin CLI
 // adapter over internal/core: parsing, confirm prompt for archive,
 // envelope/text rendering.
 
-const featureUsage = `Usage: prtui feature <create|list|show|archive|unarchive> [options]
+const featureUsage = `Usage: pr-manager feature <create|list|show|archive|unarchive> [options]
 
 Commands:
   create <name> [--add <url> ...]   Create a feature, optionally with PR URLs (atomic)
@@ -24,7 +24,7 @@ Global flags: --config-dir <path>, --json, --yes
 
 func (c *cli) cmdFeature(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "prtui feature: missing subcommand (create, list, show, archive, unarchive)", "Run 'prtui feature --help' for usage")
+		return c.fail("usage_error", "pr-manager feature: missing subcommand (create, list, show, archive, unarchive)", "Run 'pr-manager feature --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -41,21 +41,21 @@ func (c *cli) cmdFeature(args []string) int {
 	case "unarchive":
 		return c.cmdFeatureUnarchive(args[1:])
 	default:
-		return c.fail("usage_error", fmt.Sprintf("prtui feature: unknown subcommand %q", args[0]), "Run 'prtui feature --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager feature: unknown subcommand %q", args[0]), "Run 'pr-manager feature --help' for usage")
 	}
 }
 
 func (c *cli) cmdFeatureCreate(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui feature create <name> [--add <url> ...] [--config-dir <path>] [--json]\n\nCreate a feature. --add takes one or more PR URLs (repeatable) and is atomic: all validate or none is added.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager feature create <name> [--add <url> ...] [--config-dir <path>] [--json]\n\nCreate a feature. --add takes one or more PR URLs (repeatable) and is atomic: all validate or none is added.\n")
 		return 0
 	}
 	positional, values, err := parseCmdFlags(args, map[string]bool{"add": true}, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui feature create: %v", err), "Run 'prtui feature create --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager feature create: %v", err), "Run 'pr-manager feature create --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "prtui feature create: exactly one feature name is required (quote names with spaces)", "Run 'prtui feature create --help' for usage")
+		return c.fail("usage_error", "pr-manager feature create: exactly one feature name is required (quote names with spaces)", "Run 'pr-manager feature create --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {
@@ -79,16 +79,16 @@ type featureListData struct {
 
 func (c *cli) cmdFeatureList(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui feature list [--archived] [--config-dir <path>] [--json]\n\nList features. Archived features are hidden unless --archived is passed, which lists only archived features.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager feature list [--archived] [--config-dir <path>] [--json]\n\nList features. Archived features are hidden unless --archived is passed, which lists only archived features.\n")
 		return 0
 	}
 	archivedOnly := false
 	positional, _, err := parseCmdFlags(args, map[string]bool{}, map[string]*bool{"archived": &archivedOnly})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui feature list: %v", err), "Run 'prtui feature list --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager feature list: %v", err), "Run 'pr-manager feature list --help' for usage")
 	}
 	if len(positional) > 0 {
-		return c.fail("usage_error", fmt.Sprintf("prtui feature list: unexpected argument %q", positional[0]), "Run 'prtui feature list --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager feature list: unexpected argument %q", positional[0]), "Run 'pr-manager feature list --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {
@@ -125,15 +125,15 @@ func (c *cli) cmdFeatureList(args []string) int {
 
 func (c *cli) cmdFeatureShow(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui feature show <name> [--config-dir <path>] [--json]\n\nShow a feature and its tracked PRs.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager feature show <name> [--config-dir <path>] [--json]\n\nShow a feature and its tracked PRs.\n")
 		return 0
 	}
 	positional, _, err := parseCmdFlags(args, map[string]bool{}, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui feature show: %v", err), "Run 'prtui feature show --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager feature show: %v", err), "Run 'pr-manager feature show --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "prtui feature show: exactly one feature name is required", "Run 'prtui feature show --help' for usage")
+		return c.fail("usage_error", "pr-manager feature show: exactly one feature name is required", "Run 'pr-manager feature show --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {
@@ -162,15 +162,15 @@ func (c *cli) cmdFeatureShow(args []string) int {
 
 func (c *cli) cmdFeatureArchive(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui feature archive <name> [--yes] [--config-dir <path>] [--json]\n\nArchive a feature (confirm-gated: non-interactive runs require --yes).\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager feature archive <name> [--yes] [--config-dir <path>] [--json]\n\nArchive a feature (confirm-gated: non-interactive runs require --yes).\n")
 		return 0
 	}
 	positional, _, err := parseCmdFlags(args, map[string]bool{}, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui feature archive: %v", err), "Run 'prtui feature archive --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager feature archive: %v", err), "Run 'pr-manager feature archive --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "prtui feature archive: exactly one feature name is required", "Run 'prtui feature archive --help' for usage")
+		return c.fail("usage_error", "pr-manager feature archive: exactly one feature name is required", "Run 'pr-manager feature archive --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {
@@ -200,15 +200,15 @@ func (c *cli) cmdFeatureArchive(args []string) int {
 
 func (c *cli) cmdFeatureUnarchive(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui feature unarchive <name> [--config-dir <path>] [--json]\n\nUnarchive a feature.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager feature unarchive <name> [--config-dir <path>] [--json]\n\nUnarchive a feature.\n")
 		return 0
 	}
 	positional, _, err := parseCmdFlags(args, map[string]bool{}, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui feature unarchive: %v", err), "Run 'prtui feature unarchive --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager feature unarchive: %v", err), "Run 'pr-manager feature unarchive --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "prtui feature unarchive: exactly one feature name is required", "Run 'prtui feature unarchive --help' for usage")
+		return c.fail("usage_error", "pr-manager feature unarchive: exactly one feature name is required", "Run 'pr-manager feature unarchive --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {

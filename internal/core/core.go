@@ -33,7 +33,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"prtui/internal/store"
+	"pr-manager/internal/store"
 )
 
 // Error is a user-facing core failure carrying the SPEC section 10.5
@@ -399,7 +399,7 @@ func featureNotFoundError(name string, tr store.Tracking) *Error {
 	} else {
 		msg += "; no features are tracked yet"
 	}
-	return usageError("feature_not_found", msg, "Create it with 'prtui feature create <name>' or pick a name from 'prtui feature list'")
+	return usageError("feature_not_found", msg, "Create it with 'pr-manager feature create <name>' or pick a name from 'pr-manager feature list'")
 }
 
 // findOwnerFeature returns the name of the feature tracking url
@@ -441,7 +441,7 @@ func validateAddURLs(tr store.Tracking, rawURLs []string) (canonicals []string, 
 		if owner := findOwnerFeature(tr, canonical); owner != "" {
 			return nil, nil, usageError("duplicate_pr_url",
 				fmt.Sprintf("PR URL %s is already tracked in feature %q", canonical, owner),
-				"A PR lives in exactly one feature; untrack it there or move it with 'prtui pr move-feature'")
+				"A PR lives in exactly one feature; untrack it there or move it with 'pr-manager pr move-feature'")
 		}
 		canonicals = append(canonicals, canonical)
 		repos = append(repos, repo)

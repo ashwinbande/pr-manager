@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"prtui/internal/daemon"
-	"prtui/internal/store"
+	"pr-manager/internal/daemon"
+	"pr-manager/internal/store"
 )
 
 // Task 10 CLI tests for `daemon install/uninstall/restart/status`
@@ -63,7 +63,7 @@ func runDaemonCLI(dir string, fake *fakeCLIKendctl, jsonMode bool, args ...strin
 		stdin:        strings.NewReader(""),
 		daemonRunner: fake.run,
 		daemonUID:    501,
-		daemonBinary: "/tmp/prtui-under-test",
+		daemonBinary: "/tmp/pr-manager-under-test",
 	}
 	code := c.cmdDaemon(args)
 	return code, stdout.String(), stderr.String()
@@ -83,7 +83,7 @@ func TestDaemonInstallStatusRestartUninstallCLI(t *testing.T) {
 	}
 	env := decodeJSONEnvelope(t, stdout)
 	data := dataMap(t, env)
-	plistPath := filepath.Join(home, "Library", "LaunchAgents", "com.prtui.daemon.plist")
+	plistPath := filepath.Join(home, "Library", "LaunchAgents", "com.pr-manager.daemon.plist")
 	if data["plist_path"] != plistPath || data["loaded"] != true {
 		t.Errorf("install data = %v, want plist %s loaded", data, plistPath)
 	}
@@ -94,7 +94,7 @@ func TestDaemonInstallStatusRestartUninstallCLI(t *testing.T) {
 	if err != nil || !present {
 		t.Fatalf("installed plist present=%v err=%v", present, err)
 	}
-	wantArgs := "/tmp/prtui-under-test daemon run --config-dir " + dir
+	wantArgs := "/tmp/pr-manager-under-test daemon run --config-dir " + dir
 	if strings.Join(info.ProgramArguments, " ") != wantArgs {
 		t.Errorf("plist args = %v, want %q", info.ProgramArguments, wantArgs)
 	}
@@ -136,7 +136,7 @@ func TestDaemonInstallStatusRestartUninstallCLI(t *testing.T) {
 	// Restart succeeds while loaded; uninstall removes the plist;
 	// restart afterwards fails clearly (exit 2, install hint).
 	code, stdout, _ = runDaemonCLI(dir, fake, false, "restart")
-	if code != 0 || !strings.Contains(stdout, "restarted com.prtui.daemon") {
+	if code != 0 || !strings.Contains(stdout, "restarted com.pr-manager.daemon") {
 		t.Errorf("restart exit=%d stdout=%q, want restarted line", code, stdout)
 	}
 	code, stdout, stderr = runDaemonCLI(dir, fake, true, "uninstall")

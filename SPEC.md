@@ -1,8 +1,10 @@
-# SPEC: prtui — Personal PR Tracker TUI/CLI
+# SPEC: pr-manager — Personal PR Tracker TUI/CLI
+
+> **Rename amendment (2026-12-11, Task 15):** the tool formerly named `prtui` is renamed to `pr-manager` throughout (binary, Go module, repo `~/PycharmProjects/pr-manager`, config dir `~/.config/pr-manager`, launchd label `com.pr-manager.daemon`, env prefix `PR_MANAGER_`); SPEC v1.2 behaviour is otherwise unchanged, and `pr-manager completion <bash|zsh|fish>` is added.
 
 - **Version:** 1.2 (2026-12-11; v1.1 incorporated external review #1 — hook quoting, launchd PATH, GraphQL union/pagination, status/reminder/dedup/file-safety; v1.2 incorporates review #2 — vacuous-truth CR bypass, baseRefOid/StatusContext schema fixes, quote-state validation, CI-none event, log lock, key casing, SIGUSR1 async criterion)
 - **Status:** Owner-confirmed intent. Pending external review for suggestions before build.
-- **Working name:** `prtui` (rename freely; spec uses it throughout)
+- **Working name:** `pr-manager` (rename freely; spec uses it throughout)
 - **Owner/user:** Single user, single Mac. Local files only. No server, no sync, no multi-user.
 
 ---
@@ -53,11 +55,11 @@ Replace a browser tab-group used as a PR to-do list (~55 open PRs across 6 repos
 
 ```
                 ┌────────────────────────────────────────────┐
-                │              prtui binary (Go)             │
+                │              pr-manager binary (Go)             │
                 │                                            │
-  prtui (TUI) ──┤  ┌─────────┐   ┌──────────────────────┐    │
-  prtui <cmd> ──┼─►│  core   │──►│ yaml store (files)   │    │
-  prtui daemon ─┤  │ commands│   │ config/tracking/     │    │
+  pr-manager (TUI) ──┤  ┌─────────┐   ┌──────────────────────┐    │
+  pr-manager <cmd> ──┼─►│  core   │──►│ yaml store (files)   │    │
+  pr-manager daemon ─┤  │ commands│   │ config/tracking/     │    │
                 │  └────┬────┘   │ state / actions.log  │    │
                 │       │        └──────────────────────┘    │
                 │  ┌────▼──────────────────────────────┐    │
@@ -70,7 +72,7 @@ Replace a browser tab-group used as a PR to-do list (~55 open PRs across 6 repos
 
 - **One Go binary**, three entry modes: TUI (BubbleTea), CLI commands, `daemon` loop. No other processes are spawned permanently; `gh` and hook commands are short-lived children.
 - **Core layer rule:** every mutating/reading operation is a core function. TUI keypresses and CLI commands are two thin adapters over it. *Parity is enforced by construction (§10.1), not by discipline.*
-- **Daemon** (`prtui daemon run`, installed via launchd, §6) is the only writer of `state.yaml` and the only executor of event hooks. The TUI and CLI read state; CLI/TUI writes go to `tracking.yaml` (owner data). Hook commands fired from manual CLI actions do not exist — hooks fire only on daemon-detected events (`hooks test --execute` excepted).
+- **Daemon** (`pr-manager daemon run`, installed via launchd, §6) is the only writer of `state.yaml` and the only executor of event hooks. The TUI and CLI read state; CLI/TUI writes go to `tracking.yaml` (owner data). Hook commands fired from manual CLI actions do not exist — hooks fire only on daemon-detected events (`hooks test --execute` excepted).
 - **No SQLite, no server.** §4 defines the file layout. The earlier SQLite plan was rejected by the owner in favour of human-editable YAML everywhere.
 - **Post-write freshness:** after any successful GitHub write (approve/comment/merge/re-request, §11), the writer best-effort sends `SIGUSR1` to the daemon PID recorded in `<config-dir>/daemon.pid` (§6), triggering an immediate poll+state rewrite so TUI/CLI don't show pre-write status for up to a poll interval. Signal failure is silently ignored (daemon may be absent); single-writer ownership of `state.yaml` is preserved because only the daemon ever writes it.
 
@@ -93,7 +95,7 @@ Build order: `store` → `github` → `engine` → `hooks` → `core`/`cli` → 
 
 ## 4. Files and configuration
 
-All under one config dir (default `~/.config/prtui/`, overridable with `--config-dir` or `PRTUI_CONFIG_DIR`):
+All under one config dir (default `~/.config/pr-manager/`, overridable with `--config-dir` or `PR_MANAGER_CONFIG_DIR`):
 
 | File | Written by | Human-editable | Contents |
 |---|---|---|---|
@@ -137,7 +139,7 @@ hook_defaults:
 
 hooks:                           # event -> ordered list of commands (§8). Ships empty.
   # review_approved:
-  #   - command: "terminal-notifier -title \"$PRTUI_PR_NUMBER approved\" -open $PRTUI_PR_URL"
+  #   - command: "terminal-notifier -title \"$PR_MANAGER_PR_NUMBER approved\" -open $PR_MANAGER_PR_URL"
 
 keybindings:                     # extra owner keys -> shell command, same context as hooks (§9.4)
   # G: "open -a Slack && echo watching {{pr_url}}"
@@ -213,21 +215,21 @@ prs:
   - **Approved:** `reviewDecision == APPROVED` (GitHub's own rollup), used as-is.
   - **Unresolved threads:** count of `reviewThreads` with `isResolved == false`.
   - **Conflicting:** `mergeable == CONFLICTING`. (`UNKNOWN` mergeable = treat as pending, recheck next poll.)
-- `gh` failure handling: record `poll_error` in `state.yaml` (with timestamp), keep serving last snapshot, double the poll interval per consecutive failure up to 15 min, reset on success. The tool must never crash because `gh` is missing/broken; `prtui doctor` (§10) diagnoses it.
+- `gh` failure handling: record `poll_error` in `state.yaml` (with timestamp), keep serving last snapshot, double the poll interval per consecutive failure up to 15 min, reset on success. The tool must never crash because `gh` is missing/broken; `pr-manager doctor` (§10) diagnoses it.
 
 ---
 
 ## 6. Daemon
 
-- `prtui daemon run` — foreground poll loop (used by launchd and by hand). On startup it writes `<config-dir>/daemon.pid`; removes it on clean exit. A second `daemon run` while the recorded PID is alive exits with a clear error naming the holder PID (single-instance).
-- Signal handling: `SIGTERM`/`SIGINT` — finish current poll write atomically, exit 0. `SIGUSR1` — trigger an immediate poll now (queued if a poll is already running; never concurrent with itself). The triggering writer does **not** wait: the poll is asynchronous, so a script doing `prtui pr approve … && prtui pr show` may still read pre-poll state — callers needing freshness must poll `pr show` until `generated_at` advances past their write (timeout caller-side). CLI/TUI GitHub writes send `SIGUSR1` best-effort (§3).
-- `prtui daemon install` — writes `~/Library/LaunchAgents/com.prtui.daemon.plist` (`RunAtLoad`, `KeepAlive`, logs to `~/.config/prtui/daemon.log`), loads it via `launchctl bootstrap`. Idempotent; reinstall replaces. **PATH:** launchd agents inherit a minimal `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`) in which `gh`, `terminal-notifier`, and `orca` (typically under `/opt/homebrew/bin` or `/usr/local/bin`) **do not exist** — a daemon installed naively polls nothing forever. `install` therefore captures the *installing shell's* `PATH`, appends the standard fallbacks (`/opt/homebrew/bin`, `/usr/local/bin`) deduplicated, and writes the result as the plist's `EnvironmentVariables.PATH`. An explicit `environment: {PATH: "…"}` block in `config.yaml` overrides the captured value verbatim.
-- `prtui daemon uninstall` — unloads and removes the plist.
-- `prtui daemon status` — launchd loaded?, PID (from `daemon.pid`), plist `PATH`, last poll time, last error, consecutive failures, next poll in. `--json` supported.
-- `prtui daemon restart` — `launchctl kickstart -k`.
+- `pr-manager daemon run` — foreground poll loop (used by launchd and by hand). On startup it writes `<config-dir>/daemon.pid`; removes it on clean exit. A second `daemon run` while the recorded PID is alive exits with a clear error naming the holder PID (single-instance).
+- Signal handling: `SIGTERM`/`SIGINT` — finish current poll write atomically, exit 0. `SIGUSR1` — trigger an immediate poll now (queued if a poll is already running; never concurrent with itself). The triggering writer does **not** wait: the poll is asynchronous, so a script doing `pr-manager pr approve … && pr-manager pr show` may still read pre-poll state — callers needing freshness must poll `pr show` until `generated_at` advances past their write (timeout caller-side). CLI/TUI GitHub writes send `SIGUSR1` best-effort (§3).
+- `pr-manager daemon install` — writes `~/Library/LaunchAgents/com.pr-manager.daemon.plist` (`RunAtLoad`, `KeepAlive`, logs to `~/.config/pr-manager/daemon.log`), loads it via `launchctl bootstrap`. Idempotent; reinstall replaces. **PATH:** launchd agents inherit a minimal `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`) in which `gh`, `terminal-notifier`, and `orca` (typically under `/opt/homebrew/bin` or `/usr/local/bin`) **do not exist** — a daemon installed naively polls nothing forever. `install` therefore captures the *installing shell's* `PATH`, appends the standard fallbacks (`/opt/homebrew/bin`, `/usr/local/bin`) deduplicated, and writes the result as the plist's `EnvironmentVariables.PATH`. An explicit `environment: {PATH: "…"}` block in `config.yaml` overrides the captured value verbatim.
+- `pr-manager daemon uninstall` — unloads and removes the plist.
+- `pr-manager daemon status` — launchd loaded?, PID (from `daemon.pid`), plist `PATH`, last poll time, last error, consecutive failures, next poll in. `--json` supported.
+- `pr-manager daemon restart` — `launchctl kickstart -k`.
 - **Log rotation:** at startup, if `daemon.log` exceeds 10 MB it is renamed to `daemon.log.1` (older generations shifted/deleted, max 3 kept) before opening the new one. launchd itself never rotates; startup-time rotation bounds growth without in-flight file surgery.
-- `prtui doctor` (§10.2) verifies the **launchd environment**, not just the interactive shell: it reads the installed plist's `EnvironmentVariables.PATH` and checks that the directory containing the `gh` resolved from the *current* shell's PATH is present in it; absence is a doctor failure naming the fix (`prtui daemon install` again).
-- The TUI does **not** require the daemon: with no daemon, `state.yaml` simply goes stale and §9.3 staleness warning applies. `prtui` (TUI) offers `D` key / `daemon install` hint in that case but never auto-installs launchd entries silently.
+- `pr-manager doctor` (§10.2) verifies the **launchd environment**, not just the interactive shell: it reads the installed plist's `EnvironmentVariables.PATH` and checks that the directory containing the `gh` resolved from the *current* shell's PATH is present in it; absence is a doctor failure naming the fix (`pr-manager daemon install` again).
+- The TUI does **not** require the daemon: with no daemon, `state.yaml` simply goes stale and §9.3 staleness warning applies. `pr-manager` (TUI) offers `D` key / `daemon install` hint in that case but never auto-installs launchd entries silently.
 
 ---
 
@@ -298,16 +300,16 @@ The clock is a small explicit lifecycle over `waiting_since` in `state.yaml` —
 ```yaml
 hooks:
   review_changes_requested:
-    - command: "terminal-notifier -title \"$PRTUI_PR_NUMBER changes requested\" -message \"$PRTUI_REVIEWER requested changes on $PRTUI_TITLE\" -open $PRTUI_PR_URL"
-    - command: "\"$PRTUI_CONFIG_DIR/notify.sh\" changes-requested"   # owner's own scripts welcome
+    - command: "terminal-notifier -title \"$PR_MANAGER_PR_NUMBER changes requested\" -message \"$PR_MANAGER_REVIEWER requested changes on $PR_MANAGER_TITLE\" -open $PR_MANAGER_PR_URL"
+    - command: "\"$PR_MANAGER_CONFIG_DIR/notify.sh\" changes-requested"   # owner's own scripts welcome
       timeout_seconds: 60
   reminder_due:
-    - command: "orca slack post '#team' --message \"Friendly ping: $PRTUI_PR_URL waiting on $PRTUI_REVIEWERS for $PRTUI_WAITING_HOURS hours\""
+    - command: "orca slack post '#team' --message \"Friendly ping: $PR_MANAGER_PR_URL waiting on $PR_MANAGER_REVIEWERS for $PR_MANAGER_WAITING_HOURS hours\""
   ci_failed:
-    - command: "terminal-notifier -title \"CI failed $PRTUI_PR_NUMBER\" -message \"$PRTUI_FAILING_CHECKS\""
+    - command: "terminal-notifier -title \"CI failed $PR_MANAGER_PR_NUMBER\" -message \"$PR_MANAGER_FAILING_CHECKS\""
 ```
 
-- Shipped `config.yaml` (from `prtui config init`) contains **all hooks commented out** except examples in comments. Default behaviour with zero hooks configured: daemon still detects events, updates state, and logs `event-detected (no hooks configured)` lines — visible in `prtui hooks log`, so behaviour is never mysterious.
+- Shipped `config.yaml` (from `pr-manager config init`) contains **all hooks commented out** except examples in comments. Default behaviour with zero hooks configured: daemon still detects events, updates state, and logs `event-detected (no hooks configured)` lines — visible in `pr-manager hooks log`, so behaviour is never mysterious.
 - Multiple commands per event run sequentially in list order. Each is independent: failure/timeout of one is logged and the next still runs.
 
 ### 8.2 Context: placeholders and environment
@@ -316,11 +318,11 @@ Placeholders (substituted in the command string **only as bare, unquoted tokens*
 
 `{{event}} {{pr_url}} {{pr_number}} {{title}} {{repo}} {{feature}} {{reviewer}}` (actor for review events; empty otherwise) `{{reviewers}}` (comma-joined pending reviewers, users and teams) `{{failing_checks}}` `{{unresolved_count}} {{waiting}}` (whole hours waiting, reminder events) `{{status}}` (derived primary status) `{{stack_position}} {{blocked_by}}` (PR number or empty) `{{config_dir}}`.
 
-**Quoting rule (normative, injection-critical):** a placeholder is replaced by its value wrapped as a single shell-escaped token (`'value'` with embedded `'` escaped as `'\''`). This is only safe if the placeholder stands *bare* in the command (`-open {{pr_url}}`, `--flag={{title}}`, `{{config_dir}}/notify.sh` all work — shell word concatenation handles the quoting). A placeholder **anywhere inside single or double quotes** (`'{{title}}'`, `"{{title}}"`, and equally `"Hello {{title}}"` / `'branch: {{title}}'` — adjacency to the quote char is not the test) is *rejected at config validation*: the escaping would close the owner's quote and re-expose the (possibly text-prefixed) value to command substitution (a title like `x' $(id)` would execute). Validation therefore runs a small shell quote-state scanner over the command (states: unquoted / single-quoted / double-quoted; backslash escapes the next character in unquoted and double-quoted states, is literal in single-quoted state) and errors on any placeholder token encountered while not unquoted. Inside your own quoted strings, use the environment variables instead — `"$PRTUI_TITLE"` inside double quotes is safe because the shell, not string substitution, expands it. `config validate` (§10) and daemon startup both enforce this; the error names the offending command.
+**Quoting rule (normative, injection-critical):** a placeholder is replaced by its value wrapped as a single shell-escaped token (`'value'` with embedded `'` escaped as `'\''`). This is only safe if the placeholder stands *bare* in the command (`-open {{pr_url}}`, `--flag={{title}}`, `{{config_dir}}/notify.sh` all work — shell word concatenation handles the quoting). A placeholder **anywhere inside single or double quotes** (`'{{title}}'`, `"{{title}}"`, and equally `"Hello {{title}}"` / `'branch: {{title}}'` — adjacency to the quote char is not the test) is *rejected at config validation*: the escaping would close the owner's quote and re-expose the (possibly text-prefixed) value to command substitution (a title like `x' $(id)` would execute). Validation therefore runs a small shell quote-state scanner over the command (states: unquoted / single-quoted / double-quoted; backslash escapes the next character in unquoted and double-quoted states, is literal in single-quoted state) and errors on any placeholder token encountered while not unquoted. Inside your own quoted strings, use the environment variables instead — `"$PR_MANAGER_TITLE"` inside double quotes is safe because the shell, not string substitution, expands it. `config validate` (§10) and daemon startup both enforce this; the error names the offending command.
 
-Environment variables mirror placeholders: `PRTUI_EVENT`, `PRTUI_PR_URL`, `PRTUI_PR_NUMBER`, `PRTUI_TITLE`, `PRTUI_REPO`, `PRTUI_FEATURE`, `PRTUI_REVIEWER`, `PRTUI_REVIEWERS`, `PRTUI_FAILING_CHECKS`, `PRTUI_UNRESOLVED_COUNT`, `PRTUI_WAITING_HOURS`, `PRTUI_STATUS`, `PRTUI_STACK_POSITION`, `PRTUI_BLOCKED_BY`, plus `PRTUI_CONFIG_DIR`.
+Environment variables mirror placeholders: `PR_MANAGER_EVENT`, `PR_MANAGER_PR_URL`, `PR_MANAGER_PR_NUMBER`, `PR_MANAGER_TITLE`, `PR_MANAGER_REPO`, `PR_MANAGER_FEATURE`, `PR_MANAGER_REVIEWER`, `PR_MANAGER_REVIEWERS`, `PR_MANAGER_FAILING_CHECKS`, `PR_MANAGER_UNRESOLVED_COUNT`, `PR_MANAGER_WAITING_HOURS`, `PR_MANAGER_STATUS`, `PR_MANAGER_STACK_POSITION`, `PR_MANAGER_BLOCKED_BY`, plus `PR_MANAGER_CONFIG_DIR`.
 
-Unknown placeholder in a command → config validation error at load (`prtui config validate`, and daemon refuses to start), never a silently-broken command at fire time.
+Unknown placeholder in a command → config validation error at load (`pr-manager config validate`, and daemon refuses to start), never a silently-broken command at fire time.
 
 ### 8.3 Execution
 
@@ -330,14 +332,14 @@ Unknown placeholder in a command → config validation error at load (`prtui con
 
 ### 8.4 `hooks test`
 
-`prtui hooks test <event> --pr <PRREF> [--execute]` — builds context from the PR's current snapshot (or, if never polled, an explicitly degraded context with empty GitHub fields listed in output), renders every command for the event, prints them. Without `--execute`: prints only, runs nothing, exit 0. With `--execute`: runs them exactly as the daemon would (logged to `actions.log` with `via: hooks-test`).
+`pr-manager hooks test <event> --pr <PRREF> [--execute]` — builds context from the PR's current snapshot (or, if never polled, an explicitly degraded context with empty GitHub fields listed in output), renders every command for the event, prints them. Without `--execute`: prints only, runs nothing, exit 0. With `--execute`: runs them exactly as the daemon would (logged to `actions.log` with `via: hooks-test`).
 
 ### 8.5 Action log
 
 Append-only JSONL, one object per command execution:
-`{ts, event, pr_url, rendered_command, exit_code, timed_out, duration_ms, stdout_tail, stderr_tail, via}` — tails capped at 4 KiB each. `prtui hooks log [--pr <PRREF>] [--tail N] [--json]` reads it **by reverse-chunked scanning from EOF** (last N matching lines without loading the whole file; no `grep`-subprocess dependency). The log is the audit trail for "what did my automation do at 3am".
+`{ts, event, pr_url, rendered_command, exit_code, timed_out, duration_ms, stdout_tail, stderr_tail, via}` — tails capped at 4 KiB each. `pr-manager hooks log [--pr <PRREF>] [--tail N] [--json]` reads it **by reverse-chunked scanning from EOF** (last N matching lines without loading the whole file; no `grep`-subprocess dependency). The log is the audit trail for "what did my automation do at 3am".
 - **Rotation:** when `actions.log` exceeds 10 MB at append time, it is renamed to `actions.log.1` (shifting `.1→.2→.3`, oldest deleted) and a fresh file started. `hooks log` reads the live file only (rotated files are an owner `cat` away, deliberately out of the command surface).
-- **Locking:** every append **and** rotation is guarded by `actions.log.lock` using the §4 pattern (`O_EXCL`, recorded PID, broken only on dead PID). This covers daemon appends and `prtui hooks test --execute` appends alike — a manual test run can never race a daemon rotation mid-rename.
+- **Locking:** every append **and** rotation is guarded by `actions.log.lock` using the §4 pattern (`O_EXCL`, recorded PID, broken only on dead PID). This covers daemon appends and `pr-manager hooks test --execute` appends alike — a manual test run can never race a daemon rotation mid-rename.
 
 ---
 
@@ -359,7 +361,7 @@ BubbleTea app. Layout: full-height tree (main pane) + optional bottom/right deta
 
 - PR row shows: number, title (truncated to pane width, ellipsis), primary-status badge, CI glyph, stack `k/N` within feature+repo, blocked-by, unresolved count, waiting age (`2d waiting`, only when waiting), snooze/self-reviewed/team-asked glyphs. Colour is redundant encoding only — every state also has a text badge (colour-blind/SSH safe).
 - Feature and repo rows are collapsible; collapse state persists in `ui.yaml` (§4.3) across restarts.
-- Archived features hidden from the default tree. View/unarchive via CLI (`prtui feature list --archived`, `prtui feature unarchive <name>`) or by hand-editing `tracking.yaml: archived: false`. (A TUI toggle for archived visibility is deferred — §18.) Done features auto-collapse on becoming Done (once; user can re-expand, and that choice then persists in `ui.yaml`'s collapsed list).
+- Archived features hidden from the default tree. View/unarchive via CLI (`pr-manager feature list --archived`, `pr-manager feature unarchive <name>`) or by hand-editing `tracking.yaml: archived: false`. (A TUI toggle for archived visibility is deferred — §18.) Done features auto-collapse on becoming Done (once; user can re-expand, and that choice then persists in `ui.yaml`'s collapsed list).
 
 ### 9.2 Keymap (v1 defaults; `?` shows this table in-app)
 
@@ -367,25 +369,25 @@ BubbleTea app. Layout: full-height tree (main pane) + optional bottom/right deta
 |---|---|---|
 | `j/k` ↑/↓ | Move selection | — (navigation only) |
 | `h/l`, `Enter`, `Space` | Collapse / expand | — (view state) |
-| `o` | Open PR in browser | `prtui pr open` |
-| `v` | Toggle detail pane | `prtui pr show` |
-| `d` | Toggle diff pane (`gh pr diff`, read-only, scrollable, `r` refreshes) | `prtui pr diff` |
-| `r` | Re-request review from previous reviewers (§12) | `prtui pr re-request` |
-| `a` | Approve (opens composer, prefilled empty; submit = approve with optional comment) | `prtui pr approve` |
-| `c` | Comment (composer → PR comment) | `prtui pr comment` |
-| `m` | Merge (confirm modal, §12) | `prtui pr merge` |
-| `S` / `Shift+S` | Toggle self-reviewed / unset | `prtui pr mark self-reviewed [--unset]` |
-| `T` | Mark team-asked now (resets reminder clock; timestamp shown) | `prtui pr mark team-asked` |
-| `z` | Snooze menu (1h / 1d / 1w / custom days; when snoozed, menu also offers **Unsnooze**) | `prtui pr snooze` / `pr unsnooze` |
-| `n` | New feature: prompt name, then multi-line URL paste (blank line ends) | `prtui feature create` + `prtui pr add` |
-| `p` | Add PR URL(s) to selected feature (same multi-line prompt) | `prtui pr add` |
-| `f` | File selected PR into another feature (list picker; semantics §4.2) | `prtui pr move-feature` |
-| `x` | Untrack PR (confirm; GitHub untouched) | `prtui pr untrack` |
-| `A` | Archive/unarchive selected feature (confirm) | `prtui feature archive/unarchive` |
-| `[/]` | Move stack position up/down (renumbers, §4.2) | `prtui pr stack <PRREF> <position>` |
-| `D` | Daemon menu (status; install hint if absent) | `prtui daemon …` |
-| `L` | Action log pane (tail of `actions.log` for selected PR) | `prtui hooks log` |
-| `?` | Help overlay | `prtui --help` |
+| `o` | Open PR in browser | `pr-manager pr open` |
+| `v` | Toggle detail pane | `pr-manager pr show` |
+| `d` | Toggle diff pane (`gh pr diff`, read-only, scrollable, `r` refreshes) | `pr-manager pr diff` |
+| `r` | Re-request review from previous reviewers (§12) | `pr-manager pr re-request` |
+| `a` | Approve (opens composer, prefilled empty; submit = approve with optional comment) | `pr-manager pr approve` |
+| `c` | Comment (composer → PR comment) | `pr-manager pr comment` |
+| `m` | Merge (confirm modal, §12) | `pr-manager pr merge` |
+| `S` / `Shift+S` | Toggle self-reviewed / unset | `pr-manager pr mark self-reviewed [--unset]` |
+| `T` | Mark team-asked now (resets reminder clock; timestamp shown) | `pr-manager pr mark team-asked` |
+| `z` | Snooze menu (1h / 1d / 1w / custom days; when snoozed, menu also offers **Unsnooze**) | `pr-manager pr snooze` / `pr unsnooze` |
+| `n` | New feature: prompt name, then multi-line URL paste (blank line ends) | `pr-manager feature create` + `pr-manager pr add` |
+| `p` | Add PR URL(s) to selected feature (same multi-line prompt) | `pr-manager pr add` |
+| `f` | File selected PR into another feature (list picker; semantics §4.2) | `pr-manager pr move-feature` |
+| `x` | Untrack PR (confirm; GitHub untouched) | `pr-manager pr untrack` |
+| `A` | Archive/unarchive selected feature (confirm) | `pr-manager feature archive/unarchive` |
+| `[/]` | Move stack position up/down (renumbers, §4.2) | `pr-manager pr stack <PRREF> <position>` |
+| `D` | Daemon menu (status; install hint if absent) | `pr-manager daemon …` |
+| `L` | Action log pane (tail of `actions.log` for selected PR) | `pr-manager hooks log` |
+| `?` | Help overlay | `pr-manager --help` |
 | `q` | Quit | — |
 
 ### 9.3 Freshness and failure display
@@ -395,7 +397,7 @@ BubbleTea app. Layout: full-height tree (main pane) + optional bottom/right deta
 
 ### 9.4 Custom keybindings
 
-Config `keybindings:` maps a key to a shell command, executed exactly like a hook command (§8.3 rules, context = selected PR; on a feature/repo row, PR context fields are empty and `PRTUI_FEATURE` is set when a feature is known). **Valid key strings:** a single printable ASCII character (case-sensitive — `S` ≠ `s`), `f1`–`f12`, or `ctrl+<lowercase letter>` — BubbleTea `KeyMsg.String()` spellings, which are lowercase (`f1`, not `F1`; `ctrl+x`, not `ctrl+X`). Config values are **normalised at load** by lowercasing the named-key forms (`F5`→`f5`, `ctrl+X`→`ctrl+x`) before validation/storage, so config, validation, and runtime matching can never disagree on casing; single printable characters are not case-folded. **Reserved (rejected at validation):** every built-in in §9.2 (`j k h l q ? o v d r a c m S T z n p f x A [ ] D L`, arrows, `enter`, `space`, `esc`) plus `ctrl+s` (composer submit) and `ctrl+c`. Built-in keys cannot be rebound in v1 (remapping built-ins is a v2 candidate); validation collisions are config errors (§10.2 `config validate`).
+Config `keybindings:` maps a key to a shell command, executed exactly like a hook command (§8.3 rules, context = selected PR; on a feature/repo row, PR context fields are empty and `PR_MANAGER_FEATURE` is set when a feature is known). **Valid key strings:** a single printable ASCII character (case-sensitive — `S` ≠ `s`), `f1`–`f12`, or `ctrl+<lowercase letter>` — BubbleTea `KeyMsg.String()` spellings, which are lowercase (`f1`, not `F1`; `ctrl+x`, not `ctrl+X`). Config values are **normalised at load** by lowercasing the named-key forms (`F5`→`f5`, `ctrl+X`→`ctrl+x`) before validation/storage, so config, validation, and runtime matching can never disagree on casing; single printable characters are not case-folded. **Reserved (rejected at validation):** every built-in in §9.2 (`j k h l q ? o v d r a c m S T z n p f x A [ ] D L`, arrows, `enter`, `space`, `esc`) plus `ctrl+s` (composer submit) and `ctrl+c`. Built-in keys cannot be rebound in v1 (remapping built-ins is a v2 candidate); validation collisions are config errors (§10.2 `config validate`).
 
 ### 9.5 Composer and prompts
 
@@ -415,40 +417,42 @@ Every TUI action in §9.2 with a CLI equivalent **must** exist as a command call
 Global flags (all commands): `--json`, `--config-dir <path>`, `--yes` (skip confirmations; required for destructive ops when non-interactive), `--override-stack` (merge only, §12). `--help` on every command.
 
 ```
-prtui version
-prtui doctor [--json]                       # gh present+authed, config valid, daemon status, plist PATH contains gh's dir (§6), stale check
-prtui config init [--force]                 # write starter config.yaml (hooks commented)
-prtui config validate [--strict] [--json]   # YAML keys, placeholders (incl. quoting rule §8.2), keybinding collisions, repo URLs/hosts. Default: unknown keys are warnings (exit 0, listed); --strict makes them exit 2
-prtui config path
+pr-manager version
+pr-manager doctor [--json]                       # gh present+authed, config valid, daemon status, plist PATH contains gh's dir (§6), stale check
+pr-manager config init [--force]                 # write starter config.yaml (hooks commented)
+pr-manager config validate [--strict] [--json]   # YAML keys, placeholders (incl. quoting rule §8.2), keybinding collisions, repo URLs/hosts. Default: unknown keys are warnings (exit 0, listed); --strict makes them exit 2
+pr-manager config path
 
-prtui daemon run | install | uninstall | restart | status [--json]
+pr-manager daemon run | install | uninstall | restart | status [--json]
 
-prtui feature list [--archived] [--json]
-prtui feature create <name> [--add <url> ...] [--json]
-prtui feature show <name> [--json]
-prtui feature archive <name> [--yes] [--json]
-prtui feature unarchive <name> [--json]
+pr-manager feature list [--archived] [--json]
+pr-manager feature create <name> [--add <url> ...] [--json]
+pr-manager feature show <name> [--json]
+pr-manager feature archive <name> [--yes] [--json]
+pr-manager feature unarchive <name> [--json]
 
-prtui pr list [--feature <name>] [--repo <owner/repo>] [--status <s>] [--open-only] [--json]
-prtui pr show <PRREF> [--json]
-prtui pr add <url> ... [--feature <name>] [--json]     # feature required if stdin not a TTY
-prtui pr untrack <PRREF> [--yes] [--json]
-prtui pr move-feature <PRREF> --feature <name> [--json]  # TUI 'f'
-prtui pr stack <PRREF> <position> [--json]
-prtui pr mark self-reviewed <PRREF> [--unset] [--json]
-prtui pr mark team-asked <PRREF> [--json]
-prtui pr snooze <PRREF> (--for <dur> | --until <RFC3339>) [--json]
-prtui pr unsnooze <PRREF> [--json]
-prtui pr open <PRREF>                       # xdg/open browser; exit 0 after spawn
-prtui pr diff <PRREF> [--json]              # text: raw diff; json: {patch, additions, deletions, files}
-prtui pr re-request <PRREF> [--json]        # no --yes: re-requesting review is idempotent and low-risk (§12); the command itself is the confirmation
-prtui pr approve <PRREF> [--body <text> | --body-file <path>] [--json]
-prtui pr comment <PRREF> (--body <text> | --body-file <path>) [--json]
-prtui pr merge <PRREF> [--method merge|squash|rebase] [--delete-branch] [--yes] [--override-stack] [--json]
+pr-manager pr list [--feature <name>] [--repo <owner/repo>] [--status <s>] [--open-only] [--json]
+pr-manager pr show <PRREF> [--json]
+pr-manager pr add <url> ... [--feature <name>] [--json]     # feature required if stdin not a TTY
+pr-manager pr untrack <PRREF> [--yes] [--json]
+pr-manager pr move-feature <PRREF> --feature <name> [--json]  # TUI 'f'
+pr-manager pr stack <PRREF> <position> [--json]
+pr-manager pr mark self-reviewed <PRREF> [--unset] [--json]
+pr-manager pr mark team-asked <PRREF> [--json]
+pr-manager pr snooze <PRREF> (--for <dur> | --until <RFC3339>) [--json]
+pr-manager pr unsnooze <PRREF> [--json]
+pr-manager pr open <PRREF>                       # xdg/open browser; exit 0 after spawn
+pr-manager pr diff <PRREF> [--json]              # text: raw diff; json: {patch, additions, deletions, files}
+pr-manager pr re-request <PRREF> [--json]        # no --yes: re-requesting review is idempotent and low-risk (§12); the command itself is the confirmation
+pr-manager pr approve <PRREF> [--body <text> | --body-file <path>] [--json]
+pr-manager pr comment <PRREF> (--body <text> | --body-file <path>) [--json]
+pr-manager pr merge <PRREF> [--method merge|squash|rebase] [--delete-branch] [--yes] [--override-stack] [--json]
 
-prtui hooks list [--json]                   # configured events + their commands (owner's own config, shown in full)
-prtui hooks test <event> --pr <PRREF> [--execute] [--json]
-prtui hooks log [--pr <PRREF>] [--tail N] [--json]
+pr-manager hooks list [--json]                   # configured events + their commands (owner's own config, shown in full)
+pr-manager hooks test <event> --pr <PRREF> [--execute] [--json]
+pr-manager hooks log [--pr <PRREF>] [--tail N] [--json]
+
+pr-manager completion <bash|zsh|fish>            # static shell completion script (Task 15 rename amendment); unknown shell exits 2
 ```
 
 Notes:
@@ -501,7 +505,7 @@ Composer bodies are written to a `0600` temp file and passed by path; deleted af
 
 Shared by TUI modal and CLI (CLI: preflight runs identically; failures exit 4 with the machine code; modal-only warnings become required flags):
 
-**Hard blocks** (merge refused, `prtui` will not call `gh pr merge`):
+**Hard blocks** (merge refused, `pr-manager` will not call `gh pr merge`):
 - `ci_not_green` — CI failed or pending at merge time (fresh snapshot required: preflight re-fetches this one PR live via `gh` regardless of daemon state, so a stale `state.yaml` can never green-light a merge). Exception: a `require_ci: false` repo (§4.1) with **zero** checks does not trip this block; any check that exists and is failed/pending still does.
 - `conflicting` — mergeable = CONFLICTING live.
 - `unresolved_threads` — unresolved count > 0 live.
@@ -519,8 +523,8 @@ Approve has no preflight blocks (approving is always safe to attempt; gh failure
 
 Hard requirements, verified in acceptance testing (§17) with `/usr/bin/time -l` (peak RSS) on the owner's machine:
 
-- `prtui daemon run` idle (between polls): **peak RSS < 25 MB**.
-- `prtui` TUI idle at a 55-PR tree: **peak RSS < 40 MB**.
+- `pr-manager daemon run` idle (between polls): **peak RSS < 25 MB**.
+- `pr-manager` TUI idle at a 55-PR tree: **peak RSS < 40 MB**.
 - Poll of 55 PRs across 6 repos: ≤ 6 GraphQL requests, completes < 10 s on a healthy network (budget, not a guarantee of GitHub's latency).
 - YAML files re-parsed only on mtime change; state snapshot held in memory as plain structs (no ORM, no embedded DB).
 - Consequence: Go is retained *because* of these budgets. A Python/Textual implementation was considered and rejected on memory grounds; the stack is otherwise not a requirement — any implementation meeting §13 and §16 contracts is acceptable, but v1 is planned in Go for this reason.
@@ -530,7 +534,7 @@ Hard requirements, verified in acceptance testing (§17) with `/usr/bin/time -l`
 ## 14. Security and trust boundaries
 
 - `config.yaml` hook commands and keybindings execute with the owner's privileges, unattended, from the daemon. This is the tool's defining feature and its main risk surface; it is mitigated only by: placeholder shell-escaping (§8.2), bodies-never-interpolated (§11), `0600` temp files, a complete append-only action log (§8.5), and the fact that the config can be written only by someone who already has local file access as the owner.
-- Shipped defaults execute **nothing** external (hooks empty/commented). `prtui config init` prints this explicitly.
+- Shipped defaults execute **nothing** external (hooks empty/commented). `pr-manager config init` prints this explicitly.
 - The tool never accepts PR URLs, titles, or any GitHub-sourced string as a command, path, or shell fragment except through the escaped-placeholder/env channels (§8.2).
 - No telemetry, no crash reporting, no network destination other than `gh`'s own GitHub API traffic and the owner's hook commands.
 - Merge preflight (§12) always re-reads live GitHub state; tracking/state files can never be hand-edited into causing an unsafe merge beyond GitHub's own protections.
@@ -574,7 +578,7 @@ Hard requirements, verified in acceptance testing (§17) with `/usr/bin/time -l`
 7. Memory budgets (§13) measured and recorded on the owner's Mac.
 8. `doctor` clean: gh authed, config validates, daemon loaded, state fresh, and the launchd plist's `PATH` contains `gh`'s directory (§6) — verified by simulating the launchd environment, not the interactive shell's.
 9. No SQLite file, no server process, no token anywhere on disk (only YAML/JSONL/log files in the config dir).
-10. Post-write freshness (asynchronous): after `prtui pr approve` (or TUI `a`), the daemon **begins** polling immediately on `SIGUSR1` — `state.yaml generated_at` advances (or a poll is observably in flight) within seconds, not after a full poll interval. The criterion does **not** assert synchronous completion: `approve && show` in one script may legitimately read pre-poll state (§6), and the test polls `show` with a timeout until `generated_at` passes the write.
+10. Post-write freshness (asynchronous): after `pr-manager pr approve` (or TUI `a`), the daemon **begins** polling immediately on `SIGUSR1` — `state.yaml generated_at` advances (or a poll is observably in flight) within seconds, not after a full poll interval. The criterion does **not** assert synchronous completion: `approve && show` in one script may legitimately read pre-poll state (§6), and the test polls `show` with a timeout until `generated_at` passes the write.
 
 ---
 
@@ -590,9 +594,9 @@ These were decided or consciously deferred during owner grilling; a reviewer may
 - **Cancelled CI = failed** (§5) — retained deliberately: conservative for merge safety, and the `STARTUP_FAILURE`/`STALE` (failed) vs `ACTION_REQUIRED` (pending) mapping keeps non-green conclusions from ever reading as green. Known cost: manually-cancelled workflows on the latest head can fire `ci_failed` hooks.
 - **PR-level `--comment` review semantics** (§11) — retained. Its COMMENTED `latestReviews` side effect is neutralised for derivation by keying effective-changes-requested off `reviewDecision` (§5): a COMMENTED review after CHANGES_REQUESTED does not clear the status.
 - **GitHub Enterprise hosts** — `github.com` only in v1 (§4.1); host-qualified repo names are a schema change, deferred.
-- **Binary name** `prtui` is a placeholder.
+- **Binary name** `pr-manager` is a placeholder.
 - **TUI archived-features toggle** — archived features are CLI/YAML-managed in v1 (§9.1).
 
 ## 19. Schema versioning
 
-`config_version`, `tracking_version`, `state_version`, JSON `schema_version` all start at 1. Rules: readers reject higher major versions with a clear error; within v1, fields are additive-only; unknown YAML keys are a validation **warning** (not silent ignore, not fatal) by default — implemented by walking the `yaml.Node` tree against known schema keys (strict decoding alone is fatal-only) — and a hard error under `prtui config validate --strict` (§10.2), for CI/scripted checks.
+`config_version`, `tracking_version`, `state_version`, JSON `schema_version` all start at 1. Rules: readers reject higher major versions with a clear error; within v1, fields are additive-only; unknown YAML keys are a validation **warning** (not silent ignore, not fatal) by default — implemented by walking the `yaml.Node` tree against known schema keys (strict decoding alone is fatal-only) — and a hard error under `pr-manager config validate --strict` (§10.2), for CI/scripted checks.

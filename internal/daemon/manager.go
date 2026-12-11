@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"prtui/internal/poll"
-	"prtui/internal/store"
+	"pr-manager/internal/poll"
+	"pr-manager/internal/store"
 )
 
 // CommandRunner runs an external command and returns its combined
@@ -39,7 +39,7 @@ type Manager struct {
 	HomeDir string
 	// UID is the gui domain owner; 0 means os.Getuid().
 	UID int
-	// BinaryPath is the absolute prtui binary for ProgramArguments;
+	// BinaryPath is the absolute pr-manager binary for ProgramArguments;
 	// "" means os.Executable() at install time.
 	BinaryPath string
 	// CapturedPATH is the installing shell's PATH (BuildPATH input).
@@ -278,7 +278,7 @@ type RestartResult struct {
 func (m *Manager) Restart() (RestartResult, error) {
 	out, err := m.runner()("launchctl", "kickstart", "-k", m.domainTarget())
 	if err != nil {
-		return RestartResult{Label: Label}, fmt.Errorf("%w: %s (launchctl kickstart failed: %v: %s); run 'prtui daemon install' to install and load it", ErrNotLoaded, m.domainTarget(), err, condense(out))
+		return RestartResult{Label: Label}, fmt.Errorf("%w: %s (launchctl kickstart failed: %v: %s); run 'pr-manager daemon install' to install and load it", ErrNotLoaded, m.domainTarget(), err, condense(out))
 	}
 	return RestartResult{Label: Label}, nil
 }

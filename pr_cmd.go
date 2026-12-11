@@ -5,16 +5,16 @@ import (
 	"strconv"
 	"time"
 
-	"prtui/internal/core"
+	"pr-manager/internal/core"
 )
 
-// `prtui pr ...` tracking writes (SPEC sections 10.2, 10.3, 10.6;
+// `pr-manager pr ...` tracking writes (SPEC sections 10.2, 10.3, 10.6;
 // Task 6), reads (pr list/show, SPEC sections 9.1, 10.5; Task 7, in
 // pr_read_cmd.go) and GitHub writes (open/diff/re-request/approve/
 // comment/merge, SPEC sections 11-12; Task 11, in pr_write_cmd.go).
 // Thin CLI adapters over internal/core.
 
-const prUsage = `Usage: prtui pr <list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|open|diff|re-request|approve|comment|merge> [options]
+const prUsage = `Usage: pr-manager pr <list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|open|diff|re-request|approve|comment|merge> [options]
 
 Commands:
   list [--feature <name>] [--repo <owner/repo>] [--status <s>] [--open-only] [--require-fresh]
@@ -42,7 +42,7 @@ Global flags: --config-dir <path>, --json, --yes, --override-stack (merge only)
 
 func (c *cli) cmdPR(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "prtui pr: missing subcommand (list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze, open, diff, re-request, approve, comment, merge)", "Run 'prtui pr --help' for usage")
+		return c.fail("usage_error", "pr-manager pr: missing subcommand (list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze, open, diff, re-request, approve, comment, merge)", "Run 'pr-manager pr --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -79,21 +79,21 @@ func (c *cli) cmdPR(args []string) int {
 	case "merge":
 		return c.cmdPRMerge(args[1:])
 	default:
-		return c.fail("usage_error", fmt.Sprintf("prtui pr: unknown subcommand %q", args[0]), "Run 'prtui pr --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr: unknown subcommand %q", args[0]), "Run 'pr-manager pr --help' for usage")
 	}
 }
 
 func (c *cli) cmdPRAdd(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui pr add <url>... --feature <name> [--config-dir <path>] [--json]\n\nAdd PR URL(s) to a feature atomically: all validate or none is added. Unknown repos are appended to config.yaml with a warning.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr add <url>... --feature <name> [--config-dir <path>] [--json]\n\nAdd PR URL(s) to a feature atomically: all validate or none is added. Unknown repos are appended to config.yaml with a warning.\n")
 		return 0
 	}
 	positional, values, err := parseCmdFlags(args, map[string]bool{"feature": false}, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui pr add: %v", err), "Run 'prtui pr add --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr add: %v", err), "Run 'pr-manager pr add --help' for usage")
 	}
 	if len(positional) == 0 {
-		return c.fail("usage_error", "prtui pr add: at least one PR URL is required", "Run 'prtui pr add --help' for usage")
+		return c.fail("usage_error", "pr-manager pr add: at least one PR URL is required", "Run 'pr-manager pr add --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {
@@ -112,15 +112,15 @@ func (c *cli) cmdPRAdd(args []string) int {
 
 func (c *cli) cmdPRUntrack(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui pr untrack <PRREF> [--repo <owner/repo>] [--yes] [--config-dir <path>] [--json]\n\nStop tracking a PR (confirm-gated; GitHub untouched).\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr untrack <PRREF> [--repo <owner/repo>] [--yes] [--config-dir <path>] [--json]\n\nStop tracking a PR (confirm-gated; GitHub untouched).\n")
 		return 0
 	}
 	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui pr untrack: %v", err), "Run 'prtui pr untrack --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr untrack: %v", err), "Run 'pr-manager pr untrack --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "prtui pr untrack: exactly one PRREF is required", "Run 'prtui pr untrack --help' for usage")
+		return c.fail("usage_error", "pr-manager pr untrack: exactly one PRREF is required", "Run 'pr-manager pr untrack --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {
@@ -145,15 +145,15 @@ func (c *cli) cmdPRUntrack(args []string) int {
 
 func (c *cli) cmdPRMoveFeature(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui pr move-feature <PRREF> --feature <name> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nMove a PR to another feature, preserving its manual flags.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr move-feature <PRREF> --feature <name> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nMove a PR to another feature, preserving its manual flags.\n")
 		return 0
 	}
 	positional, values, err := parseCmdFlags(args, map[string]bool{"feature": false, "repo": false}, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui pr move-feature: %v", err), "Run 'prtui pr move-feature --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr move-feature: %v", err), "Run 'pr-manager pr move-feature --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "prtui pr move-feature: exactly one PRREF is required", "Run 'prtui pr move-feature --help' for usage")
+		return c.fail("usage_error", "pr-manager pr move-feature: exactly one PRREF is required", "Run 'pr-manager pr move-feature --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {
@@ -173,19 +173,19 @@ func (c *cli) cmdPRMoveFeature(args []string) int {
 
 func (c *cli) cmdPRStack(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui pr stack <PRREF> <position> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nSet a PR's 1-based stack position within its feature+repo.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr stack <PRREF> <position> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nSet a PR's 1-based stack position within its feature+repo.\n")
 		return 0
 	}
 	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui pr stack: %v", err), "Run 'prtui pr stack --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr stack: %v", err), "Run 'pr-manager pr stack --help' for usage")
 	}
 	if len(positional) != 2 {
-		return c.fail("usage_error", "prtui pr stack: a PRREF and a position are required", "Run 'prtui pr stack --help' for usage")
+		return c.fail("usage_error", "pr-manager pr stack: a PRREF and a position are required", "Run 'pr-manager pr stack --help' for usage")
 	}
 	position, err := strconv.Atoi(positional[1])
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui pr stack: position %q is not an integer", positional[1]), "Positions are 1-based within the feature+repo group")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr stack: position %q is not an integer", positional[1]), "Positions are 1-based within the feature+repo group")
 	}
 	svc, ok := c.coreService()
 	if !ok {
@@ -205,33 +205,33 @@ func (c *cli) cmdPRStack(args []string) int {
 
 func (c *cli) cmdPRMark(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "prtui pr mark: missing flag name (self-reviewed, team-asked)", "Run 'prtui pr mark --help' for usage")
+		return c.fail("usage_error", "pr-manager pr mark: missing flag name (self-reviewed, team-asked)", "Run 'pr-manager pr mark --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
-		fmt.Fprint(c.stdout, "Usage: prtui pr mark <self-reviewed|team-asked> <PRREF> [options]\n\n  self-reviewed [--unset] [--repo <owner/repo>]\n  team-asked [--repo <owner/repo>]\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr mark <self-reviewed|team-asked> <PRREF> [options]\n\n  self-reviewed [--unset] [--repo <owner/repo>]\n  team-asked [--repo <owner/repo>]\n")
 		return 0
 	case "self-reviewed":
 		return c.cmdPRMarkSelfReviewed(args[1:])
 	case "team-asked":
 		return c.cmdPRMarkTeamAsked(args[1:])
 	default:
-		return c.fail("usage_error", fmt.Sprintf("prtui pr mark: unknown flag %q (self-reviewed, team-asked)", args[0]), "Run 'prtui pr mark --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr mark: unknown flag %q (self-reviewed, team-asked)", args[0]), "Run 'pr-manager pr mark --help' for usage")
 	}
 }
 
 func (c *cli) cmdPRMarkSelfReviewed(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui pr mark self-reviewed <PRREF> [--unset] [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nMark a PR self-reviewed (or clear it with --unset).\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr mark self-reviewed <PRREF> [--unset] [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nMark a PR self-reviewed (or clear it with --unset).\n")
 		return 0
 	}
 	unset := false
 	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{"unset": &unset})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui pr mark self-reviewed: %v", err), "Run 'prtui pr mark self-reviewed --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr mark self-reviewed: %v", err), "Run 'pr-manager pr mark self-reviewed --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "prtui pr mark self-reviewed: exactly one PRREF is required", "Run 'prtui pr mark self-reviewed --help' for usage")
+		return c.fail("usage_error", "pr-manager pr mark self-reviewed: exactly one PRREF is required", "Run 'pr-manager pr mark self-reviewed --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {
@@ -258,15 +258,15 @@ func (c *cli) cmdPRMarkSelfReviewed(args []string) int {
 
 func (c *cli) cmdPRMarkTeamAsked(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui pr mark team-asked <PRREF> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nMark team asked now (sets team_asked_at).\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr mark team-asked <PRREF> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nMark team asked now (sets team_asked_at).\n")
 		return 0
 	}
 	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui pr mark team-asked: %v", err), "Run 'prtui pr mark team-asked --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr mark team-asked: %v", err), "Run 'pr-manager pr mark team-asked --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "prtui pr mark team-asked: exactly one PRREF is required", "Run 'prtui pr mark team-asked --help' for usage")
+		return c.fail("usage_error", "pr-manager pr mark team-asked: exactly one PRREF is required", "Run 'pr-manager pr mark team-asked --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {
@@ -286,19 +286,19 @@ func (c *cli) cmdPRMarkTeamAsked(args []string) int {
 
 func (c *cli) cmdPRSnooze(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui pr snooze <PRREF> (--for <dur>|--until <RFC3339>) [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nSnooze reminders for a PR. Durations: 30m, 24h, 2d, 1w, 1h30m.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr snooze <PRREF> (--for <dur>|--until <RFC3339>) [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nSnooze reminders for a PR. Durations: 30m, 24h, 2d, 1w, 1h30m.\n")
 		return 0
 	}
 	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false, "for": false, "until": false}, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui pr snooze: %v", err), "Run 'prtui pr snooze --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr snooze: %v", err), "Run 'pr-manager pr snooze --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "prtui pr snooze: exactly one PRREF is required", "Run 'prtui pr snooze --help' for usage")
+		return c.fail("usage_error", "pr-manager pr snooze: exactly one PRREF is required", "Run 'pr-manager pr snooze --help' for usage")
 	}
 	forDur, untilRaw := singleValue(values, "for"), singleValue(values, "until")
 	if (forDur == "") == (untilRaw == "") {
-		return c.fail("usage_error", "prtui pr snooze: pass exactly one of --for <dur> or --until <RFC3339>", "Run 'prtui pr snooze --help' for usage")
+		return c.fail("usage_error", "pr-manager pr snooze: pass exactly one of --for <dur> or --until <RFC3339>", "Run 'pr-manager pr snooze --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {
@@ -331,15 +331,15 @@ func (c *cli) cmdPRSnooze(args []string) int {
 
 func (c *cli) cmdPRUnsnooze(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui pr unsnooze <PRREF> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nClear a PR's snooze.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr unsnooze <PRREF> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nClear a PR's snooze.\n")
 		return 0
 	}
 	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui pr unsnooze: %v", err), "Run 'prtui pr unsnooze --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr unsnooze: %v", err), "Run 'pr-manager pr unsnooze --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "prtui pr unsnooze: exactly one PRREF is required", "Run 'prtui pr unsnooze --help' for usage")
+		return c.fail("usage_error", "pr-manager pr unsnooze: exactly one PRREF is required", "Run 'pr-manager pr unsnooze --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {

@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"prtui/internal/core"
+	"pr-manager/internal/core"
 )
 
 // Shared CLI plumbing for the Task 6 tracking commands (feature / pr).

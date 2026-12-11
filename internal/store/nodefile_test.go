@@ -228,7 +228,7 @@ repos:
     require_ci: true
 hooks:
   # review_approved:
-  #   - command: "terminal-notifier -title \"$PRTUI_PR_NUMBER approved\""
+  #   - command: "terminal-notifier -title \"$PR_MANAGER_PR_NUMBER approved\""
   ci_failed:
     - command: "echo ci happened"
 `
@@ -281,7 +281,7 @@ func TestConfigEmptyHooksCommentsSurviveAsComments(t *testing.T) {
 poll_interval_seconds: 90
 hooks:
   # review_approved:
-  #   - command: "terminal-notifier -title \"$PRTUI_PR_NUMBER approved\""
+  #   - command: "terminal-notifier -title \"$PR_MANAGER_PR_NUMBER approved\""
 `
 	writeTestFile(t, s.ConfigPath(), configSample)
 
@@ -305,7 +305,7 @@ hooks:
 	for _, wantSub := range []string{
 		"poll_interval_seconds: 60",
 		"# review_approved:",
-		`#   - command: "terminal-notifier -title \"$PRTUI_PR_NUMBER approved\""`,
+		`#   - command: "terminal-notifier -title \"$PR_MANAGER_PR_NUMBER approved\""`,
 	} {
 		if !strings.Contains(got, wantSub) {
 			t.Errorf("result missing %q\n--- got ---\n%s", wantSub, got)

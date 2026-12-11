@@ -82,7 +82,7 @@ hook_defaults:
   timeout_seconds: 7
 hooks:
   reminder_due:
-    - command: "echo reminder $PRTUI_PR_NUMBER"
+    - command: "echo reminder $PR_MANAGER_PR_NUMBER"
   ci_failed:
     - command: "printf %s {{pr_url}} > ran.txt"
       timeout_seconds: 9
@@ -94,7 +94,7 @@ func TestHooksListTextAndJSON(t *testing.T) {
 	writeHooksFixture(t, dir, hooksTestConfig)
 
 	stdout, _ := mustRunPinned(t, dir, "hooks", "list")
-	for _, want := range []string{"ci_failed:", "printf %s {{pr_url}} > ran.txt (timeout 9s)", "echo second", "reminder_due:", "echo reminder $PRTUI_PR_NUMBER"} {
+	for _, want := range []string{"ci_failed:", "printf %s {{pr_url}} > ran.txt (timeout 9s)", "echo second", "reminder_due:", "echo reminder $PR_MANAGER_PR_NUMBER"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("hooks list missing %q:\n%s", want, stdout)
 		}

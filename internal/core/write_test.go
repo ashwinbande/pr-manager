@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"prtui/internal/github"
-	"prtui/internal/store"
+	"pr-manager/internal/github"
+	"pr-manager/internal/store"
 )
 
 // Task 11 core write tests (SPEC sections 11-12): a recording fake

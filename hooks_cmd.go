@@ -6,13 +6,13 @@ import (
 	"strconv"
 	"strings"
 
-	"prtui/internal/config"
-	"prtui/internal/core"
-	"prtui/internal/engine"
-	"prtui/internal/hooks"
+	"pr-manager/internal/config"
+	"pr-manager/internal/core"
+	"pr-manager/internal/engine"
+	"pr-manager/internal/hooks"
 )
 
-// `prtui hooks list|test|log` (SPEC sections 8.4, 8.5, 10.2; Task 9).
+// `pr-manager hooks list|test|log` (SPEC sections 8.4, 8.5, 10.2; Task 9).
 // Thin CLI adapters over internal/hooks (render/run/log) and
 // internal/core (PRREF resolution + test-context building). Rendering
 // or PRREF failures exit 2; a hook command that ran and failed or
@@ -20,7 +20,7 @@ import (
 // hooks.CommandResult) — only render/spawn/log errors make
 // `hooks test --execute` exit 2, after printing the results.
 
-const hooksUsage = `Usage: prtui hooks <list|test|log> [options]
+const hooksUsage = `Usage: pr-manager hooks <list|test|log> [options]
 
 Commands:
   list [--json]                              Configured events + their commands, in full
@@ -33,7 +33,7 @@ Global flags: --config-dir <path>, --json
 
 func (c *cli) cmdHooks(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "prtui hooks: missing subcommand (list, test, log)", "Run 'prtui hooks --help' for usage")
+		return c.fail("usage_error", "pr-manager hooks: missing subcommand (list, test, log)", "Run 'pr-manager hooks --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -46,7 +46,7 @@ func (c *cli) cmdHooks(args []string) int {
 	case "log":
 		return c.cmdHooksLog(args[1:])
 	default:
-		return c.fail("usage_error", fmt.Sprintf("prtui hooks: unknown subcommand %q", args[0]), "Run 'prtui hooks --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager hooks: unknown subcommand %q", args[0]), "Run 'pr-manager hooks --help' for usage")
 	}
 }
 
@@ -69,15 +69,15 @@ type hooksListData struct {
 
 func (c *cli) cmdHooksList(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui hooks list [--config-dir <path>] [--json]\n\nList configured hook events and their commands in full (the owner's own config).\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager hooks list [--config-dir <path>] [--json]\n\nList configured hook events and their commands in full (the owner's own config).\n")
 		return 0
 	}
 	positional, err := parseBoolFlags(args, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui hooks list: %v", err), "Run 'prtui hooks list --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager hooks list: %v", err), "Run 'pr-manager hooks list --help' for usage")
 	}
 	if len(positional) > 0 {
-		return c.fail("usage_error", fmt.Sprintf("prtui hooks list: unexpected argument %q", positional[0]), "Run 'prtui hooks list --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager hooks list: unexpected argument %q", positional[0]), "Run 'pr-manager hooks list --help' for usage")
 	}
 	s, ok := c.newStore()
 	if !ok {
@@ -143,7 +143,7 @@ type hooksTestData struct {
 
 func (c *cli) cmdHooksTest(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui hooks test <event> --pr <PRREF> [--repo <owner/repo>] [--execute] [--config-dir <path>] [--json]\n\nRender an event's hook commands for a PR from its current snapshot. Dry-run (default) prints rendered commands and runs nothing; --execute runs them exactly as the daemon would and logs via=hooks-test.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager hooks test <event> --pr <PRREF> [--repo <owner/repo>] [--execute] [--config-dir <path>] [--json]\n\nRender an event's hook commands for a PR from its current snapshot. Dry-run (default) prints rendered commands and runs nothing; --execute runs them exactly as the daemon would and logs via=hooks-test.\n")
 		return 0
 	}
 	execute := false
@@ -151,10 +151,10 @@ func (c *cli) cmdHooksTest(args []string) int {
 		map[string]bool{"pr": false, "repo": false},
 		map[string]*bool{"execute": &execute})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui hooks test: %v", err), "Run 'prtui hooks test --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager hooks test: %v", err), "Run 'pr-manager hooks test --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "prtui hooks test: exactly one <event> is required", "Run 'prtui hooks test --help' for usage")
+		return c.fail("usage_error", "pr-manager hooks test: exactly one <event> is required", "Run 'pr-manager hooks test --help' for usage")
 	}
 	eventName := positional[0]
 	if !config.IsKnownEvent(eventName) {
@@ -162,7 +162,7 @@ func (c *cli) cmdHooksTest(args []string) int {
 	}
 	prRefRaw := singleValue(values, "pr")
 	if prRefRaw == "" {
-		return c.fail("usage_error", "prtui hooks test: --pr <PRREF> is required", "Run 'prtui hooks test --help' for usage")
+		return c.fail("usage_error", "pr-manager hooks test: --pr <PRREF> is required", "Run 'pr-manager hooks test --help' for usage")
 	}
 
 	s, ok := c.newStore()
@@ -307,21 +307,21 @@ type hooksLogData struct {
 
 func (c *cli) cmdHooksLog(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui hooks log [--pr <PRREF>] [--repo <owner/repo>] [--tail N] [--config-dir <path>] [--json]\n\nPrint the last N actions.log entries (live file only), optionally filtered to one tracked PR. Default tail is 20.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager hooks log [--pr <PRREF>] [--repo <owner/repo>] [--tail N] [--config-dir <path>] [--json]\n\nPrint the last N actions.log entries (live file only), optionally filtered to one tracked PR. Default tail is 20.\n")
 		return 0
 	}
 	positional, values, err := parseCmdFlags(args, map[string]bool{"pr": false, "repo": false, "tail": false}, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui hooks log: %v", err), "Run 'prtui hooks log --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager hooks log: %v", err), "Run 'pr-manager hooks log --help' for usage")
 	}
 	if len(positional) > 0 {
-		return c.fail("usage_error", fmt.Sprintf("prtui hooks log: unexpected argument %q", positional[0]), "Run 'prtui hooks log --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager hooks log: unexpected argument %q", positional[0]), "Run 'pr-manager hooks log --help' for usage")
 	}
 	tail := defaultHooksLogTail
 	if raw := singleValue(values, "tail"); raw != "" {
 		n, cerr := strconv.Atoi(raw)
 		if cerr != nil || n <= 0 {
-			return c.fail("usage_error", fmt.Sprintf("prtui hooks log: invalid --tail %q (want a positive integer)", raw), "Run 'prtui hooks log --help' for usage")
+			return c.fail("usage_error", fmt.Sprintf("pr-manager hooks log: invalid --tail %q (want a positive integer)", raw), "Run 'pr-manager hooks log --help' for usage")
 		}
 		tail = n
 	}
@@ -339,7 +339,7 @@ func (c *cli) cmdHooksLog(args []string) int {
 		}
 		prURL = resolved.PR.URL
 	} else if singleValue(values, "repo") != "" {
-		return c.fail("usage_error", "prtui hooks log: --repo only makes sense with --pr <number>", "Run 'prtui hooks log --help' for usage")
+		return c.fail("usage_error", "pr-manager hooks log: --repo only makes sense with --pr <number>", "Run 'pr-manager hooks log --help' for usage")
 	}
 
 	entries, err := hooks.ReadTail(s.ActionsLogPath(), prURL, tail)

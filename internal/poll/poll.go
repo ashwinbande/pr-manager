@@ -28,9 +28,9 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"prtui/internal/engine"
-	"prtui/internal/github"
-	"prtui/internal/store"
+	"pr-manager/internal/engine"
+	"pr-manager/internal/github"
+	"pr-manager/internal/store"
 )
 
 // Poll interval bounds and the SPEC section 5 backoff cap.

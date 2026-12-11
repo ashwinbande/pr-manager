@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"prtui/internal/store"
+	"pr-manager/internal/store"
 )
 
 func newTestStore(t *testing.T) *store.Store {

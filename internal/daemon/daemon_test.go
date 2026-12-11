@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"prtui/internal/engine"
-	"prtui/internal/poll"
-	"prtui/internal/store"
+	"pr-manager/internal/engine"
+	"pr-manager/internal/poll"
+	"pr-manager/internal/store"
 )
 
 // Task 10 loop tests: stub-gh foreground loop (immediate poll fires
@@ -130,7 +130,7 @@ repos:
   - name: delightiq/diq-backend
 hooks:
   review_approved:
-    - command: "echo $PRTUI_EVENT-$PRTUI_PR_NUMBER >> hooks.txt"
+    - command: "echo $PR_MANAGER_EVENT-$PR_MANAGER_PR_NUMBER >> hooks.txt"
 `
 
 const loopTestTracking = `tracking_version: 1

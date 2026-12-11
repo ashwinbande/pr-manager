@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"prtui/internal/github"
+	"pr-manager/internal/github"
 )
 
 // Effective changes-requested derivation (SPEC section 5).

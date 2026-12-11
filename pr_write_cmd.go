@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"strings"
 
-	"prtui/internal/core"
+	"pr-manager/internal/core"
 )
 
-// `prtui pr open|diff|re-request|approve|comment|merge` (SPEC
+// `pr-manager pr open|diff|re-request|approve|comment|merge` (SPEC
 // sections 10.2, 10.6, 11, 12; Task 11). Thin CLI adapters over
 // internal/core: flag parsing here, every GitHub write mechanism and
 // safeguard in core + internal/github. Writes are verified in tests
@@ -23,15 +23,15 @@ import (
 
 func (c *cli) cmdPROpen(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui pr open <PRREF> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nOpen the PR in the browser (gh pr view --web).\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr open <PRREF> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nOpen the PR in the browser (gh pr view --web).\n")
 		return 0
 	}
 	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui pr open: %v", err), "Run 'prtui pr open --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr open: %v", err), "Run 'pr-manager pr open --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "prtui pr open: exactly one PRREF is required", "Run 'prtui pr open --help' for usage")
+		return c.fail("usage_error", "pr-manager pr open: exactly one PRREF is required", "Run 'pr-manager pr open --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {
@@ -46,15 +46,15 @@ func (c *cli) cmdPROpen(args []string) int {
 
 func (c *cli) cmdPRDiff(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui pr diff <PRREF> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nPrint the PR diff (gh pr diff). Text mode prints the raw patch; --json prints {patch, additions, deletions, files}.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr diff <PRREF> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nPrint the PR diff (gh pr diff). Text mode prints the raw patch; --json prints {patch, additions, deletions, files}.\n")
 		return 0
 	}
 	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui pr diff: %v", err), "Run 'prtui pr diff --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr diff: %v", err), "Run 'pr-manager pr diff --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "prtui pr diff: exactly one PRREF is required", "Run 'prtui pr diff --help' for usage")
+		return c.fail("usage_error", "pr-manager pr diff: exactly one PRREF is required", "Run 'pr-manager pr diff --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {
@@ -74,15 +74,15 @@ func (c *cli) cmdPRDiff(args []string) int {
 
 func (c *cli) cmdPRReRequest(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui pr re-request <PRREF> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nRe-request review from the PR's current reviewers (no --yes needed: the command is the confirmation). Falls back to past reviewers when nobody is currently requested.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr re-request <PRREF> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nRe-request review from the PR's current reviewers (no --yes needed: the command is the confirmation). Falls back to past reviewers when nobody is currently requested.\n")
 		return 0
 	}
 	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui pr re-request: %v", err), "Run 'prtui pr re-request --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr re-request: %v", err), "Run 'pr-manager pr re-request --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "prtui pr re-request: exactly one PRREF is required", "Run 'prtui pr re-request --help' for usage")
+		return c.fail("usage_error", "pr-manager pr re-request: exactly one PRREF is required", "Run 'pr-manager pr re-request --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {
@@ -113,15 +113,15 @@ func bodyInputFromValues(values map[string][]string) core.BodyInput {
 
 func (c *cli) cmdPRApprove(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui pr approve <PRREF> [--body <text>|--body-file <path>] [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nApprove the PR (gh pr review --approve). Body is optional and travels by temp --body-file, never in argv.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr approve <PRREF> [--body <text>|--body-file <path>] [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nApprove the PR (gh pr review --approve). Body is optional and travels by temp --body-file, never in argv.\n")
 		return 0
 	}
 	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false, "body": false, "body-file": false}, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui pr approve: %v", err), "Run 'prtui pr approve --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr approve: %v", err), "Run 'pr-manager pr approve --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "prtui pr approve: exactly one PRREF is required", "Run 'prtui pr approve --help' for usage")
+		return c.fail("usage_error", "pr-manager pr approve: exactly one PRREF is required", "Run 'pr-manager pr approve --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {
@@ -136,15 +136,15 @@ func (c *cli) cmdPRApprove(args []string) int {
 
 func (c *cli) cmdPRComment(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui pr comment <PRREF> (--body <text>|--body-file <path>) [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nComment on the PR (gh pr review --comment). A body is required and travels by --body-file, never in argv.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr comment <PRREF> (--body <text>|--body-file <path>) [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nComment on the PR (gh pr review --comment). A body is required and travels by --body-file, never in argv.\n")
 		return 0
 	}
 	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false, "body": false, "body-file": false}, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui pr comment: %v", err), "Run 'prtui pr comment --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr comment: %v", err), "Run 'pr-manager pr comment --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "prtui pr comment: exactly one PRREF is required", "Run 'prtui pr comment --help' for usage")
+		return c.fail("usage_error", "pr-manager pr comment: exactly one PRREF is required", "Run 'pr-manager pr comment --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {
@@ -159,7 +159,7 @@ func (c *cli) cmdPRComment(args []string) int {
 
 func (c *cli) cmdPRMerge(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui pr merge <PRREF> [--method merge|squash|rebase] [--delete-branch] [--yes] [--override-stack] [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nMerge the PR after a live preflight (SPEC section 12): CI must be green, no conflicts, no unresolved threads — those exit 4 and gh pr merge is never called. A stack-blocked PR also needs --override-stack. Confirm-gated: non-interactive runs need --yes.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr merge <PRREF> [--method merge|squash|rebase] [--delete-branch] [--yes] [--override-stack] [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nMerge the PR after a live preflight (SPEC section 12): CI must be green, no conflicts, no unresolved threads — those exit 4 and gh pr merge is never called. A stack-blocked PR also needs --override-stack. Confirm-gated: non-interactive runs need --yes.\n")
 		return 0
 	}
 	deleteBranch := false
@@ -167,10 +167,10 @@ func (c *cli) cmdPRMerge(args []string) int {
 		map[string]bool{"repo": false, "method": false},
 		map[string]*bool{"delete-branch": &deleteBranch})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui pr merge: %v", err), "Run 'prtui pr merge --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr merge: %v", err), "Run 'pr-manager pr merge --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "prtui pr merge: exactly one PRREF is required", "Run 'prtui pr merge --help' for usage")
+		return c.fail("usage_error", "pr-manager pr merge: exactly one PRREF is required", "Run 'pr-manager pr merge --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {

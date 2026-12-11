@@ -1,8 +1,8 @@
-# Implementation Plan: prtui (from SPEC v1.2)
+# Implementation Plan: pr-manager (from SPEC v1.2)
 
 ## Overview
 
-Build `prtui` — a single Go binary with TUI, CLI, and launchd daemon modes — exactly as specified in `../SPEC.md` v1.2. Owner chose **plan-only, no spike**: GraphQL-schema and YAML-node risks (below) are retired inside the earliest tasks that touch them, with the fake-`gh` harness as the safety net, instead of a separate spike phase. Sequencing follows the spec's capability map, sliced into vertical, testable increments: after Phase 3 the tool is already usable from the CLI; the daemon (Phase 4) makes it autonomous; the TUI (Phase 6) is the last layer because it is pure view over an already-complete core (SPEC §3, §10.1).
+Build `pr-manager` — a single Go binary with TUI, CLI, and launchd daemon modes — exactly as specified in `../SPEC.md` v1.2. Owner chose **plan-only, no spike**: GraphQL-schema and YAML-node risks (below) are retired inside the earliest tasks that touch them, with the fake-`gh` harness as the safety net, instead of a separate spike phase. Sequencing follows the spec's capability map, sliced into vertical, testable increments: after Phase 3 the tool is already usable from the CLI; the daemon (Phase 4) makes it autonomous; the TUI (Phase 6) is the last layer because it is pure view over an already-complete core (SPEC §3, §10.1).
 
 Task list (normative, with acceptance + verification per task): `todo.md` in this directory.
 
@@ -48,7 +48,7 @@ Everything is sequential: each module's contract (types in `store`, snapshot sha
 
 ## Open questions
 
-- **Task 0 (blocking):** repo home — new repo under `delightiq` on GitHub, or a local-only repo on this Mac? Name (`prtui` placeholder, SPEC §18) and Go module path follow from it.
+- **Task 0 (blocking):** repo home — new repo under `delightiq` on GitHub, or a local-only repo on this Mac? Name (`pr-manager` placeholder, SPEC §18) and Go module path follow from it.
 - Minimum macOS version to target (launchd `bootstrap` API availability) — assumed modern macOS (14+) until Task 0 decides otherwise.
 - Binary distribution for v1: `go build` locally only, assumed. Packaging (Homebrew tap etc.) is post-v1.
 

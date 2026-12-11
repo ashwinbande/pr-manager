@@ -6,10 +6,10 @@ import (
 	"io/fs"
 	"strings"
 
-	"prtui/internal/config"
+	"pr-manager/internal/config"
 )
 
-const configUsage = `Usage: prtui config <init|validate|path> [options]
+const configUsage = `Usage: pr-manager config <init|validate|path> [options]
 
 Commands:
   init [--force]        Write starter config.yaml (hooks commented; shipped defaults execute nothing external)
@@ -21,7 +21,7 @@ Global flags: --config-dir <path>, --json
 
 func (c *cli) cmdConfig(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "prtui config: missing subcommand (init, validate, path)", "Run 'prtui config --help' for usage")
+		return c.fail("usage_error", "pr-manager config: missing subcommand (init, validate, path)", "Run 'pr-manager config --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -34,7 +34,7 @@ func (c *cli) cmdConfig(args []string) int {
 	case "path":
 		return c.cmdConfigPath(args[1:])
 	default:
-		return c.fail("usage_error", fmt.Sprintf("prtui config: unknown subcommand %q", args[0]), "Run 'prtui config --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager config: unknown subcommand %q", args[0]), "Run 'pr-manager config --help' for usage")
 	}
 }
 
@@ -47,16 +47,16 @@ type configInitData struct {
 
 func (c *cli) cmdConfigInit(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui config init [--force] [--config-dir <path>] [--json]\n\nWrite the starter config.yaml (all hook/keybinding examples commented out).\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager config init [--force] [--config-dir <path>] [--json]\n\nWrite the starter config.yaml (all hook/keybinding examples commented out).\n")
 		return 0
 	}
 	force := false
 	positional, err := parseBoolFlags(args, map[string]*bool{"force": &force})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui config init: %v", err), "Run 'prtui config init --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager config init: %v", err), "Run 'pr-manager config init --help' for usage")
 	}
 	if len(positional) > 0 {
-		return c.fail("usage_error", fmt.Sprintf("prtui config init: unexpected argument %q", positional[0]), "Run 'prtui config init --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager config init: unexpected argument %q", positional[0]), "Run 'pr-manager config init --help' for usage")
 	}
 
 	s, ok := c.newStore()
@@ -96,15 +96,15 @@ type configPathData struct {
 
 func (c *cli) cmdConfigPath(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui config path [--config-dir <path>] [--json]\n\nPrint the config.yaml path.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager config path [--config-dir <path>] [--json]\n\nPrint the config.yaml path.\n")
 		return 0
 	}
 	positional, err := parseBoolFlags(args, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui config path: %v", err), "Run 'prtui config path --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager config path: %v", err), "Run 'pr-manager config path --help' for usage")
 	}
 	if len(positional) > 0 {
-		return c.fail("usage_error", fmt.Sprintf("prtui config path: unexpected argument %q", positional[0]), "Run 'prtui config path --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager config path: unexpected argument %q", positional[0]), "Run 'pr-manager config path --help' for usage")
 	}
 
 	s, ok := c.newStore()
@@ -130,16 +130,16 @@ type configValidateData struct {
 
 func (c *cli) cmdConfigValidate(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui config validate [--strict] [--config-dir <path>] [--json]\n\nValidate config.yaml. Unknown keys are warnings (exit 0) unless --strict makes them errors (exit 2).\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager config validate [--strict] [--config-dir <path>] [--json]\n\nValidate config.yaml. Unknown keys are warnings (exit 0) unless --strict makes them errors (exit 2).\n")
 		return 0
 	}
 	strict := false
 	positional, err := parseBoolFlags(args, map[string]*bool{"strict": &strict})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui config validate: %v", err), "Run 'prtui config validate --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager config validate: %v", err), "Run 'pr-manager config validate --help' for usage")
 	}
 	if len(positional) > 0 {
-		return c.fail("usage_error", fmt.Sprintf("prtui config validate: unexpected argument %q", positional[0]), "Run 'prtui config validate --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager config validate: unexpected argument %q", positional[0]), "Run 'pr-manager config validate --help' for usage")
 	}
 
 	s, ok := c.newStore()
@@ -148,11 +148,11 @@ func (c *cli) cmdConfigValidate(args []string) int {
 	}
 	f, err := s.LoadConfig()
 	if err != nil {
-		hint := "Fix the YAML at the reported line; prtui never rewrites a malformed config.yaml"
+		hint := "Fix the YAML at the reported line; pr-manager never rewrites a malformed config.yaml"
 		code := "config_invalid"
 		if errors.Is(err, fs.ErrNotExist) {
 			code = "config_not_found"
-			hint = "Run 'prtui config init' to create a starter config.yaml"
+			hint = "Run 'pr-manager config init' to create a starter config.yaml"
 		}
 		return c.fail(code, err.Error(), hint)
 	}
@@ -165,7 +165,7 @@ func (c *cli) cmdConfigValidate(args []string) int {
 			for i, e := range result.Errors {
 				messages[i] = formatFileIssue(f.Path, e.Path, e.Message, e.Line)
 			}
-			return c.fail("config_invalid", strings.Join(messages, "; "), "Fix the errors above and re-run 'prtui config validate'")
+			return c.fail("config_invalid", strings.Join(messages, "; "), "Fix the errors above and re-run 'pr-manager config validate'")
 		}
 		for _, w := range result.Warnings {
 			fmt.Fprintf(c.stderr, "warning: %s\n", formatFileIssue(f.Path, w.Path, w.Message, w.Line))
@@ -173,7 +173,7 @@ func (c *cli) cmdConfigValidate(args []string) int {
 		for _, e := range result.Errors {
 			fmt.Fprintf(c.stderr, "error: %s\n", formatFileIssue(f.Path, e.Path, e.Message, e.Line))
 		}
-		fmt.Fprintln(c.stderr, "hint: Fix the errors above and re-run 'prtui config validate'")
+		fmt.Fprintln(c.stderr, "hint: Fix the errors above and re-run 'pr-manager config validate'")
 		return 2
 	}
 

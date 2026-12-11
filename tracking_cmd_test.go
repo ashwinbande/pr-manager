@@ -257,7 +257,7 @@ func TestCLIRepoAutoAppendWarnings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read config: %v", err)
 	}
-	for _, want := range []string{"# prtui configuration", "acme/widgets", "require_ci: true"} {
+	for _, want := range []string{"# pr-manager configuration", "acme/widgets", "require_ci: true"} {
 		if !strings.Contains(string(configGot), want) {
 			t.Errorf("config.yaml missing %q after auto-append:\n%s", want, configGot)
 		}

@@ -1,4 +1,4 @@
-// Package daemon is prtui's background poll loop and launchd lifecycle
+// Package daemon is pr-manager's background poll loop and launchd lifecycle
 // (SPEC section 6; Task 10): the foreground `daemon run` loop wrapping
 // poll.PollOnce + hooks.Runner.RunEvents, the daemon.pid single-instance
 // guard, startup daemon.log rotation, and install/uninstall/restart/
@@ -44,10 +44,10 @@ import (
 	"strings"
 	"time"
 
-	"prtui/internal/config"
-	"prtui/internal/hooks"
-	"prtui/internal/poll"
-	"prtui/internal/store"
+	"pr-manager/internal/config"
+	"pr-manager/internal/hooks"
+	"pr-manager/internal/poll"
+	"pr-manager/internal/store"
 )
 
 // MaxDaemonLogBytes is the startup daemon.log rotation threshold
@@ -156,7 +156,7 @@ func ValidateConfig(s *store.Store) error {
 	f, err := s.LoadConfig()
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("%w: config.yaml not found at %s (run 'prtui config init')", ErrInvalidConfig, s.ConfigPath())
+			return fmt.Errorf("%w: config.yaml not found at %s (run 'pr-manager config init')", ErrInvalidConfig, s.ConfigPath())
 		}
 		return fmt.Errorf("%w: %v", ErrInvalidConfig, err)
 	}
@@ -335,19 +335,19 @@ func (l *Loop) Run(ctx context.Context, wake <-chan struct{}) error {
 		return err
 	}
 
-	l.logf("prtui daemon started pid=%d config_dir=%s", pid, l.Store.Dir)
+	l.logf("pr-manager daemon started pid=%d config_dir=%s", pid, l.Store.Dir)
 	for {
 		if ctx.Err() != nil {
-			l.logf("prtui daemon stopped")
+			l.logf("pr-manager daemon stopped")
 			return nil
 		}
 		delay := l.runCycle(ctx)
 		if ctx.Err() != nil {
-			l.logf("prtui daemon stopped (after current poll)")
+			l.logf("pr-manager daemon stopped (after current poll)")
 			return nil
 		}
 		if !l.wait(ctx, wake, delay) {
-			l.logf("prtui daemon stopped")
+			l.logf("pr-manager daemon stopped")
 			return nil
 		}
 	}

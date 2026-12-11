@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"prtui/internal/engine"
-	"prtui/internal/store"
+	"pr-manager/internal/engine"
+	"pr-manager/internal/store"
 )
 
 // Task 9 hooks runner tests (SPEC sections 8.2, 8.3, 8.5): hostile
 // values cannot inject through bare placeholders (stub-recorded
-// execution in a temp dir proves the quoting), PRTUI_* env vars reach
+// execution in a temp dir proves the quoting), PR_MANAGER_* env vars reach
 // a temp script verbatim, timeouts kill the process group, a failing
 // command does not stop the next one, and the no-hooks event is
 // logged as event-detected.
@@ -176,7 +176,7 @@ func TestRenderFailsSafeOnQuotedUnknownAndUnterminated(t *testing.T) {
 func TestEnvVarsVisibleToTempScript(t *testing.T) {
 	dir := t.TempDir()
 	script := "#!/bin/sh\n" +
-		"printf '%s|%s|%s|%s|%s|%s' \"$PRTUI_TITLE\" \"$PRTUI_PR_URL\" \"$PRTUI_CONFIG_DIR\" \"$PRTUI_REVIEWERS\" \"$PRTUI_FAILING_CHECKS\" \"$PRTUI_BLOCKED_BY\" > env.txt\n"
+		"printf '%s|%s|%s|%s|%s|%s' \"$PR_MANAGER_TITLE\" \"$PR_MANAGER_PR_URL\" \"$PR_MANAGER_CONFIG_DIR\" \"$PR_MANAGER_REVIEWERS\" \"$PR_MANAGER_FAILING_CHECKS\" \"$PR_MANAGER_BLOCKED_BY\" > env.txt\n"
 	if err := os.WriteFile(filepath.Join(dir, "env.sh"), []byte(script), 0o755); err != nil {
 		t.Fatalf("write env.sh: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestEnvVarsVisibleToTempScript(t *testing.T) {
 	cfg := store.Config{Hooks: map[string][]store.HookConfig{
 		"ci_failed": {
 			{Command: "{{config_dir}}/env.sh"},
-			{Command: "printf %s \"$PRTUI_EVENT:$PRTUI_WAITING_HOURS:$PRTUI_STATUS\""},
+			{Command: "printf %s \"$PR_MANAGER_EVENT:$PR_MANAGER_WAITING_HOURS:$PR_MANAGER_STATUS\""},
 		},
 	}}
 	r := testRunner(t, dir, cfg)
@@ -206,12 +206,12 @@ func TestEnvVarsVisibleToTempScript(t *testing.T) {
 	if tail := results[0].Commands[1].StdoutTail; tail != "ci_failed:49:ci_failed" {
 		t.Errorf("second command stdout = %q, want %q", tail, "ci_failed:49:ci_failed")
 	}
-	// A stale inherited PRTUI_* must not leak: EnvFor drops them all.
-	t.Setenv("PRTUI_TITLE", "stale")
+	// A stale inherited PR_MANAGER_* must not leak: EnvFor drops them all.
+	t.Setenv("PR_MANAGER_TITLE", "stale")
 	env := EnvFor(testContext(dir))
 	for _, kv := range env {
-		if strings.HasPrefix(kv, "PRTUI_TITLE=") && kv != "PRTUI_TITLE=email/meeting APIs v2" {
-			t.Errorf("EnvFor leaked stale PRTUI_TITLE: %q", kv)
+		if strings.HasPrefix(kv, "PR_MANAGER_TITLE=") && kv != "PR_MANAGER_TITLE=email/meeting APIs v2" {
+			t.Errorf("EnvFor leaked stale PR_MANAGER_TITLE: %q", kv)
 		}
 	}
 }

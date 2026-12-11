@@ -6,7 +6,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"prtui/internal/store"
+	"pr-manager/internal/store"
 )
 
 // Feature operations (SPEC sections 4.2, 10.2, 10.6).
@@ -17,7 +17,7 @@ import (
 func validateFeatureName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return "", usageError("usage_error", "feature name must not be empty", "Pass a non-empty feature name, e.g. 'prtui feature create \"Entity resolution\"'")
+		return "", usageError("usage_error", "feature name must not be empty", "Pass a non-empty feature name, e.g. 'pr-manager feature create \"Entity resolution\"'")
 	}
 	if strings.ContainsAny(name, "\r\n\t") {
 		return "", usageError("usage_error", fmt.Sprintf("invalid feature name %q: must not contain line breaks or tabs", name), "")
@@ -90,11 +90,11 @@ func (s *Service) CreateFeature(name string, addURLs []string) (FeatureResult, e
 		if existing.Archived {
 			return FeatureResult{}, usageError("feature_exists",
 				fmt.Sprintf("feature %q already exists and is archived", name),
-				fmt.Sprintf("Unarchive it with 'prtui feature unarchive \"%s\"' instead of creating a new one", name))
+				fmt.Sprintf("Unarchive it with 'pr-manager feature unarchive \"%s\"' instead of creating a new one", name))
 		}
 		return FeatureResult{}, usageError("feature_exists",
 			fmt.Sprintf("feature %q already exists", name),
-			"Pick a different name, or use 'prtui feature show <name>'")
+			"Pick a different name, or use 'pr-manager feature show <name>'")
 	}
 	canonicals, repos, err := validateAddURLsAllowEmpty(tr, addURLs)
 	if err != nil {
@@ -123,7 +123,7 @@ func (s *Service) CreateFeature(name string, addURLs []string) (FeatureResult, e
 			if existing.Archived {
 				return usageError("feature_exists",
 					fmt.Sprintf("feature %q already exists and is archived", name),
-					fmt.Sprintf("Unarchive it with 'prtui feature unarchive \"%s\"'", name))
+					fmt.Sprintf("Unarchive it with 'pr-manager feature unarchive \"%s\"'", name))
 			}
 			return usageError("feature_exists", fmt.Sprintf("feature %q already exists", name), "")
 		}

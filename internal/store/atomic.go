@@ -70,7 +70,7 @@ func WriteFileAtomic(path string, data []byte) error {
 // WriteAtomic writes raw bytes to path under path's lockfile, atomically
 // (temp file in the same directory, fsync, rename). It is for files whose
 // content is generated as text rather than edited as a node tree — today
-// that is the starter config.yaml written by `prtui config init`; once
+// that is the starter config.yaml written by `pr-manager config init`; once
 // written, config.yaml is only ever edited through node trees.
 func (s *Store) WriteAtomic(path string, data []byte) error {
 	lock, err := s.acquireLock(path)

@@ -9,19 +9,19 @@ import (
 	"strings"
 	"syscall"
 
-	"prtui/internal/daemon"
-	"prtui/internal/hooks"
-	"prtui/internal/store"
+	"pr-manager/internal/daemon"
+	"pr-manager/internal/hooks"
+	"pr-manager/internal/store"
 )
 
-// `prtui daemon run|install|uninstall|restart|status` (SPEC sections
+// `pr-manager daemon run|install|uninstall|restart|status` (SPEC sections
 // 3, 6, 10.2; Task 10). Thin CLI adapters over internal/daemon: loop
 // + pidfile + log rotation for `run`, launchd plist lifecycle for the
 // rest. Signal wiring for `run` lives here (SIGTERM/SIGINT -> loop
 // context, SIGUSR1 -> buffered wake channel); the loop itself is
 // signal-free and unit-tested with plain channels.
 
-const daemonUsage = `Usage: prtui daemon <run|install|uninstall|restart|status> [options]
+const daemonUsage = `Usage: pr-manager daemon <run|install|uninstall|restart|status> [options]
 
 Commands:
   run                  Foreground poll loop (polls immediately, then per config interval/backoff; SIGUSR1 polls now)
@@ -35,7 +35,7 @@ Global flags: --config-dir <path>, --json
 
 func (c *cli) cmdDaemon(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "prtui daemon: missing subcommand (run, install, uninstall, restart, status)", "Run 'prtui daemon --help' for usage")
+		return c.fail("usage_error", "pr-manager daemon: missing subcommand (run, install, uninstall, restart, status)", "Run 'pr-manager daemon --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -52,7 +52,7 @@ func (c *cli) cmdDaemon(args []string) int {
 	case "status":
 		return c.cmdDaemonStatus(args[1:])
 	default:
-		return c.fail("usage_error", fmt.Sprintf("prtui daemon: unknown subcommand %q", args[0]), "Run 'prtui daemon --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager daemon: unknown subcommand %q", args[0]), "Run 'pr-manager daemon --help' for usage")
 	}
 }
 
@@ -71,15 +71,15 @@ func (c *cli) daemonManager(s *store.Store) *daemon.Manager {
 
 func (c *cli) cmdDaemonRun(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui daemon run [--config-dir <path>]\n\nRun the foreground poll loop: poll immediately, then every poll_interval_seconds (failure backoff up to 15m). SIGTERM/SIGINT finish the current poll and exit 0; SIGUSR1 queues one immediate poll. Refuses to start if another daemon holds daemon.pid.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager daemon run [--config-dir <path>]\n\nRun the foreground poll loop: poll immediately, then every poll_interval_seconds (failure backoff up to 15m). SIGTERM/SIGINT finish the current poll and exit 0; SIGUSR1 queues one immediate poll. Refuses to start if another daemon holds daemon.pid.\n")
 		return 0
 	}
 	positional, err := parseBoolFlags(args, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui daemon run: %v", err), "Run 'prtui daemon run --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager daemon run: %v", err), "Run 'pr-manager daemon run --help' for usage")
 	}
 	if len(positional) > 0 {
-		return c.fail("usage_error", fmt.Sprintf("prtui daemon run: unexpected argument %q", positional[0]), "Run 'prtui daemon run --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager daemon run: unexpected argument %q", positional[0]), "Run 'pr-manager daemon run --help' for usage")
 	}
 	s, ok := c.newStore()
 	if !ok {
@@ -123,7 +123,7 @@ func (c *cli) cmdDaemonRun(args []string) int {
 		case errors.Is(runErr, daemon.ErrAlreadyRunning):
 			return c.failExit("daemon_already_running", runErr.Error(), "Stop the running daemon (SIGTERM the PID in daemon.pid) first; if that PID is dead, the stale pidfile is replaced automatically", 2)
 		case errors.Is(runErr, daemon.ErrInvalidConfig):
-			return c.failExit("config_invalid", runErr.Error(), "Fix config.yaml ('prtui config validate') and re-run 'prtui daemon run'", 2)
+			return c.failExit("config_invalid", runErr.Error(), "Fix config.yaml ('pr-manager config validate') and re-run 'pr-manager daemon run'", 2)
 		default:
 			return c.failExit("daemon_failed", runErr.Error(), "", 2)
 		}
@@ -150,15 +150,15 @@ type daemonInstallData struct {
 
 func (c *cli) cmdDaemonInstall(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui daemon install [--config-dir <path>] [--json]\n\nWrite ~/Library/LaunchAgents/com.prtui.daemon.plist (absolute path to this binary + 'daemon run', RunAtLoad/KeepAlive, logs to <config-dir>/daemon.log, PATH captured from this shell or config environment.PATH verbatim) and load it with launchctl bootstrap. Idempotent; reinstall replaces.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager daemon install [--config-dir <path>] [--json]\n\nWrite ~/Library/LaunchAgents/com.pr-manager.daemon.plist (absolute path to this binary + 'daemon run', RunAtLoad/KeepAlive, logs to <config-dir>/daemon.log, PATH captured from this shell or config environment.PATH verbatim) and load it with launchctl bootstrap. Idempotent; reinstall replaces.\n")
 		return 0
 	}
 	positional, err := parseBoolFlags(args, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui daemon install: %v", err), "Run 'prtui daemon install --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager daemon install: %v", err), "Run 'pr-manager daemon install --help' for usage")
 	}
 	if len(positional) > 0 {
-		return c.fail("usage_error", fmt.Sprintf("prtui daemon install: unexpected argument %q", positional[0]), "Run 'prtui daemon install --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager daemon install: unexpected argument %q", positional[0]), "Run 'pr-manager daemon install --help' for usage")
 	}
 	s, ok := c.newStore()
 	if !ok {
@@ -202,15 +202,15 @@ type daemonUninstallData struct {
 
 func (c *cli) cmdDaemonUninstall(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui daemon uninstall [--config-dir <path>] [--json]\n\nUnload the launchd service (launchctl bootout) and remove the plist. Tolerant when nothing is installed.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager daemon uninstall [--config-dir <path>] [--json]\n\nUnload the launchd service (launchctl bootout) and remove the plist. Tolerant when nothing is installed.\n")
 		return 0
 	}
 	positional, err := parseBoolFlags(args, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui daemon uninstall: %v", err), "Run 'prtui daemon uninstall --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager daemon uninstall: %v", err), "Run 'pr-manager daemon uninstall --help' for usage")
 	}
 	if len(positional) > 0 {
-		return c.fail("usage_error", fmt.Sprintf("prtui daemon uninstall: unexpected argument %q", positional[0]), "Run 'prtui daemon uninstall --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager daemon uninstall: unexpected argument %q", positional[0]), "Run 'pr-manager daemon uninstall --help' for usage")
 	}
 	s, ok := c.newStore()
 	if !ok {
@@ -246,15 +246,15 @@ type daemonRestartData struct {
 
 func (c *cli) cmdDaemonRestart(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui daemon restart [--config-dir <path>] [--json]\n\nRestart the loaded daemon with 'launchctl kickstart -k'. Errors when the daemon is not loaded.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager daemon restart [--config-dir <path>] [--json]\n\nRestart the loaded daemon with 'launchctl kickstart -k'. Errors when the daemon is not loaded.\n")
 		return 0
 	}
 	positional, err := parseBoolFlags(args, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui daemon restart: %v", err), "Run 'prtui daemon restart --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager daemon restart: %v", err), "Run 'pr-manager daemon restart --help' for usage")
 	}
 	if len(positional) > 0 {
-		return c.fail("usage_error", fmt.Sprintf("prtui daemon restart: unexpected argument %q", positional[0]), "Run 'prtui daemon restart --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager daemon restart: unexpected argument %q", positional[0]), "Run 'pr-manager daemon restart --help' for usage")
 	}
 	s, ok := c.newStore()
 	if !ok {
@@ -262,7 +262,7 @@ func (c *cli) cmdDaemonRestart(args []string) int {
 	}
 	result, err := c.daemonManager(s).Restart()
 	if err != nil {
-		return c.failExit("daemon_not_loaded", err.Error(), "Run 'prtui daemon install' first", 2)
+		return c.failExit("daemon_not_loaded", err.Error(), "Run 'pr-manager daemon install' first", 2)
 	}
 	if c.opts.json {
 		c.printJSONSuccess(daemonRestartData{Label: result.Label, Loaded: true})
@@ -276,15 +276,15 @@ func (c *cli) cmdDaemonRestart(args []string) int {
 
 func (c *cli) cmdDaemonStatus(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui daemon status [--config-dir <path>] [--json]\n\nReport launchd loaded state, daemon PID (daemon.pid liveness), plist PATH, last poll/error/failures, and the next-poll estimate when the daemon is provably running (explicit unknown otherwise).\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager daemon status [--config-dir <path>] [--json]\n\nReport launchd loaded state, daemon PID (daemon.pid liveness), plist PATH, last poll/error/failures, and the next-poll estimate when the daemon is provably running (explicit unknown otherwise).\n")
 		return 0
 	}
 	positional, err := parseBoolFlags(args, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui daemon status: %v", err), "Run 'prtui daemon status --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager daemon status: %v", err), "Run 'pr-manager daemon status --help' for usage")
 	}
 	if len(positional) > 0 {
-		return c.fail("usage_error", fmt.Sprintf("prtui daemon status: unexpected argument %q", positional[0]), "Run 'prtui daemon status --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager daemon status: unexpected argument %q", positional[0]), "Run 'pr-manager daemon status --help' for usage")
 	}
 	s, ok := c.newStore()
 	if !ok {

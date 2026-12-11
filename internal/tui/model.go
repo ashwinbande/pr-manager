@@ -30,11 +30,11 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 
-	"prtui/internal/config"
-	"prtui/internal/core"
-	"prtui/internal/engine"
-	"prtui/internal/hooks"
-	"prtui/internal/store"
+	"pr-manager/internal/config"
+	"pr-manager/internal/core"
+	"pr-manager/internal/engine"
+	"pr-manager/internal/hooks"
+	"pr-manager/internal/store"
 )
 
 // Reader is the core surface the TUI depends on (Task 13: the Task 12

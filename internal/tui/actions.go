@@ -9,9 +9,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"prtui/internal/core"
-	"prtui/internal/engine"
-	"prtui/internal/hooks"
+	"pr-manager/internal/core"
+	"pr-manager/internal/engine"
+	"pr-manager/internal/hooks"
 )
 
 // Task 13 action overlays (SPEC sections 9.2, 9.4, 9.5, 12): composer,
@@ -966,7 +966,7 @@ func (m Model) logKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // runKeybindingCmd executes an owner keybinding command like a hook
 // command (core.RunKeybinding → hooks.Runner.RunCommand,
 // via=keybinding) with the selected-PR context, or the empty-PR
-// context on a feature/repo row (PR fields empty, PRTUI_FEATURE set
+// context on a feature/repo row (PR fields empty, PR_MANAGER_FEATURE set
 // when a feature is known). Runs as a tea.Cmd; the outcome returns as
 // keybindingDoneMsg and surfaces as a transient line — a failing,
 // timing-out or unrenderable command never crashes the TUI.

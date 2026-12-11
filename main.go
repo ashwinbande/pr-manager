@@ -7,30 +7,31 @@ import (
 	"time"
 )
 
-// version is the prtui build version. It can be overridden at build time:
+// version is the pr-manager build version. It can be overridden at build time:
 //
 //	go build -ldflags "-X main.version=1.2.3"
 var version = "dev"
 
-const usage = `prtui - Personal PR Tracker TUI/CLI
+const usage = `pr-manager - Personal PR Tracker TUI/CLI
 
 Usage:
-  prtui <command> [options]
-  prtui --help
-  prtui --version
+  pr-manager <command> [options]
+  pr-manager --help
+  pr-manager --version
 
 Commands:
   help        Show this help
-  version     Show the prtui version
+  version     Show the pr-manager version
   config      Manage config.yaml: init, validate, path
   doctor      Check gh, auth, and config validity
   feature     Manage features: create, list, show, archive, unarchive
   pr          Track PRs: list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze, open, diff, re-request, approve, comment, merge
   hooks       Inspect hooks: list, test, log
   daemon      Background poll loop: run, install, uninstall, restart, status
+  completion  Print shell completion: bash, zsh, fish
 
 Global flags (all commands): --config-dir <path>, --json, --yes
-With no command, prtui launches the TUI (SPEC section 9).
+With no command, pr-manager launches the TUI (SPEC section 9).
 `
 
 func main() {
@@ -48,7 +49,7 @@ func runWithClock(args []string, stdout, stderr io.Writer, nowFn func() time.Tim
 	opts, rest, err := splitGlobalFlags(args)
 	if err != nil {
 		c := &cli{stdout: stdout, stderr: stderr, opts: opts}
-		return c.fail("usage_error", err.Error(), "Run 'prtui --help' for usage")
+		return c.fail("usage_error", err.Error(), "Run 'pr-manager --help' for usage")
 	}
 	c := &cli{stdout: stdout, stderr: stderr, opts: opts, stdin: os.Stdin, now: nowFn,
 		interactive: isTerminalFile(stdout) && isTerminalFile(os.Stdin)}
@@ -64,7 +65,7 @@ func runWithClock(args []string, stdout, stderr io.Writer, nowFn func() time.Tim
 		fmt.Fprint(stdout, usage)
 		return 0
 	case "version", "--version":
-		fmt.Fprintf(stdout, "prtui %s\n", version)
+		fmt.Fprintf(stdout, "pr-manager %s\n", version)
 		return 0
 	case "config":
 		return c.cmdConfig(rest[1:])
@@ -78,7 +79,9 @@ func runWithClock(args []string, stdout, stderr io.Writer, nowFn func() time.Tim
 		return c.cmdHooks(rest[1:])
 	case "daemon":
 		return c.cmdDaemon(rest[1:])
+	case "completion":
+		return c.cmdCompletion(rest[1:])
 	default:
-		return c.fail("usage_error", fmt.Sprintf("unknown command %q", rest[0]), "Run 'prtui --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("unknown command %q", rest[0]), "Run 'pr-manager --help' for usage")
 	}
 }

@@ -16,7 +16,7 @@ import (
 
 // Launchd identity (SPEC section 6).
 const (
-	Label         = "com.prtui.daemon"
+	Label         = "com.pr-manager.daemon"
 	PlistFileName = Label + ".plist"
 )
 
@@ -24,7 +24,7 @@ const (
 // applies (SPEC 6: gh & friends typically live in one of these).
 var FallbackPATHEntries = []string{"/opt/homebrew/bin", "/usr/local/bin"}
 
-// PlistPathForHome returns <home>/Library/LaunchAgents/com.prtui.daemon.plist.
+// PlistPathForHome returns <home>/Library/LaunchAgents/com.pr-manager.daemon.plist.
 func PlistPathForHome(home string) (string, error) {
 	if home == "" {
 		var err error
@@ -81,7 +81,7 @@ func PATHContains(pathEnv, dir string) bool {
 }
 
 // ProgramArguments builds the plist ProgramArguments for
-// `prtui daemon run`, with --config-dir only for a non-default dir.
+// `pr-manager daemon run`, with --config-dir only for a non-default dir.
 func ProgramArguments(binaryPath, configDir string, includeConfigDir bool) []string {
 	args := []string{binaryPath, "daemon", "run"}
 	if includeConfigDir {
@@ -91,7 +91,7 @@ func ProgramArguments(binaryPath, configDir string, includeConfigDir bool) []str
 }
 
 // IsDefaultConfigDir reports whether configDir is the SPEC section 4
-// default (~/.config/prtui) under home.
+// default (~/.config/pr-manager) under home.
 func IsDefaultConfigDir(configDir, home string) bool {
 	if home == "" {
 		h, err := os.UserHomeDir()
@@ -100,7 +100,7 @@ func IsDefaultConfigDir(configDir, home string) bool {
 		}
 		home = h
 	}
-	return filepath.Clean(configDir) == filepath.Clean(filepath.Join(home, ".config", "prtui"))
+	return filepath.Clean(configDir) == filepath.Clean(filepath.Join(home, ".config", "pr-manager"))
 }
 
 // PlistParams is everything GeneratePlist needs.
@@ -166,7 +166,7 @@ func GeneratePlist(p PlistParams) ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
-// PlistInfo is the parsed view of an installed plist that prtui reads
+// PlistInfo is the parsed view of an installed plist that pr-manager reads
 // back (doctor's launchd-PATH check, daemon status).
 type PlistInfo struct {
 	Label             string

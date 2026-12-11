@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"prtui/internal/github"
-	"prtui/internal/hooks"
-	"prtui/internal/store"
+	"pr-manager/internal/github"
+	"pr-manager/internal/hooks"
+	"pr-manager/internal/store"
 )
 
 // Task 13 core additions (SPEC sections 6, 8.5, 9.4, 12): the shared
@@ -110,7 +110,7 @@ features:
 	// Command writes the rendered title + env number into the
 	// config dir (the hook cwd) so execution is observable.
 	res, err := svc.RunKeybinding(context.Background(),
-		`printf %s "$PRTUI_TITLE" > kb-out.txt; printf %s {{pr_url}} >> kb-out.txt`, built.Context)
+		`printf %s "$PR_MANAGER_TITLE" > kb-out.txt; printf %s {{pr_url}} >> kb-out.txt`, built.Context)
 	if err != nil {
 		t.Fatalf("RunKeybinding: %v", err)
 	}

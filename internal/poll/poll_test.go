@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"prtui/internal/github"
-	"prtui/internal/poll"
-	"prtui/internal/store"
+	"pr-manager/internal/github"
+	"pr-manager/internal/poll"
+	"pr-manager/internal/store"
 )
 
 // Fake-gh harness (SPEC section 16), mirroring internal/github's test

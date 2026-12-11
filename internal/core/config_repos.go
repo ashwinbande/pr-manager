@@ -7,7 +7,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"prtui/internal/store"
+	"pr-manager/internal/store"
 )
 
 // ensureReposInConfig appends any repo in repos that is absent from

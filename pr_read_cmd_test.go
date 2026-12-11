@@ -36,7 +36,7 @@ func mustRunPinned(t *testing.T, dir string, rest ...string) (string, string) {
 func compareGolden(t *testing.T, name, got string) {
 	t.Helper()
 	path := filepath.Join("testdata", "golden", name)
-	if os.Getenv("PRTUI_UPDATE_GOLDEN") == "1" {
+	if os.Getenv("PR_MANAGER_UPDATE_GOLDEN") == "1" {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatalf("mkdir golden dir: %v", err)
 		}
@@ -47,7 +47,7 @@ func compareGolden(t *testing.T, name, got string) {
 	}
 	want, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("read golden %s: %v (regenerate with PRTUI_UPDATE_GOLDEN=1)", path, err)
+		t.Fatalf("read golden %s: %v (regenerate with PR_MANAGER_UPDATE_GOLDEN=1)", path, err)
 	}
 	if got != string(want) {
 		t.Fatalf("golden %s mismatch\n--- got ---\n%s\n--- want ---\n%s", name, got, want)

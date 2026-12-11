@@ -1,4 +1,4 @@
-/prtui
+/pr-manager
 *.log
 config.yaml
 tracking.yaml

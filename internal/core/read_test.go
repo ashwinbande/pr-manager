@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"prtui/internal/store"
+	"pr-manager/internal/store"
 )
 
 // Task 7 read tests: ListPRs/ShowPR join tracking + state snapshots

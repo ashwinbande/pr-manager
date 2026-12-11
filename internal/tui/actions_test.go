@@ -12,10 +12,10 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"prtui/internal/core"
-	"prtui/internal/github"
-	"prtui/internal/hooks"
-	"prtui/internal/store"
+	"pr-manager/internal/core"
+	"pr-manager/internal/github"
+	"pr-manager/internal/hooks"
+	"pr-manager/internal/store"
 )
 
 // Task 13 teatest suite (SPEC sections 9.2, 9.4, 9.5, 12): composer
@@ -692,7 +692,7 @@ func TestDaemonMenuShowsStatusAndHints(t *testing.T) {
 	waitForText(t, tm, "Entity resolution")
 	sendKey(tm, "D")
 	waitForText(t, tm, "daemon — status", "running: no", "last poll: 2026-12-11T09:59:00Z",
-		"hint: prtui daemon install", "hint: prtui daemon restart", "never installs")
+		"hint: pr-manager daemon install", "hint: pr-manager daemon restart", "never installs")
 	sendKey(tm, "esc")
 	m := finalModel(t, tm)
 	if m.overlay != overlayNone {
@@ -746,7 +746,7 @@ repos:
   - name: delightiq/diq-frontend
     require_ci: false
 keybindings:
-  G: 'printf %s "$PRTUI_PR_NUMBER" > kb.txt; printf %s "$PRTUI_TITLE" >> kb.txt; printf %s {{pr_url}} >> kb.txt'
+  G: 'printf %s "$PR_MANAGER_PR_NUMBER" > kb.txt; printf %s "$PR_MANAGER_TITLE" >> kb.txt; printf %s {{pr_url}} >> kb.txt'
 `
 
 func TestCustomKeybindingExecutesWithPRAndFeatureContext(t *testing.T) {

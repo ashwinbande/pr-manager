@@ -39,8 +39,8 @@ func TestVersion(t *testing.T) {
 		if code != 0 {
 			t.Errorf("args %v: exit code = %d, want 0", args, code)
 		}
-		if !strings.Contains(stdout, "prtui ") {
-			t.Errorf("args %v: stdout = %q, want it to contain %q", args, stdout, "prtui ")
+		if !strings.Contains(stdout, "pr-manager ") {
+			t.Errorf("args %v: stdout = %q, want it to contain %q", args, stdout, "pr-manager ")
 		}
 		if stderr != "" {
 			t.Errorf("args %v: stderr = %q, want empty", args, stderr)

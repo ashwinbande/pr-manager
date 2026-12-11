@@ -7,7 +7,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
-	"prtui/internal/core"
+	"pr-manager/internal/core"
 )
 
 // View renders the whole screen: header band (title, stale
@@ -19,7 +19,7 @@ func (m Model) View() string {
 	height := m.effectiveHeight()
 
 	var b strings.Builder
-	b.WriteString(titleStyle.Render("prtui"))
+	b.WriteString(titleStyle.Render("pr-manager"))
 	b.WriteString(dimStyle.Render(" — tracked PRs"))
 	if m.effectiveStale() && m.loaded {
 		b.WriteString("\n")

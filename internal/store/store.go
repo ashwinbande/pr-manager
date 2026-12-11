@@ -1,4 +1,4 @@
-// Package store implements SPEC section 4 file persistence for prtui:
+// Package store implements SPEC section 4 file persistence for pr-manager:
 // config.yaml / tracking.yaml via yaml.Node read-modify-write (comments and
 // formatting preserved), state.yaml / ui.yaml via structs, atomic writes,
 // O_EXCL PID lockfiles, and the tracking.yaml hash reload-and-reapply guard.
@@ -66,7 +66,7 @@ type Store struct {
 	Now func() time.Time
 }
 
-// New resolves dir (explicit > $PRTUI_CONFIG_DIR > ~/.config/prtui) and
+// New resolves dir (explicit > $PR_MANAGER_CONFIG_DIR > ~/.config/pr-manager) and
 // expands a leading "~".
 func New(dir string) (*Store, error) {
 	resolved, err := ResolveDir(dir)
@@ -82,20 +82,20 @@ func ResolveDir(explicit string) (string, error) {
 	if explicit != "" {
 		return ExpandHome(explicit)
 	}
-	if fromEnv := os.Getenv("PRTUI_CONFIG_DIR"); fromEnv != "" {
+	if fromEnv := os.Getenv("PR_MANAGER_CONFIG_DIR"); fromEnv != "" {
 		return ExpandHome(fromEnv)
 	}
 	return DefaultDir()
 }
 
-// DefaultDir is ~/.config/prtui per SPEC section 4. Note this is not
+// DefaultDir is ~/.config/pr-manager per SPEC section 4. Note this is not
 // os.UserConfigDir(), which on macOS points at ~/Library/Application Support.
 func DefaultDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".config", "prtui"), nil
+	return filepath.Join(home, ".config", "pr-manager"), nil
 }
 
 // ExpandHome expands a leading "~" or "~/".

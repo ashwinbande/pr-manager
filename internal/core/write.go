@@ -9,10 +9,10 @@ import (
 	"strings"
 	"syscall"
 
-	"prtui/internal/engine"
-	"prtui/internal/github"
-	"prtui/internal/poll"
-	"prtui/internal/store"
+	"pr-manager/internal/engine"
+	"pr-manager/internal/github"
+	"pr-manager/internal/poll"
+	"pr-manager/internal/store"
 )
 
 // GitHub write operations (SPEC sections 3, 5, 10.2, 10.5, 10.6, 11,
@@ -174,7 +174,7 @@ func prepareBodyFile(body BodyInput, required bool) (path string, cleanup func()
 		return "", noop, usageError(CodeInvalidBody, "pass only one of --body or --body-file", "")
 	}
 	if body.Text != nil {
-		f, cerr := os.CreateTemp("", "prtui-body-*.txt")
+		f, cerr := os.CreateTemp("", "pr-manager-body-*.txt")
 		if cerr != nil {
 			return "", noop, fmt.Errorf("create temp body file: %w", cerr)
 		}

@@ -3,7 +3,7 @@ package engine
 import (
 	"testing"
 
-	"prtui/internal/github"
+	"pr-manager/internal/github"
 )
 
 func crPR(decision string, reviews []github.Review) github.PR {

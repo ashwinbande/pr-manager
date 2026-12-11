@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"prtui/internal/engine"
-	"prtui/internal/github"
-	"prtui/internal/poll"
-	"prtui/internal/store"
+	"pr-manager/internal/engine"
+	"pr-manager/internal/github"
+	"pr-manager/internal/poll"
+	"pr-manager/internal/store"
 )
 
 // Read views for `pr list` / `pr show` (SPEC sections 5, 7.1, 7.4,

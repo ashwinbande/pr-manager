@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"prtui/internal/store"
+	"pr-manager/internal/store"
 )
 
 var baseTime = time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)

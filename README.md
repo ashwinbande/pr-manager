@@ -1,4 +1,4 @@
-# prtui
+# pr-manager
 
 Personal PR tracker for one Mac: a BubbleTea TUI, a scriptable CLI, and a
 background launchd daemon that polls your tracked PRs via `gh` and runs
@@ -18,19 +18,27 @@ build history and acceptance checklist: `tasks/todo.md`.
 Requires Go (macOS 14+ assumed) and an authed `gh` at runtime.
 
 ```sh
-go build -o prtui .
-./prtui --help
+go build -o pr-manager .
+./pr-manager --help
+```
+
+Shell completion (generated from the command table; add one line to your rc):
+
+```sh
+source <(pr-manager completion bash)   # bash
+source <(pr-manager completion zsh)    # zsh
+pr-manager completion fish | source    # fish
 ```
 
 ## First run: config
 
 ```sh
-./prtui config init        # writes ~/.config/prtui/config.yaml (hooks commented out)
-./prtui doctor             # gh present/authed + config validity
+./pr-manager config init        # writes ~/.config/pr-manager/config.yaml (hooks commented out)
+./pr-manager doctor             # gh present/authed + config validity
 ```
 
-All state lives in one config dir (default `~/.config/prtui/`,
-override with `--config-dir <path>` or `PRTUI_CONFIG_DIR`):
+All state lives in one config dir (default `~/.config/pr-manager/`,
+override with `--config-dir <path>` or `PR_MANAGER_CONFIG_DIR`):
 
 | File | Written by | What |
 |---|---|---|
@@ -48,12 +56,12 @@ tool's own writes go through YAML node trees so your comments survive.
 ## Tracking your PRs
 
 ```sh
-./prtui feature create "Entity resolution"
-./prtui pr add https://github.com/delightiq/diq-backend/pull/7002 --feature "Entity resolution"
-./prtui pr mark self-reviewed delightiq/diq-backend#7002
-./prtui pr mark team-asked delightiq/diq-backend#7002
-./prtui pr list            # text tree, same information as the TUI
-./prtui pr list --json     # {"schema_version": 1, "ok": true, "data": ...}
+./pr-manager feature create "Entity resolution"
+./pr-manager pr add https://github.com/delightiq/diq-backend/pull/7002 --feature "Entity resolution"
+./pr-manager pr mark self-reviewed delightiq/diq-backend#7002
+./pr-manager pr mark team-asked delightiq/diq-backend#7002
+./pr-manager pr list            # text tree, same information as the TUI
+./pr-manager pr list --json     # {"schema_version": 1, "ok": true, "data": ...}
 ```
 
 Or hand-write `tracking.yaml` (a PR lives under exactly one feature;
@@ -72,12 +80,12 @@ features:
 Dogfood tip used for the first real install: file each repo's existing
 open PRs under one `Unfiled — <owner/repo>` feature per repo, in
 `createdAt`-ascending order with stack `1..N`, poll once, then regroup
-into real features in the TUI with `f` (or `prtui pr move-feature` —
+into real features in the TUI with `f` (or `pr-manager pr move-feature` —
 manual flags move with the PR). Until regrouped, the oldest PR in each
 Unfiled bucket stack-blocks everything above it; that is the manual
 stack order working as designed, not a bug.
 
-In the TUI (`./prtui` with no command): `j/k` move, `h/l`/`Enter`
+In the TUI (`./pr-manager` with no command): `j/k` move, `h/l`/`Enter`
 collapse, `v` detail, `d` diff, `a`/`c` approve/comment composer,
 `m` merge (confirm modal; hard blocks are enforced live, §12 of the
 spec), `S` self-reviewed, `T` team-asked, `z` snooze, `n`/`p` new
@@ -87,11 +95,11 @@ archive feature, `D` daemon status, `L` action log, `?` help, `q` quit.
 ## Daemon
 
 ```sh
-./prtui daemon install     # launchd agent; captures your PATH so gh resolves
-./prtui daemon status      # loaded?, PID, plist PATH, last poll, next poll
-./prtui daemon restart
-./prtui daemon uninstall   # removes the plist and unloads the agent
-./prtui doctor             # re-checks config, gh auth, and the plist PATH
+./pr-manager daemon install     # launchd agent; captures your PATH so gh resolves
+./pr-manager daemon status      # loaded?, PID, plist PATH, last poll, next poll
+./pr-manager daemon restart
+./pr-manager daemon uninstall   # removes the plist and unloads the agent
+./pr-manager doctor             # re-checks config, gh auth, and the plist PATH
 ```
 
 `daemon run` polls immediately, then per `poll_interval_seconds`
@@ -106,9 +114,9 @@ Hooks are the only side effects outside the tool. They ship **empty —
 nothing external runs until you uncomment/add a command** — and
 commands you add run via `sh -c` with your privileges, so treat
 `config.yaml` like a shell rc file. Use environment variables inside
-your own quotes (`"$PRTUI_TITLE"`); `{{placeholders}}` must stand bare
+your own quotes (`"$PR_MANAGER_TITLE"`); `{{placeholders}}` must stand bare
 (unquoted) and are shell-escaped for you. Test safely first:
-`prtui hooks test <event> --pr <PRREF>` renders without running;
+`pr-manager hooks test <event> --pr <PRREF>` renders without running;
 add `--execute` to run and log it (`via=hooks-test`).
 
 macOS notification on approval (built-in `osascript`, nothing to install):
@@ -116,7 +124,7 @@ macOS notification on approval (built-in `osascript`, nothing to install):
 ```yaml
 hooks:
   review_approved:
-    - command: 'osascript -e "display notification \"#$PRTUI_PR_NUMBER approved\" with title \"prtui\""'
+    - command: 'osascript -e "display notification \"#$PR_MANAGER_PR_NUMBER approved\" with title \"pr-manager\""'
 ```
 
 Orca/Slack ping on a long-waiting review (commented — set your channel):
@@ -124,7 +132,7 @@ Orca/Slack ping on a long-waiting review (commented — set your channel):
 ```yaml
 # hooks:
 #   reminder_due:
-#     - command: "orca slack post '#team' --message \"Friendly ping: $PRTUI_PR_URL waiting on $PRTUI_REVIEWERS for $PRTUI_WAITING_HOURS hours\""
+#     - command: "orca slack post '#team' --message \"Friendly ping: $PR_MANAGER_PR_URL waiting on $PR_MANAGER_REVIEWERS for $PR_MANAGER_WAITING_HOURS hours\""
 ```
 
 Events: `review_approved`, `review_changes_requested`,
@@ -132,14 +140,15 @@ Events: `review_approved`, `review_changes_requested`,
 `pr_merged`, `pr_closed`, `ready_to_merge`, `stack_unblocked`,
 `reminder_due`. With no hooks configured the daemon still records
 `event-detected (no hooks configured)` lines in `actions.log`
-(`prtui hooks log`).
+(`pr-manager hooks log`).
 
 ## CLI cheat-sheet
 
-`prtui --help`, plus `--help` on every subcommand, is the full surface:
+`pr-manager --help`, plus `--help` on every subcommand, is the full surface:
 `config init|validate|path`, `doctor`, `feature create|list|show|archive|unarchive`,
 `pr list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|open|diff|re-request|approve|comment|merge`,
-`hooks list|test|log`, `daemon run|install|uninstall|restart|status`.
+`hooks list|test|log`, `daemon run|install|uninstall|restart|status`,
+`completion bash|zsh|fish`.
 Every command supports `--json` (envelope above) with stable exit codes
 (0 ok · 2 usage/config · 3 `gh` failure · 4 safeguard-blocked ·
 5 stale when `--require-fresh` is passed), so agents and scripts can

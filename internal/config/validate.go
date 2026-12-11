@@ -7,7 +7,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"prtui/internal/store"
+	"pr-manager/internal/store"
 )
 
 // Issue is one validation finding: a dotted config path, a source line

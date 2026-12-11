@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"prtui/internal/store"
+	"pr-manager/internal/store"
 )
 
 // Task 9 actions.log tests (SPEC section 8.5): append + reverse-chunk

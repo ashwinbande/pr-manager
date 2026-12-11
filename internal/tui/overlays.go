@@ -280,7 +280,7 @@ func helpStaticLines() []string {
 		"ctrl+c         quit anywhere",
 		"ctrl+s         submit composer / URL prompts",
 		"custom keys    config.yaml keybindings run like hook commands",
-		"               ({{placeholders}}, PRTUI_* env, via=keybinding in",
+		"               ({{placeholders}}, PR_MANAGER_* env, via=keybinding in",
 		"               actions.log); built-in keys cannot be rebound.",
 		"PR-scoped keys (o v d r a c m S T z x f [ ] L) on a feature/repo",
 		"row do nothing but show 'select a PR first'.",
@@ -336,7 +336,7 @@ func (m Model) daemonLines(width int) []string {
 		} else if st.PlistPath != "" {
 			lines = append(lines, "launchd plist: absent "+st.PlistPath)
 		}
-		lines = append(lines, "loaded: see `prtui daemon status` (menu shows pidfile + plist only)")
+		lines = append(lines, "loaded: see `pr-manager daemon status` (menu shows pidfile + plist only)")
 		if st.PlistError != "" {
 			lines = append(lines, "plist: "+st.PlistError)
 		}
@@ -355,9 +355,9 @@ func (m Model) daemonLines(width int) []string {
 		)
 	}
 	lines = append(lines,
-		"hint: prtui daemon install   # install + load under launchd",
-		"hint: prtui daemon restart   # restart the loaded daemon",
-		"hint: prtui daemon status    # full loaded/PATH/next-poll status",
+		"hint: pr-manager daemon install   # install + load under launchd",
+		"hint: pr-manager daemon restart   # restart the loaded daemon",
+		"hint: pr-manager daemon status    # full loaded/PATH/next-poll status",
 	)
 	return lines
 }

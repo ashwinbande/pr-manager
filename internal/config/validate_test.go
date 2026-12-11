@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"prtui/internal/store"
+	"pr-manager/internal/store"
 )
 
 func writeAndLoad(t *testing.T, content string) (*store.Store, *store.NodeFile, string) {
@@ -89,7 +89,7 @@ func configWithHookCommand(yamlCommandScalar string) string {
 }
 
 // SPEC section 8.2 acceptance: quoted placeholders rejected, bare tokens
-// and $PRTUI_* env vars accepted.
+// and $PR_MANAGER_* env vars accepted.
 func TestValidateHookPlaceholders(t *testing.T) {
 	_, f, _ := writeAndLoad(t, configWithHookCommand(`'echo "Hello {{title}}"'`))
 	r := Validate(f, false)
@@ -104,7 +104,7 @@ func TestValidateHookPlaceholders(t *testing.T) {
 		t.Errorf("errors do not name the offending command: %q", text)
 	}
 
-	_, f2, _ := writeAndLoad(t, configWithHookCommand(`'echo {{title}} "$PRTUI_TITLE" -open {{pr_url}}'`))
+	_, f2, _ := writeAndLoad(t, configWithHookCommand(`'echo {{title}} "$PR_MANAGER_TITLE" -open {{pr_url}}'`))
 	r2 := Validate(f2, true)
 	if r2.HasErrors() || len(r2.Warnings) > 0 {
 		t.Fatalf("bare placeholder + env var config should validate clean, got errors=%v warnings=%v", r2.Errors, r2.Warnings)

@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"prtui/internal/github"
-	"prtui/internal/store"
+	"pr-manager/internal/github"
+	"pr-manager/internal/store"
 )
 
 var testNow = time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)

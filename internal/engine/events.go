@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"prtui/internal/github"
-	"prtui/internal/store"
+	"pr-manager/internal/github"
+	"pr-manager/internal/store"
 )
 
 // Event detection (SPEC section 7.2) and the reminder lifecycle
@@ -115,7 +115,7 @@ const (
 )
 
 // EventContext carries everything hook rendering needs (SPEC section
-// 8.2 placeholders and PRTUI_* environment). It is built by Detect;
+// 8.2 placeholders and PR_MANAGER_* environment). It is built by Detect;
 // Task 9's runner fills ConfigDir (the daemon knows the config dir,
 // detection does not).
 type EventContext struct {

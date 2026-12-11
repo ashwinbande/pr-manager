@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"prtui/internal/github"
-	"prtui/internal/store"
+	"pr-manager/internal/github"
+	"pr-manager/internal/store"
 )
 
 // Status is a derived primary status (SPEC section 7.1). The string

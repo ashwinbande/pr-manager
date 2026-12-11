@@ -1,4 +1,4 @@
-module prtui
+module pr-manager
 
 go 1.27.5
 

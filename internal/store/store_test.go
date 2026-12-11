@@ -22,7 +22,7 @@ func TestPaths(t *testing.T) {
 }
 
 func TestResolveDirPrecedence(t *testing.T) {
-	t.Setenv("PRTUI_CONFIG_DIR", "/from/env")
+	t.Setenv("PR_MANAGER_CONFIG_DIR", "/from/env")
 
 	got, err := ResolveDir("/explicit")
 	if err != nil || got != "/explicit" {
@@ -34,17 +34,17 @@ func TestResolveDirPrecedence(t *testing.T) {
 		t.Errorf("env: got %q err %v, want /from/env", got, err)
 	}
 
-	t.Setenv("PRTUI_CONFIG_DIR", "")
+	t.Setenv("PR_MANAGER_CONFIG_DIR", "")
 	got, err = DefaultDir()
 	if err != nil {
 		t.Fatalf("DefaultDir: %v", err)
 	}
-	// SPEC section 4: ~/.config/prtui (not macOS ~/Library/Application Support).
-	if !strings.HasSuffix(got, filepath.Join(".config", "prtui")) {
-		t.Errorf("DefaultDir = %q, want it to end in .config/prtui", got)
+	// SPEC section 4: ~/.config/pr-manager (not macOS ~/Library/Application Support).
+	if !strings.HasSuffix(got, filepath.Join(".config", "pr-manager")) {
+		t.Errorf("DefaultDir = %q, want it to end in .config/pr-manager", got)
 	}
 	got, err = ResolveDir("")
-	if err != nil || !strings.HasSuffix(got, filepath.Join(".config", "prtui")) {
+	if err != nil || !strings.HasSuffix(got, filepath.Join(".config", "pr-manager")) {
 		t.Errorf("ResolveDir with no override = %q err %v, want the default dir", got, err)
 	}
 }
@@ -54,7 +54,7 @@ func TestExpandHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	home = filepath.Dir(filepath.Dir(home)) // strip .config/prtui
+	home = filepath.Dir(filepath.Dir(home)) // strip .config/pr-manager
 
 	got, err := ExpandHome("~/x/y")
 	if err != nil || got != filepath.Join(home, "x", "y") {
@@ -72,7 +72,7 @@ func TestExpandHome(t *testing.T) {
 
 func TestNewUsesEnv(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("PRTUI_CONFIG_DIR", dir)
+	t.Setenv("PR_MANAGER_CONFIG_DIR", dir)
 	s, err := New("")
 	if err != nil {
 		t.Fatalf("New: %v", err)

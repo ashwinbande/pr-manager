@@ -1,10 +1,10 @@
 package main
 
 import (
-	"prtui/internal/tui"
+	"pr-manager/internal/tui"
 )
 
-// `prtui` with no subcommand launches the TUI (SPEC section 9;
+// `pr-manager` with no subcommand launches the TUI (SPEC section 9;
 // Task 12). Global flags (--config-dir) are stripped by
 // splitGlobalFlags before dispatch, so they are honoured here by
 // construction.
@@ -22,7 +22,7 @@ var launchTUI = func(c *cli) int {
 		return c.fail("usage_error", err.Error(), "Set --config-dir to a writable directory")
 	}
 	if err := tui.RunWithOptions(svc, svc.Store, tui.Options{Now: c.now}); err != nil {
-		return c.fail("tui_error", err.Error(), "Run 'prtui --help' for usage")
+		return c.fail("tui_error", err.Error(), "Run 'pr-manager --help' for usage")
 	}
 	return 0
 }

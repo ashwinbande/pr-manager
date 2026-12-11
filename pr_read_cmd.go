@@ -5,10 +5,10 @@ import (
 	"strings"
 	"time"
 
-	"prtui/internal/core"
+	"pr-manager/internal/core"
 )
 
-// `prtui pr list` / `prtui pr show` (SPEC sections 7.1, 7.4, 9.1,
+// `pr-manager pr list` / `pr-manager pr show` (SPEC sections 7.1, 7.4, 9.1,
 // 9.3, 10.2, 10.5; Task 7). Reads come only from tracking.yaml +
 // state.yaml via internal/core — no GitHub calls here. Text mode is
 // the TUI tree information content in plain text (never colour when
@@ -21,7 +21,7 @@ import (
 
 func (c *cli) cmdPRList(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui pr list [--feature <name>] [--repo <owner/repo>] [--status <derived-status>] [--open-only] [--require-fresh] [--config-dir <path>] [--json]\n\nList tracked PRs as a Feature > Repo > PR tree (archived features excluded). --status takes a derived status (see SPEC section 7.1, plus \"unknown\" for never-polled PRs). --require-fresh exits 5 when daemon state is stale.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr list [--feature <name>] [--repo <owner/repo>] [--status <derived-status>] [--open-only] [--require-fresh] [--config-dir <path>] [--json]\n\nList tracked PRs as a Feature > Repo > PR tree (archived features excluded). --status takes a derived status (see SPEC section 7.1, plus \"unknown\" for never-polled PRs). --require-fresh exits 5 when daemon state is stale.\n")
 		return 0
 	}
 	openOnly := false
@@ -30,10 +30,10 @@ func (c *cli) cmdPRList(args []string) int {
 		map[string]bool{"feature": false, "repo": false, "status": false},
 		map[string]*bool{"open-only": &openOnly, "require-fresh": &requireFresh})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui pr list: %v", err), "Run 'prtui pr list --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr list: %v", err), "Run 'pr-manager pr list --help' for usage")
 	}
 	if len(positional) > 0 {
-		return c.fail("usage_error", fmt.Sprintf("prtui pr list: unexpected argument %q", positional[0]), "Run 'prtui pr list --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr list: unexpected argument %q", positional[0]), "Run 'pr-manager pr list --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {
@@ -63,7 +63,7 @@ func (c *cli) cmdPRList(args []string) int {
 
 func (c *cli) cmdPRShow(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui pr show <PRREF> [--repo <owner/repo>] [--require-fresh] [--config-dir <path>] [--json]\n\nShow one tracked PR: tracking entry, latest snapshot, derived status and its inputs, stack neighbours, manual flags.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr show <PRREF> [--repo <owner/repo>] [--require-fresh] [--config-dir <path>] [--json]\n\nShow one tracked PR: tracking entry, latest snapshot, derived status and its inputs, stack neighbours, manual flags.\n")
 		return 0
 	}
 	requireFresh := false
@@ -71,10 +71,10 @@ func (c *cli) cmdPRShow(args []string) int {
 		map[string]bool{"repo": false},
 		map[string]*bool{"require-fresh": &requireFresh})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui pr show: %v", err), "Run 'prtui pr show --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr show: %v", err), "Run 'pr-manager pr show --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "prtui pr show: exactly one PRREF is required", "Run 'prtui pr show --help' for usage")
+		return c.fail("usage_error", "pr-manager pr show: exactly one PRREF is required", "Run 'pr-manager pr show --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {

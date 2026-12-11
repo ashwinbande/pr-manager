@@ -11,14 +11,14 @@ func TestScanCommandValid(t *testing.T) {
 		`echo --flag={{title}}`,
 		`{{config_dir}}/notify.sh {{event}} {{pr_number}}`,
 		`echo {{ title }}`, // surrounding spaces in the token are tolerated
-		`echo "$PRTUI_TITLE"`,
-		`echo $PRTUI_TITLE`,
-		`echo "$PRTUI_PR_URL waiting on $PRTUI_REVIEWERS"`,
-		`echo ${PRTUI_TITLE}`,
-		`echo "$HOME and $$ and $1"`, // non-PRTUI shell constructs are not policed
-		`echo "a\"b" {{title}}`,      // escaped quote does not open a quoted span
-		`echo 'it'\''s' {{title}}`,   // escaped single quote in unquoted state, then a bare token
-		`echo '$PRTUI_NOT_EXPANDED'`, // single-quoted env text is a literal, not an expansion
+		`echo "$PR_MANAGER_TITLE"`,
+		`echo $PR_MANAGER_TITLE`,
+		`echo "$PR_MANAGER_PR_URL waiting on $PR_MANAGER_REVIEWERS"`,
+		`echo ${PR_MANAGER_TITLE}`,
+		`echo "$HOME and $$ and $1"`,      // non-PR_MANAGER_ shell constructs are not policed
+		`echo "a\"b" {{title}}`,           // escaped quote does not open a quoted span
+		`echo 'it'\''s' {{title}}`,        // escaped single quote in unquoted state, then a bare token
+		`echo '$PR_MANAGER_NOT_EXPANDED'`, // single-quoted env text is a literal, not an expansion
 		`echo plain text with no tokens`,
 	}
 	for _, cmd := range valid {
@@ -69,13 +69,13 @@ func TestScanCommandRejectsUnknownAndUnterminated(t *testing.T) {
 		wantSub string
 	}{
 		{`echo {{bogus}}`, "unknown placeholder {{bogus}}"},
-		{`echo {{PRTUI_TITLE}}`, "unknown placeholder"},
+		{`echo {{PR_MANAGER_TITLE}}`, "unknown placeholder"},
 		{`echo {{}}`, "empty placeholder"},
 		{`echo {{title}`, "unterminated placeholder"},
 		{`echo {{title`, "unterminated placeholder"},
-		{`echo $PRTUI_TITEL`, "unknown environment variable $PRTUI_TITEL"},
-		{`echo "$PRTUI_TITEL"`, "unknown environment variable $PRTUI_TITEL"},
-		{`echo ${PRTUI_NOPE}`, "unknown environment variable $PRTUI_NOPE"},
+		{`echo $PR_MANAGER_TITEL`, "unknown environment variable $PR_MANAGER_TITEL"},
+		{`echo "$PR_MANAGER_TITEL"`, "unknown environment variable $PR_MANAGER_TITEL"},
+		{`echo ${PR_MANAGER_NOPE}`, "unknown environment variable $PR_MANAGER_NOPE"},
 		{`echo "unterminated`, "unterminated double quote"},
 		{`echo 'unterminated`, "unterminated single quote"},
 	}

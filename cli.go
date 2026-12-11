@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"prtui/internal/daemon"
-	"prtui/internal/store"
+	"pr-manager/internal/daemon"
+	"pr-manager/internal/store"
 )
 
 // CLI plumbing shared by all commands (SPEC section 10.2 global flags and
@@ -142,7 +142,7 @@ func hasHelpFlag(args []string) bool {
 }
 
 // newStore resolves the config dir (explicit --config-dir >
-// $PRTUI_CONFIG_DIR > ~/.config/prtui). ok=false means the error has
+// $PR_MANAGER_CONFIG_DIR > ~/.config/pr-manager). ok=false means the error has
 // already been reported and the caller should return exit code 2.
 func (c *cli) newStore() (s *store.Store, ok bool) {
 	s, err := store.New(c.opts.configDir)

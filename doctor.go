@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"prtui/internal/config"
-	"prtui/internal/daemon"
-	"prtui/internal/store"
+	"pr-manager/internal/config"
+	"pr-manager/internal/daemon"
+	"pr-manager/internal/store"
 )
 
-// `prtui doctor` (Tasks 2+10): gh present + authed, config validates,
+// `pr-manager doctor` (Tasks 2+10): gh present + authed, config validates,
 // config-dir paths reported, and the launchd environment verified
 // (SPEC 6/10.2): the installed plist's EnvironmentVariables.PATH must
 // contain the directory of the gh resolved from the current shell.
@@ -55,15 +55,15 @@ type doctorOutcome struct {
 
 func (c *cli) cmdDoctor(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: prtui doctor [--config-dir <path>] [--json]\n\nCheck gh presence/auth, config validity, the installed launchd plist PATH, and report config-dir paths.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager doctor [--config-dir <path>] [--json]\n\nCheck gh presence/auth, config validity, the installed launchd plist PATH, and report config-dir paths.\n")
 		return 0
 	}
 	positional, err := parseBoolFlags(args, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("prtui doctor: %v", err), "Run 'prtui doctor --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager doctor: %v", err), "Run 'pr-manager doctor --help' for usage")
 	}
 	if len(positional) > 0 {
-		return c.fail("usage_error", fmt.Sprintf("prtui doctor: unexpected argument %q", positional[0]), "Run 'prtui doctor --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager doctor: unexpected argument %q", positional[0]), "Run 'pr-manager doctor --help' for usage")
 	}
 
 	s, ok := c.newStore()
@@ -119,7 +119,7 @@ func runDoctor(s *store.Store) doctorOutcome {
 	switch {
 	case err != nil:
 		configFailed = true
-		configHint = "Run 'prtui config init' to create a starter config.yaml, then 'prtui config validate'"
+		configHint = "Run 'pr-manager config init' to create a starter config.yaml, then 'pr-manager config validate'"
 		if errors.Is(err, fs.ErrNotExist) {
 			data.Checks = append(data.Checks, doctorCheck{Name: "config", Status: "fail",
 				Detail: fmt.Sprintf("config file not found at %s", s.ConfigPath())})
@@ -131,7 +131,7 @@ func runDoctor(s *store.Store) doctorOutcome {
 		result := config.Validate(f, false)
 		if result.HasErrors() {
 			configFailed = true
-			configHint = "Fix the config errors above (see 'prtui config validate') and re-run 'prtui doctor'"
+			configHint = "Fix the config errors above (see 'pr-manager config validate') and re-run 'pr-manager doctor'"
 			details := make([]string, len(result.Errors))
 			for i, e := range result.Errors {
 				details[i] = formatFileIssue(f.Path, e.Path, e.Message, e.Line)
@@ -173,7 +173,7 @@ func runDoctor(s *store.Store) doctorOutcome {
 	data.Checks = append(data.Checks, plistCheck)
 	plistFailed = plistIsFailed
 	if plistFailed {
-		plistHint = "Run 'prtui daemon install' again so the installed plist PATH is recaptured, then re-run 'prtui doctor'"
+		plistHint = "Run 'pr-manager daemon install' again so the installed plist PATH is recaptured, then re-run 'pr-manager doctor'"
 	}
 
 	outcome := doctorOutcome{data: data}
@@ -228,11 +228,11 @@ func doctorPlistCheck(ghPath string, ghErr error) (doctorCheck, bool) {
 	info, present, rerr := daemon.ReadPlist(plistPath)
 	if !present {
 		return doctorCheck{Name: name, Status: "warn",
-			Detail: fmt.Sprintf("daemon not installed (no plist at %s); run 'prtui daemon install' to run the background daemon", plistPath)}, false
+			Detail: fmt.Sprintf("daemon not installed (no plist at %s); run 'pr-manager daemon install' to run the background daemon", plistPath)}, false
 	}
 	if rerr != nil {
 		return doctorCheck{Name: name, Status: "fail",
-			Detail: fmt.Sprintf("installed plist at %s is unparseable: %v; fix: run 'prtui daemon install' again", plistPath, rerr)}, true
+			Detail: fmt.Sprintf("installed plist at %s is unparseable: %v; fix: run 'pr-manager daemon install' again", plistPath, rerr)}, true
 	}
 	if ghErr != nil || ghPath == "" {
 		return doctorCheck{Name: name, Status: "warn",
@@ -242,11 +242,11 @@ func doctorPlistCheck(ghPath string, ghErr error) (doctorCheck, bool) {
 	plistPATH := info.EnvPATH()
 	if plistPATH == "" {
 		return doctorCheck{Name: name, Status: "fail",
-			Detail: fmt.Sprintf("installed plist at %s has no EnvironmentVariables.PATH; the launchd daemon may not find gh (in %s); fix: run 'prtui daemon install' again", plistPath, ghDir)}, true
+			Detail: fmt.Sprintf("installed plist at %s has no EnvironmentVariables.PATH; the launchd daemon may not find gh (in %s); fix: run 'pr-manager daemon install' again", plistPath, ghDir)}, true
 	}
 	if !daemon.PATHContains(plistPATH, ghDir) {
 		return doctorCheck{Name: name, Status: "fail",
-			Detail: fmt.Sprintf("plist PATH %q does not contain gh directory %s (gh resolved from the current shell); the launchd daemon cannot find gh; fix: run 'prtui daemon install' again", plistPATH, ghDir)}, true
+			Detail: fmt.Sprintf("plist PATH %q does not contain gh directory %s (gh resolved from the current shell); the launchd daemon cannot find gh; fix: run 'pr-manager daemon install' again", plistPATH, ghDir)}, true
 	}
 	return doctorCheck{Name: name, Status: "pass",
 		Detail: fmt.Sprintf("plist %s PATH contains gh directory %s", plistPath, ghDir)}, false
