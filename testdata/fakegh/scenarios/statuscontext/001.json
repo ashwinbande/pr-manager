@@ -1,0 +1,62 @@
+{
+  "data": {
+    "repository": {
+      "p7004": {
+        "number": 7004,
+        "title": "legacy status contexts",
+        "url": "https://github.com/delightiq/diq-backend/pull/7004",
+        "state": "OPEN",
+        "isDraft": true,
+        "mergeable": "UNKNOWN",
+        "reviewDecision": null,
+        "headRefOid": "head7004aaaa",
+        "baseRefOid": "base7004bbbb",
+        "baseRefName": "main",
+        "headRefName": "feat/legacy",
+        "updatedAt": "2026-12-11T10:00:00Z",
+        "additions": 5,
+        "deletions": 0,
+        "changedFiles": 1,
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "statusCheckRollup": {
+                  "contexts": {
+                    "nodes": [
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/legacy",
+                        "state": "SUCCESS",
+                        "createdAt": "2026-12-11T07:15:00Z"
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "ci/pending-legacy",
+                        "state": "PENDING",
+                        "createdAt": "2026-12-11T07:16:00Z"
+                      }
+                    ],
+                    "pageInfo": { "hasNextPage": false, "endCursor": "Mg" }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "latestReviews": {
+          "nodes": [],
+          "pageInfo": { "hasNextPage": false, "endCursor": null }
+        },
+        "reviewRequests": {
+          "nodes": [],
+          "pageInfo": { "hasNextPage": false, "endCursor": null }
+        },
+        "reviewThreads": {
+          "nodes": [],
+          "pageInfo": { "hasNextPage": false, "endCursor": null }
+        }
+      }
+    }
+  }
+}

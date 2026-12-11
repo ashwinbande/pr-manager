@@ -1,0 +1,56 @@
+{
+  "data": {
+    "repository": {
+      "p7003": {
+        "number": 7003,
+        "title": "paginated reviews",
+        "url": "https://github.com/delightiq/diq-backend/pull/7003",
+        "state": "OPEN",
+        "isDraft": false,
+        "mergeable": "MERGEABLE",
+        "reviewDecision": "REVIEW_REQUIRED",
+        "headRefOid": "head7003aaaa",
+        "baseRefOid": "base7003bbbb",
+        "baseRefName": "main",
+        "headRefName": "feat/pagination",
+        "updatedAt": "2026-12-11T10:00:00Z",
+        "additions": 10,
+        "deletions": 2,
+        "changedFiles": 1,
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "statusCheckRollup": {
+                  "contexts": {
+                    "nodes": [],
+                    "pageInfo": { "hasNextPage": false, "endCursor": null }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "latestReviews": {
+          "nodes": [
+            {
+              "author": { "login": "carol" },
+              "state": "COMMENTED",
+              "submittedAt": "2026-12-11T08:00:00Z",
+              "commitOid": "head7003aaaa"
+            }
+          ],
+          "pageInfo": { "hasNextPage": true, "endCursor": "REVIEWS_PAGE2" }
+        },
+        "reviewRequests": {
+          "nodes": [],
+          "pageInfo": { "hasNextPage": false, "endCursor": null }
+        },
+        "reviewThreads": {
+          "nodes": [],
+          "pageInfo": { "hasNextPage": false, "endCursor": null }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "data": {
+    "repository": {
+      "p7005": {
+        "number": 7005,
+        "title": "no checks yet",
+        "url": "https://github.com/delightiq/diq-backend/pull/7005",
+        "state": "OPEN",
+        "isDraft": false,
+        "mergeable": "MERGEABLE",
+        "reviewDecision": null,
+        "headRefOid": "head7005aaaa",
+        "baseRefOid": "base7005bbbb",
+        "baseRefName": "main",
+        "headRefName": "feat/no-checks",
+        "updatedAt": "2026-12-11T10:00:00Z",
+        "additions": 1,
+        "deletions": 1,
+        "changedFiles": 1,
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "statusCheckRollup": null
+              }
+            }
+          ]
+        },
+        "latestReviews": {
+          "nodes": [],
+          "pageInfo": { "hasNextPage": false, "endCursor": null }
+        },
+        "reviewRequests": {
+          "nodes": [],
+          "pageInfo": { "hasNextPage": false, "endCursor": null }
+        },
+        "reviewThreads": {
+          "nodes": [],
+          "pageInfo": { "hasNextPage": false, "endCursor": null }
+        }
+      }
+    }
+  }
+}

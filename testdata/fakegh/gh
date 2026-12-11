@@ -1,0 +1,29 @@
+#!/bin/sh
+# Fake `gh` for tests (SPEC section 16): put this directory first on PATH.
+# Records every invocation (argv + stdin) to $FAKEGH_LOG, then serves the
+# next canned response from $FAKEGH_RESPONSES via fakegh.py.
+# No test may touch real GitHub: tests always set FAKEGH_LOG/FAKEGH_RESPONSES.
+set -u
+
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+log=${FAKEGH_LOG:?fakegh: FAKEGH_LOG must name the invocation log file}
+mkdir -p "$(dirname -- "$log")"
+
+tmp=$(mktemp "${TMPDIR:-/tmp}/fakegh-stdin.XXXXXX") || exit 42
+cat > "$tmp"
+
+{
+	printf '=== invocation ===\n'
+	printf 'argv:'
+	for a in "$@"; do
+		printf ' %s' "$a"
+	done
+	printf '\nstdin:\n'
+	cat "$tmp"
+	printf '\n=== end invocation ===\n'
+} >> "$log"
+
+python3 "$dir/fakegh.py" "$@"
+status=$?
+rm -f "$tmp"
+exit $status

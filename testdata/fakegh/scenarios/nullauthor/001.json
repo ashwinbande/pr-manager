@@ -1,0 +1,56 @@
+{
+  "data": {
+    "repository": {
+      "p7006": {
+        "number": 7006,
+        "title": "deleted reviewer",
+        "url": "https://github.com/delightiq/diq-backend/pull/7006",
+        "state": "OPEN",
+        "isDraft": false,
+        "mergeable": "MERGEABLE",
+        "reviewDecision": "CHANGES_REQUESTED",
+        "headRefOid": "head7006aaaa",
+        "baseRefOid": "base7006bbbb",
+        "baseRefName": "main",
+        "headRefName": "feat/deleted-reviewer",
+        "updatedAt": "2026-12-11T10:00:00Z",
+        "additions": 3,
+        "deletions": 1,
+        "changedFiles": 1,
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "statusCheckRollup": {
+                  "contexts": {
+                    "nodes": [],
+                    "pageInfo": { "hasNextPage": false, "endCursor": null }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "latestReviews": {
+          "nodes": [
+            {
+              "author": null,
+              "state": "CHANGES_REQUESTED",
+              "submittedAt": "2026-12-11T06:00:00Z",
+              "commitOid": "head7006aaaa"
+            }
+          ],
+          "pageInfo": { "hasNextPage": false, "endCursor": "Y3Vyc29yMQ" }
+        },
+        "reviewRequests": {
+          "nodes": [],
+          "pageInfo": { "hasNextPage": false, "endCursor": null }
+        },
+        "reviewThreads": {
+          "nodes": [],
+          "pageInfo": { "hasNextPage": false, "endCursor": null }
+        }
+      }
+    }
+  }
+}

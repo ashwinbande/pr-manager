@@ -41,8 +41,9 @@ Source of truth for behaviour: `../SPEC.md` v1.2. Every acceptance criterion bel
 
 **Description:** Stub-`gh` test harness (script on PATH serving canned GraphQL JSON, recording write argv — SPEC §16); `github` package: per-repo batched query over tracked PR numbers, union normalisation (`CheckRun`/`StatusContext` incl. `createdAt→completedAt`, null rollup→empty), pagination `first:100`+cursor with 100-page cap, reviewer union (User login / Team slug), author-null tolerance (§5). One manual read-only run against a real PR to confirm the query shape.
 **Acceptance:**
-- [ ] Stub fixtures cover: pagination across 2 pages, legacy StatusContext, null rollup, team reviewRequest, null author.
-- [ ] Manual read-only verification against one real PR recorded (query + raw output skimmed, no writes).
+- [x] Stub fixtures cover: pagination across 2 pages, legacy StatusContext, null rollup, team reviewRequest, null author.
+- [x] Manual read-only verification against one real PR recorded (query + raw output skimmed, no writes).
+**Manual proof (2026-12-11):** built client run once against `delightiq/diq-backend#7146` (owner PR via `gh pr list --author @me`): parsed OK — CheckRun union, pagination fields, `baseRefOid`, 0 reviews, 2 user reviewRequests, 0 unresolved threads. Read-only; no writes. Note: GitHub has no `commitOid` scalar on `PullRequestReview`, so the query aliases `commitOid: commit { oid }` (same field name/semantics).
 **Verification:** `go test ./internal/github/...` with stub on PATH.
 **Dependencies:** Task 2. **Files:** `internal/github/*`, `testdata/fakegh/*`, `internal/github/*_test.go`. **Size:** M.
 

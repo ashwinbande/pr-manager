@@ -1,0 +1,19 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "latestReviews": {
+          "nodes": [
+            {
+              "author": { "login": "dave" },
+              "state": "APPROVED",
+              "submittedAt": "2026-12-11T09:30:00Z",
+              "commitOid": "head7003aaaa"
+            }
+          ],
+          "pageInfo": { "hasNextPage": false, "endCursor": "REVIEWS_END" }
+        }
+      }
+    }
+  }
+}
