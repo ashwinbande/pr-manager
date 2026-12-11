@@ -61,6 +61,9 @@ import (
 const (
 	ViaDaemon    = "daemon"
 	ViaHooksTest = "hooks-test"
+	// ViaKeybinding is the via value for owner keybinding commands
+	// executed from the TUI (SPEC section 9.4; Task 13).
+	ViaKeybinding = "keybinding"
 )
 
 // NoHooksRenderedCommand is the rendered_command of the synthesised
@@ -408,6 +411,24 @@ func (r *Runner) RunEvent(ctx context.Context, ev engine.Event, via string) Even
 		}
 	}
 	return result
+}
+
+// RunCommand executes one arbitrary owner command (a TUI keybinding,
+// SPEC section 9.4) exactly like a hook command: same rendering,
+// environment, timeout resolution (hook_defaults, since a keybinding
+// carries no per-command timeout of its own), process-group kill, and
+// actions.log record. via should be ViaKeybinding for keybindings.
+func (r *Runner) RunCommand(ctx context.Context, command string, ectx engine.EventContext, via string) CommandResult {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if via == "" {
+		via = ViaDaemon
+	}
+	if ectx.ConfigDir == "" {
+		ectx.ConfigDir = r.dir()
+	}
+	return r.runOne(ctx, ectx, store.HookConfig{Command: command}, via)
 }
 
 // runOne renders and executes a single hook command, appends its

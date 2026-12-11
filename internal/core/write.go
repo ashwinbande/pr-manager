@@ -515,56 +515,82 @@ func liveFailingCheckNames(checks []github.Check) []string {
 	return names
 }
 
-type hardBlock struct {
-	code string
-	msg  string
+// MergeHardBlock is one SPEC section 12 hard block holding at live
+// preflight time. Code is the machine code (ci_not_green /
+// conflicting / unresolved_threads); Message is human-readable and
+// names the concrete cause.
+type MergeHardBlock struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
-// MergePR merges with the SPEC section 12 safeguards:
-//
-//   - LIVE preflight: this one PR is re-fetched via the GitHub client
-//     (never trusting state.yaml). Hard blocks exit 4 and
-//     `gh pr merge` is never invoked: ci_not_green (CI failed or
-//     pending — with the require_ci=false zero-check exception: CI
-//     "none" passes, but any existing failed/pending check still
-//     blocks), conflicting, unresolved_threads. When several hard
-//     blocks hold, the error code is the first in SPEC section 12
-//     order (ci_not_green, conflicting, unresolved_threads) and the
-//     message names every block that holds.
-//   - stack_blocked (a lower open sibling in the same feature+repo,
-//     per engine stack logic over tracking positions + state.yaml
-//     sibling states) requires OverrideStack, else exit 4.
-//   - confirmation_required when not confirmed.
-//
-// Ordering choice (documented at the Task 11 brief's request): hard
-// blocks first, then stack_blocked, then confirmation_required —
-// i.e. confirmation is reported only when the merge would otherwise
-// proceed. Preflight performs reads only, so reporting the concrete
-// block to an unconfirmed caller leaks nothing and avoids forcing
-// the caller to fix confirmation before learning why the merge is
-// refused. Method resolution: flag > config merge.method > merge;
-// delete-branch: flag OR config merge.delete_branch. On success the
-// daemon is signalled (SPEC section 3).
-func (s *Service) MergePR(ctx context.Context, ref PRRef, opts MergeOptions) (MergeResult, error) {
+// MergePreflightView is the live merge preflight (SPEC section 12;
+// Task 13): everything the TUI merge modal shows and everything
+// MergePR enforces, from one shared live fetch. HardBlocks lists
+// every hard block that holds, in SPEC section 12 order
+// (ci_not_green, conflicting, unresolved_threads); StackBlocked is
+// the warning that needs an explicit override. Method and
+// DeleteBranch are the resolved values MergePR would use (flag >
+// config merge.method > merge; flag OR config delete_branch — the
+// exported MergePreflight takes no flag values, so resolution there
+// is config-based, exactly what the TUI modal displays).
+type MergePreflightView struct {
+	PR                    PR               `json:"pr"`
+	Feature               string           `json:"feature"`
+	ReviewDecision        string           `json:"review_decision,omitempty"`
+	IsDraft               bool             `json:"is_draft"`
+	Mergeable             string           `json:"mergeable,omitempty"`
+	CICategory            string           `json:"ci_category"`
+	CheckCount            int              `json:"check_count"`
+	FailingChecks         []string         `json:"failing_checks"`
+	UnresolvedCount       int              `json:"unresolved_count"`
+	Conflicting           bool             `json:"conflicting"`
+	HardBlocks            []MergeHardBlock `json:"hard_blocks"`
+	StackBlocked          bool             `json:"stack_blocked"`
+	BlockedBy             int              `json:"blocked_by,omitempty"`
+	LowestPositionBlocker int              `json:"lowest_position_blocker,omitempty"`
+	BlockingPRs           []int            `json:"blocking_prs,omitempty"`
+	Method                string           `json:"method"`
+	DeleteBranch          bool             `json:"delete_branch"`
+}
+
+// HardBlocked reports whether any SPEC section 12 hard block holds.
+func (v MergePreflightView) HardBlocked() bool { return len(v.HardBlocks) > 0 }
+
+// MergePreflight runs the live SPEC section 12 preflight for ref
+// (one live fetch, reads only — never calls gh pr merge) and returns
+// the full state the TUI merge modal displays. It is the same
+// preflight MergePR enforces; the CLI-shaped errors (exit 2 invalid
+// method from config, exit 3 live-fetch failure) propagate.
+func (s *Service) MergePreflight(ctx context.Context, ref PRRef) (MergePreflightView, error) {
+	return s.mergePreflight(ctx, ref, MergeOptions{})
+}
+
+// mergePreflight is the shared implementation behind MergePreflight
+// and MergePR (Task 13 refactor: additive, no safeguard logic
+// duplicated between the TUI modal and the CLI). opts.Method /
+// opts.DeleteBranch are the caller's flag values; MergePreflight
+// passes the zero MergeOptions so config resolution shows through.
+func (s *Service) mergePreflight(ctx context.Context, ref PRRef, opts MergeOptions) (MergePreflightView, error) {
 	if err := s.requireStore(); err != nil {
-		return MergeResult{}, err
+		return MergePreflightView{}, err
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	inputs, err := s.loadReadInputs()
 	if err != nil {
-		return MergeResult{}, err
+		return MergePreflightView{}, err
 	}
 	resolved, err := ResolvePRRef(inputs.tracking, ref)
 	if err != nil {
-		return MergeResult{}, err
+		return MergePreflightView{}, err
 	}
 	repo, number := resolved.PR.Repo, resolved.PR.Number
 
 	method, err := resolveMergeMethod(opts.Method, inputs.cfg)
 	if err != nil {
-		return MergeResult{}, err
+		return MergePreflightView{}, err
 	}
 	deleteBranch := opts.DeleteBranch || inputs.cfg.Merge.DeleteBranch
 	requireCI := true
@@ -575,38 +601,27 @@ func (s *Service) MergePR(ctx context.Context, ref PRRef, opts MergeOptions) (Me
 	// Live preflight re-fetch of this one PR (SPEC section 12).
 	live, err := s.liveFetchOne(ctx, repo, number)
 	if err != nil {
-		return MergeResult{}, err
+		return MergePreflightView{}, err
 	}
 
 	ciCategory := engine.CIRollup(live.Checks, requireCI)
-	blocks := []hardBlock{}
+	failing := liveFailingCheckNames(live.Checks)
+	blocks := []MergeHardBlock{}
 	if ciCategory == engine.CIFailed || ciCategory == engine.CIPending {
 		msg := fmt.Sprintf("CI is %s", string(ciCategory))
-		if failing := liveFailingCheckNames(live.Checks); len(failing) > 0 {
+		if len(failing) > 0 {
 			msg += fmt.Sprintf(" (failing checks: %s)", strings.Join(failing, ", "))
 		} else if len(live.Checks) == 0 {
 			msg += " (zero checks on a require_ci repo)"
 		}
-		blocks = append(blocks, hardBlock{CodeCINotGreen, "ci_not_green: " + msg})
+		blocks = append(blocks, MergeHardBlock{CodeCINotGreen, "ci_not_green: " + msg})
 	}
 	if live.Mergeable == "CONFLICTING" {
-		blocks = append(blocks, hardBlock{CodeConflicting, "conflicting: PR has merge conflicts"})
+		blocks = append(blocks, MergeHardBlock{CodeConflicting, "conflicting: PR has merge conflicts"})
 	}
 	if live.UnresolvedThreadCount > 0 {
-		blocks = append(blocks, hardBlock{CodeUnresolvedThreads,
+		blocks = append(blocks, MergeHardBlock{CodeUnresolvedThreads,
 			fmt.Sprintf("unresolved_threads: %d unresolved review thread(s)", live.UnresolvedThreadCount)})
-	}
-	if len(blocks) > 0 {
-		msgs := make([]string, len(blocks))
-		for i, b := range blocks {
-			msgs[i] = b.msg
-		}
-		return MergeResult{}, &Error{
-			Code:     blocks[0].code,
-			Message:  strings.Join(msgs, "; "),
-			Hint:     "Fix the block(s) above and retry; gh pr merge was not called",
-			ExitCode: 4,
-		}
 	}
 
 	// Stack warning: lower open siblings in the same feature+repo.
@@ -629,33 +644,103 @@ func (s *Service) MergePR(ctx context.Context, ref PRRef, opts MergeOptions) (Me
 		}
 		stack = engine.AnalyzeStack(resolved.PR.Stack, siblings)
 	}
-	if stack.Blocked && !opts.OverrideStack {
+
+	return MergePreflightView{
+		PR:                    resolved.PR,
+		Feature:               resolved.Feature,
+		ReviewDecision:        live.ReviewDecision,
+		IsDraft:               live.IsDraft,
+		Mergeable:             live.Mergeable,
+		CICategory:            string(ciCategory),
+		CheckCount:            len(live.Checks),
+		FailingChecks:         failing,
+		UnresolvedCount:       live.UnresolvedThreadCount,
+		Conflicting:           live.Mergeable == "CONFLICTING",
+		HardBlocks:            blocks,
+		StackBlocked:          stack.Blocked,
+		BlockedBy:             stack.BlockedBy,
+		LowestPositionBlocker: stack.LowestPositionBlocker,
+		BlockingPRs:           stack.BlockingPRs,
+		Method:                method,
+		DeleteBranch:          deleteBranch,
+	}, nil
+}
+
+// MergePR merges with the SPEC section 12 safeguards, via the shared
+// live preflight above:
+//
+//   - Hard blocks exit 4 and `gh pr merge` is never invoked:
+//     ci_not_green (CI failed or pending — with the require_ci=false
+//     zero-check exception: CI "none" passes, but any existing
+//     failed/pending check still blocks), conflicting,
+//     unresolved_threads. When several hard blocks hold, the error
+//     code is the first in SPEC section 12 order (ci_not_green,
+//     conflicting, unresolved_threads) and the message names every
+//     block that holds.
+//   - stack_blocked (a lower open sibling in the same feature+repo)
+//     requires OverrideStack, else exit 4.
+//   - confirmation_required when not confirmed.
+//
+// Ordering choice (documented at the Task 11 brief's request): hard
+// blocks first, then stack_blocked, then confirmation_required —
+// i.e. confirmation is reported only when the merge would otherwise
+// proceed. Preflight performs reads only, so reporting the concrete
+// block to an unconfirmed caller leaks nothing and avoids forcing
+// the caller to fix confirmation before learning why the merge is
+// refused. Method resolution: flag > config merge.method > merge;
+// delete-branch: flag OR config merge.delete_branch. On success the
+// daemon is signalled (SPEC section 3).
+func (s *Service) MergePR(ctx context.Context, ref PRRef, opts MergeOptions) (MergeResult, error) {
+	if err := s.requireStore(); err != nil {
+		return MergeResult{}, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	pf, err := s.mergePreflight(ctx, ref, opts)
+	if err != nil {
+		return MergeResult{}, err
+	}
+	repo, number := pf.PR.Repo, pf.PR.Number
+
+	if len(pf.HardBlocks) > 0 {
+		msgs := make([]string, len(pf.HardBlocks))
+		for i, b := range pf.HardBlocks {
+			msgs[i] = b.Message
+		}
+		return MergeResult{}, &Error{
+			Code:     pf.HardBlocks[0].Code,
+			Message:  strings.Join(msgs, "; "),
+			Hint:     "Fix the block(s) above and retry; gh pr merge was not called",
+			ExitCode: 4,
+		}
+	}
+	if pf.StackBlocked && !opts.OverrideStack {
 		return MergeResult{}, &Error{
 			Code: CodeStackBlocked,
 			Message: fmt.Sprintf("stack_blocked: #%d is blocked by #%d (lowest-position blocker #%d) in feature %q / %s",
-				number, stack.BlockedBy, stack.LowestPositionBlocker, resolved.Feature, repo),
+				number, pf.BlockedBy, pf.LowestPositionBlocker, pf.Feature, repo),
 			Hint:     "Merge the lower PR first, or pass --override-stack to merge anyway; gh pr merge was not called",
 			ExitCode: 4,
 		}
 	}
-
 	if !opts.Confirmed {
 		return MergeResult{}, confirmationError(
 			fmt.Sprintf("merging %s#%d requires confirmation", repo, number),
 			"Pass --yes to merge it (non-interactive runs never prompt); gh pr merge was not called")
 	}
 
-	if err := s.githubOps().MergePR(ctx, repo, number, method, deleteBranch); err != nil {
+	if err := s.githubOps().MergePR(ctx, repo, number, pf.Method, pf.DeleteBranch); err != nil {
 		return MergeResult{}, ghFailure(err)
 	}
 	s.SignalDaemon()
 	return MergeResult{
-		PR:             resolved.PR,
-		Method:         method,
-		DeleteBranch:   deleteBranch,
-		StackBlocked:   stack.Blocked,
-		BlockedBy:      stack.BlockedBy,
-		ReviewDecision: live.ReviewDecision,
-		CICategory:     string(ciCategory),
+		PR:             pf.PR,
+		Method:         pf.Method,
+		DeleteBranch:   pf.DeleteBranch,
+		StackBlocked:   pf.StackBlocked,
+		BlockedBy:      pf.BlockedBy,
+		ReviewDecision: pf.ReviewDecision,
+		CICategory:     pf.CICategory,
 	}, nil
 }
