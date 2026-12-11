@@ -37,6 +37,9 @@ func TestFetchBasicScenario(t *testing.T) {
 		pr.IsDraft || pr.Mergeable != "MERGEABLE" || pr.ReviewDecision != "APPROVED" {
 		t.Errorf("scalar mismatch: %+v", pr)
 	}
+	if pr.AuthorLogin != "owner1" {
+		t.Errorf("authorLogin = %q, want owner1 (Task 11 re-request author exclusion)", pr.AuthorLogin)
+	}
 	if pr.HeadRefOid != "head7002aaaa" || pr.BaseRefOid != "base7002bbbb" ||
 		pr.BaseRefName != "main" || pr.HeadRefName != "feat/email-v2" {
 		t.Errorf("ref mismatch: head=%q base=%q baseName=%q headName=%q",
@@ -93,6 +96,7 @@ func TestFetchBasicScenario(t *testing.T) {
 	query, vars := stdinPayload(t, invs[0])
 	for _, frag := range []string{
 		"p7002: pullRequest(number: 7002)",
+		"author { login }",
 		"baseRefOid", "headRefOid", "reviewDecision",
 		"commits(last: 1)", "statusCheckRollup", "contexts(first: 100)",
 		"... on CheckRun { name status conclusion completedAt }",

@@ -11,9 +11,14 @@ import "time"
 // the SPEC section 5 GraphQL fields, so a snapshot stored in state.yaml
 // round-trips back into this shape.
 type PR struct {
-	Number         int       `yaml:"number"`
-	Title          string    `yaml:"title"`
-	URL            string    `yaml:"url"`
+	Number int    `yaml:"number"`
+	Title  string `yaml:"title"`
+	URL    string `yaml:"url"`
+	// AuthorLogin is the PR author's login (Task 11, additive within
+	// schema v1): the re-request fallback reviewer set excludes the PR
+	// author (SPEC section 11). Empty for snapshots recorded before
+	// this field existed / responses without an author.
+	AuthorLogin    string    `yaml:"authorLogin,omitempty"`
 	State          string    `yaml:"state"` // OPEN | CLOSED | MERGED
 	IsDraft        bool      `yaml:"isDraft"`
 	Mergeable      string    `yaml:"mergeable"`      // MERGEABLE | CONFLICTING | UNKNOWN | "" (null while computing)

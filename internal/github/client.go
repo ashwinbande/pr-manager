@@ -125,6 +125,7 @@ func (c *Client) initialPR(ctx context.Context, owner, name string, raw *rawPR) 
 		Number:         raw.Number,
 		Title:          raw.Title,
 		URL:            raw.URL,
+		AuthorLogin:    derefAuthorLogin(raw.Author),
 		State:          raw.State,
 		IsDraft:        raw.IsDraft,
 		Mergeable:      raw.Mergeable,
@@ -401,7 +402,7 @@ func (c *Client) fetchFollowUp(ctx context.Context, owner, name string, num int,
 
 // --- query construction ----------------------------------------------------
 
-const scalarFields = "number title url state isDraft mergeable reviewDecision " +
+const scalarFields = "number title url author { login } state isDraft mergeable reviewDecision " +
 	"headRefOid baseRefOid baseRefName headRefName updatedAt additions deletions changedFiles"
 
 // checkNodes selects the StatusCheckRollupContext union (SPEC section 5).
@@ -533,9 +534,12 @@ type rawPageInfo struct {
 }
 
 type rawPR struct {
-	Number         int       `json:"number"`
-	Title          string    `json:"title"`
-	URL            string    `json:"url"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	URL    string `json:"url"`
+	Author *struct {
+		Login string `json:"login"`
+	} `json:"author"`
 	State          string    `json:"state"`
 	IsDraft        bool      `json:"isDraft"`
 	Mergeable      string    `json:"mergeable"`
@@ -706,6 +710,15 @@ func normalizeRequest(node rawRequestNode) (ReviewRequest, bool) {
 		return ReviewRequest{}, false
 	}
 	return ReviewRequest{Kind: rr.Typename, Login: rr.Login, Slug: rr.Slug}, true
+}
+
+func derefAuthorLogin(a *struct {
+	Login string `json:"login"`
+}) string {
+	if a == nil {
+		return ""
+	}
+	return a.Login
 }
 
 func derefStr(s *string) string {

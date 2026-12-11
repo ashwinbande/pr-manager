@@ -28,6 +28,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -71,9 +72,16 @@ func IsConfirmationRequired(err error) bool {
 // Service runs tracking operations against one store. Now is injectable
 // for tests; nil means time.Now. Timestamps are truncated to seconds
 // (RFC3339 storage precision).
+//
+// GitHub and Signal are the Task 11 seams: GitHub is the write/read
+// client for GitHub operations (nil = github.NewClient(), the real
+// gh-backed client), Signal delivers a signal to a PID (nil =
+// syscall.Kill). Tests inject fakes; the CLI/TUI use the defaults.
 type Service struct {
-	Store *store.Store
-	Now   func() time.Time
+	Store  *store.Store
+	Now    func() time.Time
+	GitHub GitHubOps
+	Signal func(pid int, sig syscall.Signal) error
 }
 
 func NewService(s *store.Store) *Service { return &Service{Store: s} }

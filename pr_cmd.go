@@ -9,11 +9,12 @@ import (
 )
 
 // `prtui pr ...` tracking writes (SPEC sections 10.2, 10.3, 10.6;
-// Task 6) and reads (pr list/show, SPEC sections 9.1, 10.5; Task 7,
-// in pr_read_cmd.go). Thin CLI adapters over internal/core. GitHub
-// writes (open/diff/approve/...) land in Task 11.
+// Task 6), reads (pr list/show, SPEC sections 9.1, 10.5; Task 7, in
+// pr_read_cmd.go) and GitHub writes (open/diff/re-request/approve/
+// comment/merge, SPEC sections 11-12; Task 11, in pr_write_cmd.go).
+// Thin CLI adapters over internal/core.
 
-const prUsage = `Usage: prtui pr <list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze> [options]
+const prUsage = `Usage: prtui pr <list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|open|diff|re-request|approve|comment|merge> [options]
 
 Commands:
   list [--feature <name>] [--repo <owner/repo>] [--status <s>] [--open-only] [--require-fresh]
@@ -27,14 +28,21 @@ Commands:
   mark team-asked <PRREF>                Mark team asked now
   snooze <PRREF> (--for <dur>|--until <RFC3339>)  Snooze reminders
   unsnooze <PRREF>                       Clear a snooze
+  open <PRREF>                         Open the PR in the browser
+  diff <PRREF> [--json]                Print the PR diff (raw, or JSON counts+patch)
+  re-request <PRREF>                   Re-request review from current/past reviewers
+  approve <PRREF> [--body <text>|--body-file <path>]   Approve the PR
+  comment <PRREF> (--body <text>|--body-file <path>)   Comment on the PR
+  merge <PRREF> [--method merge|squash|rebase] [--delete-branch] [--yes] [--override-stack]
+                                       Merge the PR after live preflight (confirm-gated)
 
 PRREF: full URL, <owner/repo>#<number>, or <number> with --repo <owner/repo>.
-Global flags: --config-dir <path>, --json, --yes
+Global flags: --config-dir <path>, --json, --yes, --override-stack (merge only)
 `
 
 func (c *cli) cmdPR(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "prtui pr: missing subcommand (list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze)", "Run 'prtui pr --help' for usage")
+		return c.fail("usage_error", "prtui pr: missing subcommand (list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze, open, diff, re-request, approve, comment, merge)", "Run 'prtui pr --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -58,6 +66,18 @@ func (c *cli) cmdPR(args []string) int {
 		return c.cmdPRSnooze(args[1:])
 	case "unsnooze":
 		return c.cmdPRUnsnooze(args[1:])
+	case "open":
+		return c.cmdPROpen(args[1:])
+	case "diff":
+		return c.cmdPRDiff(args[1:])
+	case "re-request":
+		return c.cmdPRReRequest(args[1:])
+	case "approve":
+		return c.cmdPRApprove(args[1:])
+	case "comment":
+		return c.cmdPRComment(args[1:])
+	case "merge":
+		return c.cmdPRMerge(args[1:])
 	default:
 		return c.fail("usage_error", fmt.Sprintf("prtui pr: unknown subcommand %q", args[0]), "Run 'prtui pr --help' for usage")
 	}
