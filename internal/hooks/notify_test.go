@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -183,6 +184,40 @@ func TestNotifyExecutedViaFakeSeamDarwinEnvOnly(t *testing.T) {
 	}
 	if e.Command != "" || e.NotifyTitle != "{{vars.empty}}" {
 		t.Errorf("log raw fields = %+v", e)
+	}
+}
+
+// With PR_MANAGER_NOTIFY_HELPER pointing at a bundled helper
+// executable, darwin prefers it (argv = [helper], text via env only)
+// over the osascript fallback.
+func TestNotifyDarwinPrefersBundledHelper(t *testing.T) {
+	setNotifyGOOS(t, "darwin")
+	dir := t.TempDir()
+	helper := filepath.Join(dir, "pr-manager-notify")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PR_MANAGER_NOTIFY_HELPER", helper)
+	ectx := testContext(dir)
+	vars := mustVars(t, "who: world\n")
+	fake := &fakeNotifier{code: 0}
+	r := testRunner(t, dir, store.Config{})
+	r.ExecNotify = fake.exec
+	ev := snapshotEvent(ectx,
+		notifyRun(ectx, vars, "hi", "hello {{vars.who}}"),
+	)
+	results := r.RunSnapshot(context.Background(), []engine.Event{ev})
+	if len(results) != 1 || len(results[0].Commands) != 1 {
+		t.Fatalf("results = %+v, want 1x1", results)
+	}
+	if len(fake.argv) != 1 || fake.argv[0] != helper {
+		t.Fatalf("argv = %q, want [%s]", fake.argv, helper)
+	}
+	if v, ok := envValue(fake.env, "PR_MANAGER_NOTIFY_TITLE"); !ok || v != "hi" {
+		t.Errorf("env title = %q ok=%v, want hi", v, ok)
+	}
+	if v, ok := envValue(fake.env, "PR_MANAGER_NOTIFY_BODY"); !ok || v != "hello world" {
+		t.Errorf("env body = %q ok=%v, want hello world", v, ok)
 	}
 }
 

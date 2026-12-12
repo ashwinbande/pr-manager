@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"sync"
 	"syscall"
 	"time"
 
@@ -14,11 +17,14 @@ import (
 )
 
 // Notify execution (SPEC-ACTIONS section 4): one file, runtime GOOS
-// switch, no build-tagged variants. macOS sends text only via env to
-// a constant osascript script; Linux passes title/body as argv to
-// notify-send. A caller-created 10s child context caps every call;
-// the seam (Runner.ExecNotify) must honour ctx, and the real exec
-// mirrors execute() (Setpgid + Wait goroutine + process-group kill).
+// switch, no build-tagged variants. macOS prefers the bundled
+// pr-manager-notify.app helper (own bundle icon; built by
+// scripts/build-notify-app.sh) and falls back to a constant
+// osascript script — text travels only via env either way. Linux
+// passes title/body as argv to notify-send. A caller-created 10s
+// child context caps every call; the seam (Runner.ExecNotify) must
+// honour ctx, and the real exec mirrors execute() (Setpgid + Wait
+// goroutine + process-group kill).
 
 const notifyTimeout = 10 * time.Second
 
@@ -40,6 +46,11 @@ func (r *Runner) execNotify(parent context.Context, ectx engine.EventContext, va
 	var argv []string
 	switch notifyGOOS {
 	case "darwin":
+		if helper := notifyHelperBinary(); helper != "" {
+			// Bundled helper app: own icon. Text via env only.
+			argv = []string{helper}
+			break
+		}
 		// Absent tool is a pinned record; with an injected seam the
 		// fake replaces the tool entirely, so no LookPath runs.
 		if r.ExecNotify == nil {
@@ -63,6 +74,11 @@ func (r *Runner) execNotify(parent context.Context, ectx engine.EventContext, va
 		"PR_MANAGER_NOTIFY_TITLE="+title,
 		"PR_MANAGER_NOTIFY_BODY="+body,
 	)
+
+	if notifyGOOS == "darwin" && len(argv) == 1 && argv[0] != "osascript" && r.ExecNotify == nil {
+		// Bundle root is three levels above Contents/MacOS/<binary>.
+		registerNotifyBundle(filepath.Dir(filepath.Dir(filepath.Dir(argv[0]))))
+	}
 
 	ctx, cancel := context.WithTimeout(parent, notifyTimeout)
 	defer cancel()
@@ -105,4 +121,41 @@ func (r *Runner) execNotify(parent context.Context, ectx engine.EventContext, va
 		}
 		return ExitCodeNotRun, "notify aborted: context canceled"
 	}
+}
+
+// notifyHelperBinary returns the bundled pr-manager-notify helper
+// executable when present, else "". Lookup: PR_MANAGER_NOTIFY_HELPER
+// env (explicit executable path), then pr-manager-notify.app next to
+// the running executable. "" means fall back to osascript.
+func notifyHelperBinary() string {
+	if p := os.Getenv("PR_MANAGER_NOTIFY_HELPER"); p != "" {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			return p
+		}
+		return ""
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	p := filepath.Join(filepath.Dir(exe), "pr-manager-notify.app", "Contents", "MacOS", "pr-manager-notify")
+	if st, err := os.Stat(p); err == nil && !st.IsDir() {
+		return p
+	}
+	return ""
+}
+
+const lsregisterPath = "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister"
+
+var registerBundleOnce sync.Once
+
+// registerNotifyBundle best-effort registers the helper bundle with
+// LaunchServices (once per process) so macOS attributes its
+// notifications — icon included — to pr-manager, not osascript.
+func registerNotifyBundle(bundle string) {
+	registerBundleOnce.Do(func() {
+		if _, err := os.Stat(lsregisterPath); err == nil {
+			_ = exec.Command(lsregisterPath, "-f", bundle).Run()
+		}
+	})
 }
