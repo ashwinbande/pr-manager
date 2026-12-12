@@ -4,6 +4,49 @@ import (
 	"time"
 )
 
+// ScheduleActionSpec is one item of a schedule's actions list in
+// JSON input (--schedule on add/create, --actions on add-schedule),
+// mirroring the YAML action item shape (command XOR nested notify).
+type ScheduleActionSpec struct {
+	Command        *string     `json:"command,omitempty"`
+	Notify         *NotifySpec `json:"notify,omitempty"`
+	TimeoutSeconds *int        `json:"timeout_seconds,omitempty"`
+}
+
+// Input converts the spec to a HookInput for scheduleActionFromInput,
+// preserving JSON presence via the *Set fields.
+func (s ScheduleActionSpec) Input() HookInput {
+	in := HookInput{Timeout: s.TimeoutSeconds}
+	if s.Command != nil {
+		in.Command = *s.Command
+		in.CommandSet = true
+	}
+	if s.Notify != nil {
+		in.NotifyBodySet = true
+		if s.Notify.Body != nil {
+			in.NotifyBody = *s.Notify.Body
+		}
+		if s.Notify.Title != nil {
+			in.NotifyTitle = *s.Notify.Title
+			in.NotifyTitleSet = true
+		}
+	}
+	return in
+}
+
+// ScheduleSpec is one item of the --schedule JSON array accepted by
+// pr add / feature create (issue #4). Scope defaults per command
+// when empty, like HookSpec.
+type ScheduleSpec struct {
+	Name     string               `json:"name"`
+	Cron     string               `json:"cron"`
+	Timezone string               `json:"timezone,omitempty"`
+	Expiry   string               `json:"expiry,omitempty"`
+	Mode     *string              `json:"mode,omitempty"`
+	Scope    string               `json:"scope,omitempty"`
+	Actions  []ScheduleActionSpec `json:"actions"`
+}
+
 // ScheduleInput is one add-schedule request: the schedule fields
 // (cron/timezone/expiry/mode, add-schedule only) plus the initial
 // action payload (add-schedule) or the action to append
@@ -27,6 +70,11 @@ type ScheduleInput struct {
 	NotifyTitleSet bool
 	Mode           string
 	ModeSet        bool
+	// Actions, when non-empty, carries the full action list
+	// (add-schedule --actions JSON, issue #4); the single-action
+	// fields above are then ignored by validateScheduleInput.
+	// Empty means the legacy one-action form.
+	Actions []HookInput
 }
 
 // ScheduleMutationResult is the outcome of one

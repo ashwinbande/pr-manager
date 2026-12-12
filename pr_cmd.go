@@ -22,8 +22,8 @@ Commands:
   list [--feature <name>] [--repo <owner/repo>] [--status <s>] [--open-only] [--require-fresh]
                                        List tracked PRs as a Feature > Repo > PR tree
   show <PRREF> [--require-fresh]       Show one tracked PR in full detail
-  add <url>... --feature <name> [--var k=v ...] [--as-list k=a,b ...] [--stack <n>]
-                                       Add PR URL(s) to a feature (atomic; vars land on every PR; default stack determined from base branch, else 0)
+  add <url>... --feature <name> [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[...]'] [--schedule '[...]'] [--self-reviewed] [--snooze <dur>|--snooze-until <ts>]
+                                       Add PR URL(s) to a feature (atomic; vars+marks land on every PR; JSON hooks/schedules land in the same transaction, strict duplicates; default stack determined from base branch, else 0)
   set-var <PRREF> <key> <value> [--as-list]  Set one PR var (same value = noop)
   unset-var <PRREF> <key>              Remove one PR var (missing = noop)
   list-vars <PRREF>                    List PR vars per scope (G / G+F / G+F+P)
@@ -132,14 +132,15 @@ func (c *cli) cmdPR(args []string) int {
 
 func (c *cli) cmdPRAdd(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager pr add <url>... --feature <name> [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--config-dir <path>] [--json]\n\nAdd PR URL(s) to a feature atomically: all validate or none is added. --var/--as-list vars land on EVERY added PR; a URL already tracked in this feature is a noop-add that still receives the vars (reported as vars_applied per URL). Stack: by default determined from the PR's base branch (stacked above a tracked sibling whose head branch is its base, else stack 0 independent). --stack 0 forces independent; --stack <n>=1 inserts at that 1-based position (single URL only). Unknown repos are appended to config.yaml with a warning.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr add <url>... --feature <name> [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[{...}]'] [--schedule '[{...}]'] [--self-reviewed] [--snooze <dur>|--snooze-until <RFC3339>] [--config-dir <path>] [--json]\n\nAdd PR URL(s) to a feature atomically: all validate or none is added. --var/--as-list vars land on EVERY added PR; a URL already tracked in this feature is a noop-add that still receives the vars (reported as vars_applied per URL). --hook/--schedule take one strict JSON array each (one item per action; nested notify:{title,body}, fields mirror tracking.yaml; per-item \"scope\":\"pr\"|\"feature\", default pr) and land in the SAME transaction — any invalid or duplicate item (in-array or already present) fails the whole command with nothing written. --self-reviewed/--snooze/--snooze-until stamp every added PR. Stack: by default determined from the PR's base branch (stacked above a tracked sibling whose head branch is its base, else stack 0 independent). --stack 0 forces independent; --stack <n>=1 inserts at that 1-based position (single URL only). Unknown repos are appended to config.yaml with a warning.\n")
 		return 0
 	}
 	rest, assignments, err := varAssignmentsFromArgs(args)
 	if err != nil {
 		return c.failVarParse(err, "pr add")
 	}
-	positional, values, err := parseCmdFlags(rest, map[string]bool{"feature": false, "stack": false}, map[string]*bool{})
+	selfReviewed := false
+	positional, values, err := parseCmdFlags(rest, map[string]bool{"feature": false, "stack": false, "hook": false, "schedule": false, "snooze": false, "snooze-until": false}, map[string]*bool{"self-reviewed": &selfReviewed})
 	if err != nil {
 		return c.fail("usage_error", fmt.Sprintf("pr-manager pr add: %v", err), "Run 'pr-manager pr add --help' for usage")
 	}
@@ -150,11 +151,29 @@ func (c *cli) cmdPRAdd(args []string) int {
 	if serr != nil {
 		return c.fail("usage_error", fmt.Sprintf("pr-manager pr add: --stack %v", serr), "Use --stack 0 for independent, a positive 1-based position (single URL), or omit --stack")
 	}
+	hookSpecs, bad := c.hookSpecsFromValues(values, "pr add")
+	if bad != 0 {
+		return bad
+	}
+	scheduleSpecs, bad := c.scheduleSpecsFromValues(values, "pr add")
+	if bad != 0 {
+		return bad
+	}
+	snoozeFor, snoozeUntil, bad := c.snoozeFlagsFromValues(values, "pr add")
+	if bad != 0 {
+		return bad
+	}
 	svc, ok := c.coreService()
 	if !ok {
 		return 2
 	}
-	result, err := svc.AddPRsWithOptions(singleValue(values, "feature"), positional, core.AddPRsOptions{Vars: assignments, Stack: stack})
+	_, hookPresent := values["hook"]
+	_, schedulePresent := values["schedule"]
+	result, err := svc.AddPRsWithOptions(singleValue(values, "feature"), positional, core.AddPRsOptions{
+		Vars: assignments, Stack: stack, Hooks: hookSpecs, Schedules: scheduleSpecs,
+		SelfReviewed: selfReviewed, SnoozeFor: snoozeFor, SnoozeUntil: snoozeUntil,
+		StrictAdd: hookPresent || schedulePresent,
+	})
 	if err != nil {
 		return c.failCore(err)
 	}
@@ -172,7 +191,40 @@ func (c *cli) cmdPRAdd(args []string) int {
 			lines = append(lines, fmt.Sprintf("vars applied to %s: %s", u, strings.Join(result.VarsApplied[u], ", ")))
 		}
 	}
+	lines = append(lines, appliedSummaryLines(result.Feature, result.HooksApplied, result.SchedulesApplied)...)
 	return c.printSuccess(result, result.Warnings, lines...)
+}
+
+// snoozeFlagsFromValues parses the one-command --snooze /
+// --snooze-until flags shared by pr add and feature create
+// (issue #4). Exactly one may be given; both absent = no snooze.
+func (c *cli) snoozeFlagsFromValues(values map[string][]string, cmdName string) (*time.Duration, *time.Time, int) {
+	// Presence-keyed (review M3): an empty value (--snooze=) is
+	// present and fails parsing below, never silently absent.
+	rawFor := singleValue(values, "snooze")
+	rawUntil := singleValue(values, "snooze-until")
+	_, hasFor := values["snooze"]
+	_, hasUntil := values["snooze-until"]
+	if hasFor && hasUntil {
+		return nil, nil, c.fail("usage_error",
+			fmt.Sprintf("pr-manager %s: pass exactly one of --snooze <dur> or --snooze-until <RFC3339>", cmdName),
+			fmt.Sprintf("Run 'pr-manager %s --help' for usage", cmdName))
+	}
+	if hasFor {
+		d, derr := core.ParseDuration(rawFor)
+		if derr != nil {
+			return nil, nil, c.fail("invalid_duration", derr.Error(), "Use e.g. --snooze 30m, --snooze 24h, --snooze 2d, --snooze 1h30m")
+		}
+		return &d, nil, 0
+	}
+	if hasUntil {
+		t, terr := time.Parse(time.RFC3339Nano, rawUntil)
+		if terr != nil {
+			return nil, nil, c.fail("invalid_snooze", fmt.Sprintf("invalid --snooze-until %q: %v", rawUntil, terr), "Use RFC3339, e.g. 2026-12-13T09:00:00Z")
+		}
+		return nil, &t, 0
+	}
+	return nil, nil, 0
 }
 
 // stackFlagValue parses the optional --stack <n> flag shared by

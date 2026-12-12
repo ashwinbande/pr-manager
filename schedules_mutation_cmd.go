@@ -58,6 +58,47 @@ func (c *cli) scheduleInputFromValues(values map[string][]string, cmdName string
 	return in, hasKind, 0
 }
 
+// scheduleActionsFromValues applies the --actions JSON array
+// (issue #4) to a ScheduleInput built from legacy flags. Returns a
+// non-zero exit code when it has already reported the failure.
+// Legacy action flags combined with --actions are a usage error.
+func (c *cli) scheduleActionsFromValues(values map[string][]string, cmdName string, in *core.ScheduleInput, hasKind bool) int {
+	raw, present := values["actions"]
+	if !present {
+		return 0
+	}
+	_, hasTimeout := values["timeout"]
+	legacyPresent := hasKind || hasTimeout
+	// Presence, not non-empty value (review m5): even an empty
+	// --notify-title '' counts as the legacy form being in use.
+	for _, legacy := range []string{"command", "notify-body", "notify-title", "timeout"} {
+		if _, present := values[legacy]; present {
+			legacyPresent = true
+		}
+	}
+	if isJSONNull(raw[0]) {
+		return c.failSpecJSON(cmdName, "actions", fmt.Errorf("must be a JSON array, got null"))
+	}
+	if legacyPresent {
+		return c.fail("usage_error",
+			fmt.Sprintf("pr-manager %s: --actions cannot be combined with --command/--notify-body/--notify-title/--timeout", cmdName),
+			fmt.Sprintf("Pass --actions '[...]' alone, or one legacy --command/--notify-body action; see 'pr-manager %s --help'", cmdName))
+	}
+	var specs []core.ScheduleActionSpec
+	if err := decodeStrictJSON(raw[0], &specs); err != nil {
+		return c.failSpecJSON(cmdName, "actions", err)
+	}
+	if len(specs) == 0 {
+		return c.fail("usage_error",
+			fmt.Sprintf("pr-manager %s: --actions must contain at least one action", cmdName),
+			fmt.Sprintf("Run 'pr-manager %s --help' for usage", cmdName))
+	}
+	for _, spec := range specs {
+		in.Actions = append(in.Actions, spec.Input())
+	}
+	return 0
+}
+
 // scheduleActionPayloadText renders one action's payload in text
 // views: the raw command, or `notify: <title> — <body>` (raw).
 func scheduleActionPayloadText(kind, command, notifyTitle, notifyBody string) string {
@@ -134,11 +175,11 @@ func printSchedulesViewText(c *cli, view core.SchedulesView) {
 
 func (c *cli) cmdPRAddSchedule(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager pr add-schedule <PRREF> <name> --cron \"<expr>\" [--tz <zone>] [--expiry <dur>] (--command \"<shell>\" [--timeout <s>] | --notify-body \"<text>\" [--notify-title \"<title>\"]) [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nAdd a named cron schedule to this PR with one initial action: a shell command (--timeout lands on it), or a notify action (--notify-body, optional --notify-title defaulting to pr-manager; --timeout is not allowed on notify). Existing name = exit 2, no overwrite. PR schedules have no --mode. Expiry 0/unset = no expiry (field omitted). Append more actions with add-schedule-action.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr add-schedule <PRREF> <name> --cron \"<expr>\" [--tz <zone>] [--expiry <dur>] (--command \"<shell>\" [--timeout <s>] | --notify-body \"<text>\" [--notify-title \"<title>\"] | --actions '[...]') [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nAdd a named cron schedule to this PR with one initial action: a shell command (--timeout lands on it), or a notify action (--notify-body, optional --notify-title defaulting to pr-manager; --timeout is not allowed on notify). Existing name = exit 2, no overwrite. PR schedules have no --mode. Expiry 0/unset = no expiry (field omitted). Append more actions with add-schedule-action, or pass --actions '[...]' (1+ JSON actions) instead of the single-action flags (not both).\n")
 		return 0
 	}
 	// No "mode" value flag: unknown flag --mode is rejected by the parser.
-	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false, "cron": false, "tz": false, "expiry": false, "timeout": false, "command": false, "notify-body": false, "notify-title": false}, map[string]*bool{})
+	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false, "cron": false, "tz": false, "expiry": false, "timeout": false, "command": false, "notify-body": false, "notify-title": false, "actions": false}, map[string]*bool{})
 	if err != nil {
 		return c.fail("usage_error", fmt.Sprintf("pr-manager pr add-schedule: %v", err), "Run 'pr-manager pr add-schedule --help' for usage")
 	}
@@ -148,6 +189,12 @@ func (c *cli) cmdPRAddSchedule(args []string) int {
 	in, hasKind, bad := c.scheduleInputFromValues(values, "pr add-schedule")
 	if bad != 0 {
 		return bad
+	}
+	if bad := c.scheduleActionsFromValues(values, "pr add-schedule", &in, hasKind); bad != 0 {
+		return bad
+	}
+	if len(in.Actions) > 0 {
+		hasKind = true
 	}
 	if !hasKind {
 		return c.fail("usage_error", "pr-manager pr add-schedule: --command \"<shell>\" or --notify-body \"<text>\" is required", "Run 'pr-manager pr add-schedule --help' for usage")
@@ -278,10 +325,10 @@ func (c *cli) cmdPRListSchedules(args []string) int {
 
 func (c *cli) cmdFeatureAddSchedule(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager feature add-schedule <name> <sname> --cron \"<expr>\" [--mode feature|per_pr] [--tz <zone>] [--expiry <dur>] (--command \"<shell>\" [--timeout <s>] | --notify-body \"<text>\" [--notify-title \"<title>\"]) [--config-dir <path>] [--json]\n\nAdd a named cron schedule to this feature with one initial action: a shell command (--timeout lands on it), or a notify action (--notify-body, optional --notify-title defaulting to pr-manager; --timeout is not allowed on notify). Existing name = exit 2. --mode defaults to feature (stored without a mode field); mode: per_pr fans out per PR and is stored. Append more actions with add-schedule-action.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager feature add-schedule <name> <sname> --cron \"<expr>\" [--mode feature|per_pr] [--tz <zone>] [--expiry <dur>] (--command \"<shell>\" [--timeout <s>] | --notify-body \"<text>\" [--notify-title \"<title>\"] | --actions '[...]') [--config-dir <path>] [--json]\n\nAdd a named cron schedule to this feature with one initial action: a shell command (--timeout lands on it), or a notify action (--notify-body, optional --notify-title defaulting to pr-manager; --timeout is not allowed on notify). Existing name = exit 2. --mode defaults to feature (stored without a mode field); mode: per_pr fans out per PR and is stored. Append more actions with add-schedule-action, or pass --actions '[...]' (1+ JSON actions) instead of the single-action flags (not both).\n")
 		return 0
 	}
-	positional, values, err := parseCmdFlags(args, map[string]bool{"cron": false, "tz": false, "expiry": false, "timeout": false, "command": false, "notify-body": false, "notify-title": false, "mode": false}, map[string]*bool{})
+	positional, values, err := parseCmdFlags(args, map[string]bool{"cron": false, "tz": false, "expiry": false, "timeout": false, "command": false, "notify-body": false, "notify-title": false, "mode": false, "actions": false}, map[string]*bool{})
 	if err != nil {
 		return c.fail("usage_error", fmt.Sprintf("pr-manager feature add-schedule: %v", err), "Run 'pr-manager feature add-schedule --help' for usage")
 	}
@@ -291,6 +338,12 @@ func (c *cli) cmdFeatureAddSchedule(args []string) int {
 	in, hasKind, bad := c.scheduleInputFromValues(values, "feature add-schedule")
 	if bad != 0 {
 		return bad
+	}
+	if bad := c.scheduleActionsFromValues(values, "feature add-schedule", &in, hasKind); bad != 0 {
+		return bad
+	}
+	if len(in.Actions) > 0 {
+		hasKind = true
 	}
 	if !hasKind {
 		return c.fail("usage_error", "pr-manager feature add-schedule: --command \"<shell>\" or --notify-body \"<text>\" is required", "Run 'pr-manager feature add-schedule --help' for usage")

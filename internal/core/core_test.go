@@ -330,12 +330,18 @@ func TestArchivedNameCollision(t *testing.T) {
 	if !strings.Contains(ce.Hint, "unarchive") {
 		t.Errorf("hint %q must point at unarchive", ce.Hint)
 	}
-	// After unarchive the name is still taken (active collision).
+	// After unarchive the name is still taken (active collision):
+	// create is an upsert (issue #4, C1) — a bare re-create of an
+	// active feature is a no-op success, not an error.
 	if _, err := svc.UnarchiveFeature("Canon timezone"); err != nil {
 		t.Fatalf("UnarchiveFeature: %v", err)
 	}
-	if _, err := svc.CreateFeature("Canon timezone", nil); err == nil {
-		t.Error("create colliding with active feature succeeded, want error")
+	res, err := svc.CreateFeature("Canon timezone", nil)
+	if err != nil {
+		t.Errorf("create colliding with active feature (upsert): %v, want no-op success", err)
+	}
+	if !res.Noop {
+		t.Errorf("active-collision upsert Noop = false, want true (%+v)", res)
 	}
 }
 

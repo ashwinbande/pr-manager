@@ -140,6 +140,24 @@ type Feature struct {
 	Freshness *Freshness            `json:"freshness,omitempty"`
 }
 
+// HookApplied reports one hook stored by a one-command
+// add/create (issue #4). Index is the stored position in the
+// target entry's event list.
+type HookApplied struct {
+	Scope string `json:"scope"` // feature|pr
+	URL   string `json:"url,omitempty"`
+	Event string `json:"event"`
+	Index int    `json:"index"`
+}
+
+// ScheduleApplied reports one schedule stored by a one-command
+// add/create (issue #4).
+type ScheduleApplied struct {
+	Scope string `json:"scope"` // feature|pr
+	URL   string `json:"url,omitempty"`
+	Name  string `json:"name"`
+}
+
 // FeatureResult is the outcome of a feature mutation.
 type FeatureResult struct {
 	Feature  Feature  `json:"feature"`
@@ -148,6 +166,10 @@ type FeatureResult struct {
 	// VarsApplied lists the var keys stored by
 	// CreateFeatureWithVars (ticket A8); omitted when none.
 	VarsApplied []string `json:"vars_applied,omitempty"`
+	// HooksApplied/SchedulesApplied report --hook/--schedule items
+	// stored by the one-command paths (issue #4); omitted when none.
+	HooksApplied     []HookApplied     `json:"hooks_applied,omitempty"`
+	SchedulesApplied []ScheduleApplied `json:"schedules_applied,omitempty"`
 }
 
 // AddPRResult is the outcome of adding PRs to a feature.
@@ -164,6 +186,10 @@ type AddPRResult struct {
 	// tracked in this feature) to the var keys applied to it by
 	// AddPRsWithVars (ticket A8); omitted when no vars were given.
 	VarsApplied map[string][]string `json:"vars_applied,omitempty"`
+	// HooksApplied/SchedulesApplied report --hook/--schedule items
+	// stored by the one-command path (issue #4); omitted when none.
+	HooksApplied     []HookApplied     `json:"hooks_applied,omitempty"`
+	SchedulesApplied []ScheduleApplied `json:"schedules_applied,omitempty"`
 }
 
 // PRResult is the outcome of a single-PR mutation.

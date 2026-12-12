@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -110,17 +111,28 @@ func (s *Service) CreateFeature(name string, addURLs []string) (FeatureResult, e
 type CreateFeatureOptions struct {
 	Vars  []VarAssignment
 	Stack *int
+	// One-command extras (issue #4): JSON hooks/schedules and
+	// manual marks for --add PRs, applied in the same transaction.
+	// On an existing feature these merge as an upsert (new items
+	// only; strict duplicates per one_command.go).
+	Hooks        []HookSpec
+	Schedules    []ScheduleSpec
+	SelfReviewed bool
+	SnoozeFor    *time.Duration
+	SnoozeUntil  *time.Time
 }
 
 func (s *Service) CreateFeatureWithOptions(name string, addURLs []string, opts CreateFeatureOptions) (FeatureResult, error) {
-	return s.createFeature(name, addURLs, opts.Vars, opts.Stack)
+	return s.createFeature(name, addURLs, opts)
 }
 
 func (s *Service) CreateFeatureWithVars(name string, addURLs []string, vars []VarAssignment) (FeatureResult, error) {
-	return s.createFeature(name, addURLs, vars, nil)
+	return s.createFeature(name, addURLs, CreateFeatureOptions{Vars: vars})
 }
 
-func (s *Service) createFeature(name string, addURLs []string, vars []VarAssignment, stack *int) (FeatureResult, error) {
+func (s *Service) createFeature(name string, addURLs []string, opts CreateFeatureOptions) (FeatureResult, error) {
+	vars := opts.Vars
+	stack := opts.Stack
 	if err := s.requireStore(); err != nil {
 		return FeatureResult{}, err
 	}
@@ -132,40 +144,86 @@ func (s *Service) createFeature(name string, addURLs []string, vars []VarAssignm
 	if err != nil {
 		return FeatureResult{}, err
 	}
-	if existing, _, ok := findFeatureDecoded(tr, name); ok {
-		if existing.Archived {
-			return FeatureResult{}, usageError("feature_exists",
-				fmt.Sprintf("feature %q already exists and is archived", name),
-				fmt.Sprintf("Unarchive it with 'pr-manager feature unarchive \"%s\"' instead of creating a new one", name))
-		}
+	// Upsert (issue #4): an existing, non-archived feature merges
+	// the requested vars/hooks/schedules/PRs instead of erroring.
+	// Archived features still reject, exactly as before.
+	existingFeature, _, foundExisting := findFeatureDecoded(tr, name)
+	if foundExisting && existingFeature.Archived {
 		return FeatureResult{}, usageError("feature_exists",
-			fmt.Sprintf("feature %q already exists", name),
-			"Pick a different name, or use 'pr-manager feature show <name>'")
+			fmt.Sprintf("feature %q already exists and is archived", name),
+			fmt.Sprintf("Unarchive it with 'pr-manager feature unarchive \"%s\"' instead of creating a new one", name))
 	}
 	if err := ValidateVarAssignments(vars); err != nil {
+		return FeatureResult{}, err
+	}
+	preparedHooks, err := prepareHookSpecs(opts.Hooks, "feature")
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	preparedSchedules, err := prepareScheduleSpecs(opts.Schedules, "feature")
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	nowMark := s.now()
+	snoozeUntil, err := resolveSnoozeUntil(opts.SnoozeFor, opts.SnoozeUntil, nowMark)
+	if err != nil {
 		return FeatureResult{}, err
 	}
 	canonicals, repos, err := validateAddURLsAllowEmpty(tr, addURLs)
 	if err != nil {
 		return FeatureResult{}, err
 	}
+	// PR-scope extras and marks stamp --add PRs; with no --add
+	// there is nothing to apply them to (review M1: never drop
+	// them silently behind exit 0).
+	if len(canonicals) == 0 {
+		for _, h := range preparedHooks {
+			if h.Scope == "pr" {
+				return FeatureResult{}, usageError("usage_error",
+					"pr-scope hooks on feature create need --add PRs",
+					"Pass --add <url>... or use \"scope\":\"feature\"")
+			}
+		}
+		for _, s := range preparedSchedules {
+			if s.Scope == "pr" {
+				return FeatureResult{}, usageError("usage_error",
+					"pr-scope schedules on feature create need --add PRs",
+					"Pass --add <url>... or use \"scope\":\"feature\"")
+			}
+		}
+		if opts.SelfReviewed || snoozeUntil != nil {
+			return FeatureResult{}, usageError("usage_error",
+				"--self-reviewed/--snooze on feature create need --add PRs",
+				"Pass --add <url>... to stamp the marks on")
+		}
+	}
 	{
 		isNew := map[string]bool{}
 		for _, u := range canonicals {
 			isNew[u] = true
 		}
-		if err := validateExplicitStack(stack, canonicals, isNew, store.TrackingFeature{Name: name}); err != nil {
+		stackTarget := store.TrackingFeature{Name: name}
+		if foundExisting {
+			stackTarget = existingFeature
+		}
+		if err := validateExplicitStack(stack, canonicals, isNew, stackTarget); err != nil {
 			return FeatureResult{}, err
 		}
 	}
 	// Default determination within the create batch (URL order):
 	// fetch each added PR's branches; sibling heads are the fetched
-	// heads of PRs earlier in the batch.
+	// heads of PRs earlier in the batch, plus (upsert) the existing
+	// feature PRs' snapshot heads.
 	var fetched map[string]github.PR
 	var heads map[string]string
 	if stack == nil && len(canonicals) > 0 {
 		fetched = s.fetchStackPRs(canonicals)
 		heads = map[string]string{}
+		if foundExisting {
+			for u, h := range s.siblingHeads(existingFeature.PRs) {
+				heads[u] = h
+			}
+		}
 		for u, fp := range fetched {
 			if fp.HeadRefName != "" {
 				heads[u] = fp.HeadRefName
@@ -177,7 +235,22 @@ func (s *Service) createFeature(name string, addURLs []string, vars []VarAssignm
 		if gerr != nil {
 			return FeatureResult{}, gerr
 		}
-		if err := checkVarCollisions(vars, global); err != nil {
+		if foundExisting {
+			if err := checkDuplicateVarKeys(vars, existingFeature.Vars); err != nil {
+				return FeatureResult{}, err
+			}
+			if err := checkVarCollisions(vars, global, existingFeature.Vars); err != nil {
+				return FeatureResult{}, err
+			}
+		} else if err := checkVarCollisions(vars, global); err != nil {
+			return FeatureResult{}, err
+		}
+	}
+	if foundExisting {
+		if err := checkPreparedHookDuplicates("feature", existingFeature.Hooks, preparedHooks); err != nil {
+			return FeatureResult{}, err
+		}
+		if err := checkPreparedScheduleDuplicates("feature", existingFeature.Schedules, preparedSchedules); err != nil {
 			return FeatureResult{}, err
 		}
 	}
@@ -200,49 +273,84 @@ func (s *Service) createFeature(name string, addURLs []string, vars []VarAssignm
 		if err != nil {
 			return err
 		}
-		if existing, _, ok := findFeatureDecoded(fresh, name); ok {
-			if existing.Archived {
-				return usageError("feature_exists",
-					fmt.Sprintf("feature %q already exists and is archived", name),
-					fmt.Sprintf("Unarchive it with 'pr-manager feature unarchive \"%s\"'", name))
-			}
-			return usageError("feature_exists", fmt.Sprintf("feature %q already exists", name), "")
+		// Fresh-decode upsert decision: an existing feature node is
+		// merged into; a missing one is created below. Archived
+		// features reject either way. All duplicate checks re-run
+		// against the fresh decode (hand-edit race).
+		freshFeature, _, freshFound := findFeatureDecoded(fresh, name)
+		if freshFound && freshFeature.Archived {
+			return usageError("feature_exists",
+				fmt.Sprintf("feature %q already exists and is archived", name),
+				fmt.Sprintf("Unarchive it with 'pr-manager feature unarchive \"%s\"'", name))
 		}
 		if _, _, verr := validateAddURLsAllowEmpty(fresh, canonicals); verr != nil {
 			return verr
+		}
+		if freshFound {
+			if err := checkDuplicateVarKeys(vars, freshFeature.Vars); err != nil {
+				return err
+			}
+			if err := checkPreparedHookDuplicates("feature", freshFeature.Hooks, preparedHooks); err != nil {
+				return err
+			}
+			if err := checkPreparedScheduleDuplicates("feature", freshFeature.Schedules, preparedSchedules); err != nil {
+				return err
+			}
 		}
 		seq, err := featuresSeq(doc)
 		if err != nil {
 			return err
 		}
-		node := newFeatureNode(name)
+		var node *yaml.Node
+		if freshFound {
+			node = findFeatureNode(seq, name)
+			if node == nil {
+				return featureNotFoundError(name, fresh)
+			}
+		} else {
+			node = newFeatureNode(name)
+		}
 		for _, a := range vars {
 			if err := setVarOnEntry(node, a, "tracking"); err != nil {
 				return err
 			}
 		}
+		if err := applyPreparedHooks(node, "feature", preparedHooks); err != nil {
+			return err
+		}
+		if err := applyPreparedSchedules(node, "feature", preparedSchedules); err != nil {
+			return err
+		}
 		for _, u := range canonicals {
+			var prNode *yaml.Node
 			switch {
 			case stack != nil && *stack == 0:
-				if _, err := appendPRNodeAt(node, u, 0); err != nil {
-					return err
-				}
+				prNode, err = appendPRNodeAt(node, u, 0)
 			case stack != nil:
+				var repo string
 				repo, _, _, rerr := ParsePRURL(u)
 				if rerr != nil {
 					return rerr
 				}
-				if _, err := insertPRNodeAtPosition(node, u, repo, *stack); err != nil {
-					return err
-				}
+				prNode, err = insertPRNodeAtPosition(node, u, repo, *stack)
 			default:
-				if _, err := insertDeterminedPRNode(node, u, fetched, heads); err != nil {
-					return err
-				}
+				prNode, err = insertDeterminedPRNode(node, u, fetched, heads)
 			}
+			if err != nil {
+				return err
+			}
+			if err := applyPreparedHooks(prNode, "pr", preparedHooks); err != nil {
+				return err
+			}
+			if err := applyPreparedSchedules(prNode, "pr", preparedSchedules); err != nil {
+				return err
+			}
+			applyPRMarks(prNode, opts.SelfReviewed, snoozeUntil, nowMark)
 		}
-		unflow(seq)
-		seq.Content = append(seq.Content, node)
+		if !freshFound {
+			unflow(seq)
+			seq.Content = append(seq.Content, node)
+		}
 		return nil
 	})
 	if err != nil {
@@ -261,6 +369,17 @@ func (s *Service) createFeature(name string, addURLs []string, vars []VarAssignm
 		return FeatureResult{}, usageError("feature_not_found", fmt.Sprintf("feature %q not found after create", name), "")
 	}
 	result := FeatureResult{Feature: featureView(f, true), Warnings: warnings}
+	// Upsert no-op: feature already existed and nothing was asked
+	// to be added or stored.
+	if foundExisting && len(canonicals) == 0 && len(vars) == 0 && len(preparedHooks) == 0 && len(preparedSchedules) == 0 && !opts.SelfReviewed && snoozeUntil == nil {
+		result.Noop = true
+	}
+	if len(preparedHooks) > 0 {
+		result.HooksApplied = hookAppliedList(tr2, name, canonicals, preparedHooks)
+	}
+	if len(preparedSchedules) > 0 {
+		result.SchedulesApplied = scheduleAppliedList(tr2, name, canonicals, preparedSchedules)
+	}
 	if len(vars) > 0 {
 		result.VarsApplied = make([]string, 0, len(vars))
 		for _, a := range vars {
