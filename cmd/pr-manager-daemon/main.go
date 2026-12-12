@@ -9,104 +9,60 @@
 // main binary, preserving the previous behaviour.
 //
 // Usage mirrors the plist form: [daemon run] [--config-dir <path>]
-// (the "daemon run" prefix is optional). Signals match
+// (the "daemon run" prefix is optional); see daemoncmd.ParseArgs
+// for the full accepted argv forms. Signals match
 // `pr-manager daemon run`: SIGTERM/SIGINT stop after the current
-// poll, SIGUSR1 queues one immediate poll.
+// poll, SIGUSR1 queues one immediate poll — the wiring itself
+// lives in internal/daemoncmd (shared with the main binary).
 package main
 
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
-	"os/signal"
-	"strings"
-	"syscall"
 
-	"pr-manager/internal/daemon"
-	"pr-manager/internal/store"
+	"pr-manager/internal/daemoncmd"
 )
 
+// version is the lean daemon build version, overridable at build
+// time like the main binary's:
+//
+//	go build -ldflags "-X main.version=1.2.3" ./cmd/pr-manager-daemon
+//
+// Unset ("dev"), --version shows the VCS revision instead (see
+// daemoncmd.VersionString).
+var version = "dev"
+
 func main() {
-	os.Exit(run(os.Args[1:]))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func run(args []string) int {
-	// Global flags may precede the subcommand (as with the main
-	// binary); the remaining positionals must be empty (bare form)
-	// or exactly "daemon run" (the launchd form).
-	var configDir string
-	var positional []string
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch {
-		case arg == "--config-dir":
-			if i+1 >= len(args) {
-				fmt.Fprintln(os.Stderr, "pr-manager-daemon: --config-dir requires a path value")
-				return 2
-			}
-			configDir = args[i+1]
-			i++
-		case strings.HasPrefix(arg, "--config-dir="):
-			configDir = strings.TrimPrefix(arg, "--config-dir=")
-			if configDir == "" {
-				fmt.Fprintln(os.Stderr, "pr-manager-daemon: --config-dir requires a path value")
-				return 2
-			}
-		case arg == "--json":
-			// Accepted for parity with the main binary's global
-			// flags; the plist never passes it, output stays the
-			// human-readable daemon log lines on stderr.
-		default:
-			positional = append(positional, arg)
-		}
-	}
-	if len(positional) != 0 && !(len(positional) == 2 && positional[0] == "daemon" && positional[1] == "run") {
-		fmt.Fprintf(os.Stderr, "pr-manager-daemon: unexpected argument %q\n", strings.Join(positional, " "))
-		return 2
-	}
-
-	s, err := store.New(configDir)
+func run(args []string, stdout, stderr io.Writer) int {
+	parsed, err := daemoncmd.ParseArgs(args)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "pr-manager-daemon: %v\n", err)
+		fmt.Fprintf(stderr, "pr-manager-daemon: %v\n", err)
 		return 2
 	}
-	loop := &daemon.Loop{Store: s, Log: os.Stderr}
+	if parsed.Help {
+		fmt.Fprint(stdout, daemoncmd.UsageText)
+		return 0
+	}
+	if parsed.Version {
+		fmt.Fprintf(stdout, "pr-manager-daemon %s\n", daemoncmd.VersionString(version))
+		return 0
+	}
 
-	// SIGTERM/SIGINT cancel the loop context; SIGUSR1 forwards to
-	// the loop's buffered-1 wake channel (same wiring as
-	// `pr-manager daemon run` in daemon_cmd.go).
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer cancel()
-	wake := make(chan struct{}, 1)
-	usr1 := make(chan os.Signal, 1)
-	signal.Notify(usr1, syscall.SIGUSR1)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-usr1:
-				select {
-				case wake <- struct{}{}:
-				default: // already queued: coalesce into the pending poll
-				}
-			}
-		}
-	}()
-
-	runErr := loop.Run(ctx, wake)
-	cancel()
-	signal.Stop(usr1)
-	<-done
-
+	runErr := daemoncmd.RunDaemonForeground(context.Background(), daemoncmd.Options{
+		ConfigDir: parsed.ConfigDir,
+		Log:       stderr,
+	})
 	if runErr != nil {
 		// Startup failures only (pidfile held, invalid config):
 		// per-poll failures are logged by the loop, never fatal.
-		fmt.Fprintf(os.Stderr, "pr-manager-daemon: %v\n", runErr)
+		fmt.Fprintf(stderr, "pr-manager-daemon: %v\n", runErr)
 		return 2
 	}
-	fmt.Fprintln(os.Stdout, "daemon stopped")
+	fmt.Fprintln(stdout, "daemon stopped")
 	return 0
 }

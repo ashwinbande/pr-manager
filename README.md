@@ -29,6 +29,22 @@ Install both binaries side by side (e.g. in `/opt/homebrew/bin/`):
 no TUI/markdown stack linked in — a fraction of the idle RSS);
 without the sibling it uses the main binary, as before.
 
+One-shot install/reinstall (builds both binaries to temp names in
+the prefix and renames them into place — never overwrites a running
+daemon binary in place, which launchd can SIGKILL — then runs
+`pr-manager daemon install`):
+
+```sh
+scripts/install.sh                          # PREFIX=$HOME/.local/bin
+PREFIX=/opt/homebrew/bin scripts/install.sh
+```
+
+`--version` on both binaries shows the build revision when built
+from a checkout. `daemon install`/`daemon status` print the chosen
+daemon binary path (and warn when falling back to the main binary),
+and `doctor` fails when the installed plist's program binary does
+not exist.
+
 Shell completion (generated from the command table):
 
 ```sh
@@ -113,7 +129,7 @@ archive feature, `D` daemon status, `L` action log, `?` help, `q` quit.
 ./pr-manager daemon status      # loaded?, PID, plist PATH, last poll, next poll
 ./pr-manager daemon restart
 ./pr-manager daemon uninstall   # removes the plist and unloads the agent
-./pr-manager doctor             # re-checks config, gh auth, and the plist PATH
+./pr-manager doctor             # re-checks config, gh auth, plist PATH, and the plist binary
 ```
 
 `daemon run` polls immediately, then per `poll_interval_seconds`

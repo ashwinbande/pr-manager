@@ -42,6 +42,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -360,13 +361,16 @@ func (l *Loop) Run(ctx context.Context, wake <-chan struct{}) error {
 	}
 
 	// Heap tuning for the daemon's lifetime (see the const block),
-	// restored on return so embedding/tests are unaffected. An
-	// operator-set limit/percent (GOMEMLIMIT/GOGC, reported as a
-	// non-default previous value) wins and is put back immediately.
-	if prevLimit := debug.SetMemoryLimit(daemonMemoryLimitBytes); prevLimit >= 0 {
-		debug.SetMemoryLimit(prevLimit)
+	// restored on return so embedding/tests are unaffected. The
+	// unset memory limit is math.MaxInt64 (the runtime default
+	// unless GOMEMLIMIT is set), NOT a negative value: only that
+	// sentinel means "no operator limit", so only then does ours
+	// stay in force for the run. Any other previous limit is an
+	// operator-set GOMEMLIMIT: it wins and is put back immediately.
+	if prevLimit := debug.SetMemoryLimit(daemonMemoryLimitBytes); prevLimit == math.MaxInt64 {
+		defer debug.SetMemoryLimit(math.MaxInt64)
 	} else {
-		defer debug.SetMemoryLimit(-1)
+		debug.SetMemoryLimit(prevLimit)
 	}
 	if prevGC := debug.SetGCPercent(daemonGCPercent); prevGC != 100 {
 		debug.SetGCPercent(prevGC)

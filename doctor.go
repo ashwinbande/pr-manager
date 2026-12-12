@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -20,11 +21,12 @@ import (
 // (SPEC 6/10.2): the installed plist's EnvironmentVariables.PATH must
 // contain the directory of the gh resolved from the current shell.
 //
-// Exit-code ranking for the plist check (Task 10 decision): a plist
-// PATH failure is a defective *installed daemon configuration*, so it
-// ranks with config failures — exit 2, just below config.yaml itself
-// and above the gh checks (existing precedence config(2) > gh(3)).
-// When the daemon is not installed the check is a WARN, not a failure:
+// Exit-code ranking for the plist checks (Task 10 decision): a plist
+// PATH failure — and a missing plist program binary (issue #1) — is
+// a defective *installed daemon configuration*, so it ranks with
+// config failures — exit 2, just below config.yaml itself and above
+// the gh checks (existing precedence config(2) > gh(3)).
+// When the daemon is not installed the checks are WARNs, not failures:
 // running without a daemon is a supported state (SPEC 6), so doctor
 // still exits 0. A WARN also covers "gh not on the shell PATH", where
 // there is no directory to test the plist against (the gh failure
@@ -111,8 +113,8 @@ func runDoctor(s *store.Store) doctorOutcome {
 		StatePath:    s.StatePath(),
 		UIPath:       s.UIPath(),
 	}
-	var configFailed, ghFailed, plistFailed bool
-	var configHint, ghHint, plistHint string
+	var configFailed, ghFailed, plistFailed, binaryFailed bool
+	var configHint, ghHint, plistHint, binaryHint string
 
 	// Config check: exists and validates (warnings do not fail doctor).
 	f, err := s.LoadConfig()
@@ -179,6 +181,16 @@ func runDoctor(s *store.Store) doctorOutcome {
 		plistHint = "Run 'pr-manager daemon install' again so the installed plist PATH is recaptured, then re-run 'pr-manager doctor'"
 	}
 
+	// Daemon binary check (issue #1): the installed plist's
+	// ProgramArguments[0] must exist — a stale repo-path plist
+	// pointing at a deleted binary otherwise stays invisible.
+	binaryCheck, binaryIsFailed := doctorBinaryCheck()
+	data.Checks = append(data.Checks, binaryCheck)
+	binaryFailed = binaryIsFailed
+	if binaryFailed {
+		binaryHint = "Run 'pr-manager daemon install' again so the installed plist points at an existing daemon binary, then re-run 'pr-manager doctor'"
+	}
+
 	outcome := doctorOutcome{data: data}
 	switch {
 	case configFailed:
@@ -192,6 +204,12 @@ func runDoctor(s *store.Store) doctorOutcome {
 		outcome.exitCode = 2
 		outcome.failCode = "daemon_plist_path_invalid"
 		outcome.hint = plistHint
+		outcome.failMessage = failedCheckDetails(data)
+	case binaryFailed:
+		// Same config-class tier as the plist PATH failure.
+		outcome.exitCode = 2
+		outcome.failCode = "daemon_binary_missing"
+		outcome.hint = binaryHint
 		outcome.failMessage = failedCheckDetails(data)
 	case ghFailed:
 		outcome.exitCode = 3
@@ -253,6 +271,45 @@ func doctorPlistCheck(ghPath string, ghErr error) (doctorCheck, bool) {
 	}
 	return doctorCheck{Name: name, Status: "pass",
 		Detail: fmt.Sprintf("plist %s PATH contains gh directory %s", plistPath, ghDir)}, false
+}
+
+// doctorBinaryCheck verifies the installed plist's program binary
+// exists (issue #1). Classification mirrors the plist PATH check:
+// fail (config-class, exit 2) when installed but the program is
+// missing/unparseable/absent; warn when the daemon is not installed
+// (a supported state).
+func doctorBinaryCheck() (doctorCheck, bool) {
+	const name = "daemon binary"
+	plistPath, perr := daemon.DefaultPlistPath()
+	if perr != nil {
+		return doctorCheck{Name: name, Status: "warn",
+			Detail: fmt.Sprintf("cannot locate the LaunchAgents plist (%v); daemon install state unknown", perr)}, false
+	}
+	info, present, rerr := daemon.ReadPlist(plistPath)
+	if !present {
+		return doctorCheck{Name: name, Status: "warn",
+			Detail: fmt.Sprintf("daemon not installed (no plist at %s); run 'pr-manager daemon install' to run the background daemon", plistPath)}, false
+	}
+	if rerr != nil {
+		return doctorCheck{Name: name, Status: "fail",
+			Detail: fmt.Sprintf("installed plist at %s is unparseable: %v; fix: run 'pr-manager daemon install' again", plistPath, rerr)}, true
+	}
+	if len(info.ProgramArguments) == 0 || info.ProgramArguments[0] == "" {
+		return doctorCheck{Name: name, Status: "fail",
+			Detail: fmt.Sprintf("installed plist at %s has no ProgramArguments; fix: run 'pr-manager daemon install' again", plistPath)}, true
+	}
+	program := info.ProgramArguments[0]
+	st, err := os.Stat(program)
+	if err != nil {
+		return doctorCheck{Name: name, Status: "fail",
+			Detail: fmt.Sprintf("installed plist program %s does not exist (%v); the launchd daemon cannot start; fix: run 'pr-manager daemon install' again", program, err)}, true
+	}
+	if st.IsDir() {
+		return doctorCheck{Name: name, Status: "fail",
+			Detail: fmt.Sprintf("installed plist program %s is a directory, not an executable binary; fix: run 'pr-manager daemon install' again", program)}, true
+	}
+	return doctorCheck{Name: name, Status: "pass",
+		Detail: fmt.Sprintf("plist program %s exists", program)}, false
 }
 
 // checkGhAuth runs `gh auth status` (read-only) with a short timeout and

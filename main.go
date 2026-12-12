@@ -5,6 +5,8 @@ import (
 	"io"
 	"os"
 	"time"
+
+	"pr-manager/internal/daemoncmd"
 )
 
 // version is the pr-manager build version. It can be overridden at build time:
@@ -68,7 +70,9 @@ func runWithClock(args []string, stdout, stderr io.Writer, nowFn func() time.Tim
 		fmt.Fprint(stdout, usage)
 		return 0
 	case "version", "--version":
-		fmt.Fprintf(stdout, "pr-manager %s\n", version)
+		// ldflag version wins; unset shows the VCS revision
+		// when built from a checkout (daemoncmd.VersionString).
+		fmt.Fprintf(stdout, "pr-manager %s\n", daemoncmd.VersionString(version))
 		return 0
 	case "config":
 		return c.cmdConfig(rest[1:])
