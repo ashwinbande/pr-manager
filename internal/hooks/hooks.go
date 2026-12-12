@@ -125,6 +125,8 @@ var placeholderEnvPairs = []struct{ placeholder, env string }{
 	{"stack_position", "PR_MANAGER_STACK_POSITION"},
 	{"blocked_by", "PR_MANAGER_BLOCKED_BY"},
 	{"config_dir", "PR_MANAGER_CONFIG_DIR"},
+	{"from_status", "PR_MANAGER_FROM_STATUS"},
+	{"to_status", "PR_MANAGER_TO_STATUS"},
 }
 
 // PlaceholderValues returns the raw (unescaped) value of every SPEC
@@ -159,6 +161,11 @@ func PlaceholderValues(ctx engine.EventContext) map[string]string {
 		"stack_position":   strconv.Itoa(ctx.StackPosition),
 		"blocked_by":       blockedBy,
 		"config_dir":       ctx.ConfigDir,
+		// from_status / to_status (B6): only status_changed events
+		// populate FromStatus/ToStatus (engine.Detect); every other
+		// event renders them empty.
+		"from_status": string(ctx.FromStatus),
+		"to_status":   string(ctx.ToStatus),
 	}
 }
 

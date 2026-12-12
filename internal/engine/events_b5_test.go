@@ -131,7 +131,7 @@ func TestDetectB5ReviewDismissedByAbsenceAndState(t *testing.T) {
 	curr := evPR()
 	curr.LatestReviews = []github.Review{}
 	res = h.run(evNow.Add(time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "review_dismissed")
+	wantEvents(t, res, "review_dismissed", "status_changed")
 	wantKey := "user:alice:2026-12-11T11:00:00Z,user:bob:2026-12-11T10:00:00Z"
 	if got := res.Events[0].DedupKey; got != wantKey {
 		t.Fatalf("dismissed-by-absence key = %q, want %q (previous submittedAts)", got, wantKey)
@@ -150,13 +150,13 @@ func TestDetectB5ReviewDismissedByAbsenceAndState(t *testing.T) {
 	curr.ReviewDecision = "APPROVED"
 	curr.LatestReviews = []github.Review{b5Review("alice", "APPROVED", "2026-12-11T14:00:00Z")}
 	res = h.run(evNow.Add(3*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "review_approved", "ready_to_merge")
+	wantEvents(t, res, "review_approved", "ready_to_merge", "status_changed")
 
 	// Dismissed again: refires with the re-review's submittedAt.
 	curr.ReviewDecision = ""
 	curr.LatestReviews = []github.Review{}
 	res = h.run(evNow.Add(4*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "review_dismissed")
+	wantEvents(t, res, "review_dismissed", "status_changed")
 	if got := res.Events[0].DedupKey; got != "user:alice:2026-12-11T14:00:00Z" {
 		t.Fatalf("second dismissal key = %q, want alice + re-review submittedAt", got)
 	}
@@ -173,7 +173,7 @@ func TestDetectB5ReviewDismissedByAbsenceAndState(t *testing.T) {
 	curr2 := evPR()
 	curr2.LatestReviews = []github.Review{b5Review("alice", "DISMISSED", "2026-12-11T11:00:00Z")}
 	res = h2.run(evNow.Add(time.Hour), curr2, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "review_dismissed")
+	wantEvents(t, res, "review_dismissed", "status_changed")
 	if got := res.Events[0].DedupKey; got != "user:alice:2026-12-11T11:00:00Z" {
 		t.Fatalf("dismissed-by-state key = %q, want previous approved member", got)
 	}
@@ -188,11 +188,11 @@ func TestDetectB5ReviewDismissedByAbsenceAndState(t *testing.T) {
 	curr2.ReviewDecision = "APPROVED"
 	curr2.LatestReviews = []github.Review{b5Review("alice", "APPROVED", "2026-12-11T15:00:00Z")}
 	res = h2.run(evNow.Add(3*time.Hour), curr2, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "review_approved", "ready_to_merge")
+	wantEvents(t, res, "review_approved", "ready_to_merge", "status_changed")
 	curr2.ReviewDecision = ""
 	curr2.LatestReviews = []github.Review{b5Review("alice", "DISMISSED", "2026-12-11T15:00:00Z")}
 	res = h2.run(evNow.Add(4*time.Hour), curr2, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "review_dismissed")
+	wantEvents(t, res, "review_dismissed", "status_changed")
 	if got := res.Events[0].DedupKey; got != "user:alice:2026-12-11T15:00:00Z" {
 		t.Fatalf("second dismissed-by-state key = %q, want re-approval submittedAt", got)
 	}
@@ -220,6 +220,8 @@ func TestDetectB5ReviewDismissedReviewerGainedOnly(t *testing.T) {
 			"review_dismissed": {Observed: seededAlice, Fired: seededAlice},
 		},
 	}, evNow)
+	// Only review_dismissed is seeded here: status_changed has no
+	// stored value, so it seeds silently (D15) and does not fire.
 	wantEvents(t, res, "review_dismissed")
 	if got := res.Events[0].Context.Reviewer; got != "bob" {
 		t.Fatalf("review_dismissed reviewer = %q, want bob (gained only)", got)
@@ -242,7 +244,7 @@ func TestDetectB5ReviewerRequestedGains(t *testing.T) {
 		{Kind: "Team", Slug: "alice"},
 	}
 	res = h.run(evNow.Add(time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "reviewer_requested")
+	wantEvents(t, res, "reviewer_requested", "status_changed")
 	if got := res.Events[0].DedupKey; got != "team:alice,user:alice" {
 		t.Fatalf("reviewer_requested key = %q, want distinct team+user identities sorted", got)
 	}
@@ -374,7 +376,7 @@ func TestDetectB5CIPendingTransitions(t *testing.T) {
 	curr := evPR()
 	curr.Checks = []github.Check{b5PendingCheck("2026-12-11T13:00:00Z")}
 	res = h.run(evNow.Add(time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ci_pending")
+	wantEvents(t, res, "ci_pending", "status_changed")
 	if got := res.Events[0].DedupKey; got != "head1:2026-12-11T13:00:00Z" {
 		t.Fatalf("ci_pending key = %q, want head + startedAt", got)
 	}
@@ -403,13 +405,13 @@ func TestDetectB5CIPendingTransitions(t *testing.T) {
 	// Pending -> failed: ci_failed only, no ci_pending.
 	curr.Checks = []github.Check{failedAt("ci", "2026-12-11T15:30:00Z")}
 	res = h.run(evNow.Add(5*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ci_failed")
+	wantEvents(t, res, "ci_failed", "status_changed")
 
 	// Failed -> pending: ci_pending fires again (the failed poll's
 	// "" sentinel reset fired).
 	curr.Checks = []github.Check{b5PendingCheck("2026-12-11T16:00:00Z")}
 	res = h.run(evNow.Add(6*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ci_pending")
+	wantEvents(t, res, "ci_pending", "status_changed")
 }
 
 func TestDetectB5CIPendingValueFallsBackToCompletedAt(t *testing.T) {
@@ -427,7 +429,7 @@ func TestDetectB5CIPendingValueFallsBackToCompletedAt(t *testing.T) {
 		{Name: "lint", Kind: "CheckRun", Status: "IN_PROGRESS", CompletedAt: mustTime("2026-12-11T12:45:00Z")},
 	}
 	res = h.run(evNow.Add(time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ci_pending")
+	wantEvents(t, res, "ci_pending", "status_changed")
 	if got := res.Events[0].DedupKey; got != "head1:2026-12-11T12:45:00Z" {
 		t.Fatalf("ci_pending fallback key = %q, want head + latest completedAt", got)
 	}
@@ -457,8 +459,9 @@ func TestDetectB5PollOrderWithinReviewActivityPoll(t *testing.T) {
 		"reviewer_requested",
 		"reviewer_removed",
 		"threads_resolved",
-		"ci_pending")
-	reviewers := []string{"bob", "alice", "carol", "dave", "", ""}
+		"ci_pending",
+		"status_changed")
+	reviewers := []string{"bob", "alice", "carol", "dave", "", "", ""}
 	for i, want := range reviewers {
 		if got := res.Events[i].Context.Reviewer; got != want {
 			t.Errorf("event %s reviewer = %q, want %q", res.Events[i].Name, got, want)

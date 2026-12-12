@@ -39,13 +39,14 @@ func TestPollD17NewlyTrackedApprovedGreenSeedsSilently(t *testing.T) {
 	res := mustPoll(t, &poller)
 	wantPollEvents(t, res, "pr_added")
 	entry, _ := snapshotOf(t, st, backend7002)
-	if len(entry.EventValues) != 24 {
-		t.Fatalf("poll1 event_values = %v, want 24 seeded dimensions", entry.EventValues)
+	if len(entry.EventValues) != 27 {
+		t.Fatalf("poll1 event_values = %v, want 27 seeded dimensions", entry.EventValues)
 	}
 	wantSeeded := map[string]string{
 		"review_approved": "alice:2026-12-11T11:00:00Z",
 		"ci_passed":       "head7002:2026-12-11T11:30:00Z",
 		"ready_to_merge":  "head7002",
+		"status_changed":  "ready_to_merge",
 	}
 	for name, want := range wantSeeded {
 		if ev := entry.EventValues[name]; ev != (store.EventValue{Observed: want, Fired: want}) {
@@ -61,11 +62,12 @@ func TestPollD17NewlyTrackedApprovedGreenSeedsSilently(t *testing.T) {
 	res = mustPoll(t, &poller)
 	wantPollEvents(t, res)
 
-	// Poll 3: transition into failed fires ci_failed; the ready
+	// Poll 3: transition into failed fires ci_failed (and, B6,
+	// status_changed ready_to_merge -> ci_failed); the ready
 	// dimension exits and its fired value resets to "".
 	*now = now.Add(time.Hour)
 	res = mustPoll(t, &poller)
-	wantPollEvents(t, res, "ci_failed")
+	wantPollEvents(t, res, "ci_failed", "status_changed")
 	entry, _ = snapshotOf(t, st, backend7002)
 	if ev := entry.EventValues["ready_to_merge"]; ev != (store.EventValue{}) {
 		t.Errorf("poll3 ready_to_merge = %+v, want silent-reset zero after leaving ready", ev)
@@ -117,13 +119,14 @@ func TestPollD17LegacyStateSeedsSilentlyOnUpgrade(t *testing.T) {
 	res = mustPoll(t, &poller)
 	wantPollEvents(t, res)
 	entry, _ = snapshotOf(t, st, backend7002)
-	if len(entry.EventValues) != 24 {
-		t.Fatalf("upgrade poll event_values = %v, want 24 seeded dimensions", entry.EventValues)
+	if len(entry.EventValues) != 27 {
+		t.Fatalf("upgrade poll event_values = %v, want 27 seeded dimensions", entry.EventValues)
 	}
 	wantSeeded := map[string]string{
 		"review_approved": "alice:2026-12-11T11:00:00Z",
 		"ci_passed":       "head7002:2026-12-11T11:30:00Z",
 		"ready_to_merge":  "head7002",
+		"status_changed":  "ready_to_merge",
 	}
 	for name, want := range wantSeeded {
 		if ev := entry.EventValues[name]; ev != (store.EventValue{Observed: want, Fired: want}) {
@@ -139,10 +142,12 @@ func TestPollD17LegacyStateSeedsSilentlyOnUpgrade(t *testing.T) {
 	res = mustPoll(t, &poller)
 	wantPollEvents(t, res)
 
-	// Poll 4: a real transition fires normally again.
+	// Poll 4: a real transition fires normally again. The new
+	// unresolved thread also drops ready_to_merge to approved, so
+	// status_changed fires too (B6).
 	*now = now.Add(time.Hour)
 	res = mustPoll(t, &poller)
-	wantPollEvents(t, res, "new_unresolved_comment")
+	wantPollEvents(t, res, "new_unresolved_comment", "status_changed")
 }
 
 // B4 poll-level: pr_added fires exactly once on the first OPEN
@@ -169,8 +174,8 @@ func TestPollB4LifecycleEvents(t *testing.T) {
 		t.Fatalf("pr_added key = %q, want tracked URL %q", got, backend7002)
 	}
 	entry, _ := snapshotOf(t, st, backend7002)
-	if len(entry.EventValues) != 24 {
-		t.Fatalf("poll1 event_values = %d entries, want 24 seeded dimensions", len(entry.EventValues))
+	if len(entry.EventValues) != 27 {
+		t.Fatalf("poll1 event_values = %d entries, want 27 seeded dimensions", len(entry.EventValues))
 	}
 
 	// Identical second poll: pr_added does not refire.
@@ -184,7 +189,7 @@ func TestPollB4LifecycleEvents(t *testing.T) {
 	// the push.
 	*now = now.Add(time.Hour)
 	res = mustPoll(t, &poller)
-	wantPollEvents(t, res, "draft_entered", "new_commits", "title_changed")
+	wantPollEvents(t, res, "draft_entered", "new_commits", "title_changed", "status_changed")
 	if got := res.Events[1].DedupKey; got != "headX" {
 		t.Fatalf("new_commits key = %q, want headX", got)
 	}

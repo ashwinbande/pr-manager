@@ -134,7 +134,7 @@ func varValue(t *testing.T, run engine.ResolvedRun, key string) string {
 func TestPollSnapshotResolvedOrderTimeoutsVars(t *testing.T) {
 	_, res := pollFailing(t, snapshotConfigYAML(appendLine("global")), snapshotTrackingYAML(),
 		[]prSpec{pendingSpec(7002)}, []prSpec{failedSpec(7002)})
-	wantPollEvents(t, res, "ci_failed")
+	wantPollEvents(t, res, "ci_failed", "status_changed")
 	runs := res.Events[0].Runs
 	if runs == nil {
 		t.Fatal("event Runs = nil, want poll snapshot (non-nil)")
@@ -211,7 +211,7 @@ func TestSnapshotDropsInvalidVars(t *testing.T) {
 		"            - " + hookBlock(appendLine("pr"), "") + "\n"
 	_, res := pollFailing(t, configYAML, trackingYAML,
 		[]prSpec{pendingSpec(7002)}, []prSpec{failedSpec(7002)})
-	wantPollEvents(t, res, "ci_failed")
+	wantPollEvents(t, res, "ci_failed", "status_changed")
 	runs := res.Events[0].Runs
 	if len(runs) != 1 {
 		t.Fatalf("runs = %+v, want the single PR hook", runs)
@@ -284,7 +284,7 @@ func TestSnapshotSkipsModeOnGlobalAndPRHooks(t *testing.T) {
 		"            - " + hookBlock(appendLine("pr"), "") + "\n"
 	_, res := pollFailing(t, configYAML, trackingYAML,
 		[]prSpec{pendingSpec(7002)}, []prSpec{failedSpec(7002)})
-	wantPollEvents(t, res, "ci_failed")
+	wantPollEvents(t, res, "ci_failed", "status_changed")
 	runs := res.Events[0].Runs
 	if got := commandsOf(runs); !reflect.DeepEqual(got, []string{appendLine("global"), appendLine("pr")}) {
 		t.Fatalf("run commands = %v, want only the modeless global+pr hooks", got)
@@ -318,7 +318,7 @@ func TestSnapshotStaticBindableScan(t *testing.T) {
 		"          ci_failed:\n            - " + hookBlock(appendLine("pr"), "") + "\n"
 	_, res := pollFailing(t, configYAML, trackingYAML,
 		[]prSpec{pendingSpec(7002)}, []prSpec{failedSpec(7002)})
-	wantPollEvents(t, res, "ci_failed")
+	wantPollEvents(t, res, "ci_failed", "status_changed")
 
 	for _, want := range []string{"schedule_due", "bogus_event"} {
 		if n := countSkipsContaining(res.Skipped, want); n != 1 {
@@ -353,7 +353,7 @@ func TestSnapshotStaticBindableScan(t *testing.T) {
 func TestSnapshotExecutesDespiteMidPollEdits(t *testing.T) {
 	st, res := pollFailing(t, snapshotConfigYAML(appendLine("global")), snapshotTrackingYAML(),
 		[]prSpec{pendingSpec(7002)}, []prSpec{failedSpec(7002)})
-	wantPollEvents(t, res, "ci_failed")
+	wantPollEvents(t, res, "ci_failed", "status_changed")
 
 	// Mid-poll edits: config global command changed, tracking hooks
 	// replaced wholesale. Neither may change what fires.
@@ -376,8 +376,11 @@ func TestSnapshotExecutesDespiteMidPollEdits(t *testing.T) {
 	if got := readOrder(t, st); !reflect.DeepEqual(got, []string{"global", "feature", "pr"}) {
 		t.Fatalf("executed order = %v, want snapshot [global feature pr]", got)
 	}
-	if len(results) != 1 || len(results[0].Commands) != 3 {
-		t.Fatalf("results = %+v, want 1 event x 3 commands", results)
+	// B6: the same poll also produced status_changed (no hooks
+	// configured for it), so results carry a second, no-hooks
+	// event after the ci_failed snapshot runs.
+	if len(results) != 2 || len(results[0].Commands) != 3 || !results[1].NoHooks {
+		t.Fatalf("results = %+v, want ci_failed x 3 commands + status_changed no-hooks", results)
 	}
 	gotScopes := []string{}
 	for _, cr := range results[0].Commands {
@@ -393,8 +396,10 @@ func TestSnapshotExecutesDespiteMidPollEdits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadTail: %v", err)
 	}
-	if len(entries) != 3 {
-		t.Fatalf("actions.log entries = %+v, want 3", entries)
+	// 3 ci_failed runs + the synthesised no-hooks record for the
+	// same poll's status_changed event.
+	if len(entries) != 4 {
+		t.Fatalf("actions.log entries = %+v, want 4 (3 runs + 1 no-hooks)", entries)
 	}
 	logScopes := []string{}
 	for _, e := range entries {
@@ -403,15 +408,15 @@ func TestSnapshotExecutesDespiteMidPollEdits(t *testing.T) {
 			t.Errorf("entry feature = %q, want Feature", e.Feature)
 		}
 	}
-	if !reflect.DeepEqual(logScopes, []string{"global", "feature", "pr"}) {
-		t.Errorf("actions.log scopes = %v, want [global feature pr]", logScopes)
+	if !reflect.DeepEqual(logScopes, []string{"global", "feature", "pr", "none"}) {
+		t.Errorf("actions.log scopes = %v, want [global feature pr none]", logScopes)
 	}
 }
 
 func TestSnapshotFiresForPRUntrackedMidPoll(t *testing.T) {
 	st, res := pollFailing(t, snapshotConfigYAML(appendLine("global")), snapshotTrackingYAML(),
 		[]prSpec{pendingSpec(7002)}, []prSpec{failedSpec(7002)})
-	wantPollEvents(t, res, "ci_failed")
+	wantPollEvents(t, res, "ci_failed", "status_changed")
 
 	// Untrack the PR after PollOnce (feature with no PRs): the
 	// already-spent event still fires from its snapshot
@@ -424,7 +429,9 @@ func TestSnapshotFiresForPRUntrackedMidPoll(t *testing.T) {
 	if got := readOrder(t, st); !reflect.DeepEqual(got, []string{"global", "feature", "pr"}) {
 		t.Fatalf("executed order = %v, want snapshot [global feature pr] despite untrack", got)
 	}
-	if len(results) != 1 || results[0].NoHooks {
+	// results[0] is the ci_failed snapshot event (results[1] is
+	// the same poll's no-hooks status_changed, B6).
+	if len(results) != 2 || results[0].NoHooks {
 		t.Fatalf("results = %+v, want snapshot runs, not no-hooks", results)
 	}
 }
@@ -433,11 +440,12 @@ func TestSnapshotFailureIsolationPerScope(t *testing.T) {
 	failingGlobal := appendLine("global") + "; exit 3"
 	st, res := pollFailing(t, snapshotConfigYAML(failingGlobal), snapshotTrackingYAML(),
 		[]prSpec{pendingSpec(7002)}, []prSpec{failedSpec(7002)})
-	wantPollEvents(t, res, "ci_failed")
+	wantPollEvents(t, res, "ci_failed", "status_changed")
 
 	results := runSnapshot(t, st, res)
-	if len(results) != 1 || len(results[0].Commands) != 3 {
-		t.Fatalf("results = %+v, want 1 event x 3 commands", results)
+	// results[1] is the same poll's no-hooks status_changed (B6).
+	if len(results) != 2 || len(results[0].Commands) != 3 {
+		t.Fatalf("results = %+v, want ci_failed x 3 commands + status_changed no-hooks", results)
 	}
 	wantExits := []int{3, 0, 0}
 	for i, cr := range results[0].Commands {
@@ -469,11 +477,14 @@ func TestSnapshotModeFeatureOncePerPoll(t *testing.T) {
 	st, res := pollFailing(t, configYAML, trackingYAML,
 		[]prSpec{pendingSpec(7002), pendingSpec(7003)},
 		[]prSpec{failedSpec(7002), failedSpec(7003)})
-	wantPollEvents(t, res, "ci_failed", "ci_failed")
+	// B6: each PR's status also flips ci_pending -> ci_failed, so
+	// its status_changed event interleaves after its ci_failed.
+	wantPollEvents(t, res, "ci_failed", "status_changed", "ci_failed", "status_changed")
 
-	// Snapshot shape: first event carries both mode:feature runs
-	// (pure feature context) + per_pr; second carries per_pr only.
-	first, second := res.Events[0].Runs, res.Events[1].Runs
+	// Snapshot shape: first ci_failed event carries both
+	// mode:feature runs (pure feature context) + per_pr; the
+	// second PR's ci_failed (Events[2]) carries per_pr only.
+	first, second := res.Events[0].Runs, res.Events[2].Runs
 	if len(first) != 3 || len(second) != 1 {
 		t.Fatalf("runs = %d / %d, want 3 / 1 (%+v / %+v)", len(first), len(second), first, second)
 	}
@@ -500,8 +511,9 @@ func TestSnapshotModeFeatureOncePerPoll(t *testing.T) {
 	}
 
 	results := runSnapshot(t, st, res)
-	if len(results) != 2 {
-		t.Fatalf("results = %+v, want 2", results)
+	// 2 ci_failed results + 2 no-hooks status_changed results (B6).
+	if len(results) != 4 {
+		t.Fatalf("results = %+v, want 4", results)
 	}
 	lines, err := os.ReadFile(filepath.Join(st.Dir, "order.txt"))
 	if err != nil {

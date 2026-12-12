@@ -284,7 +284,7 @@ func TestDetectCIFailedGainFiresEachTime(t *testing.T) {
 	curr := evPR()
 	curr.Checks = []github.Check{failedAt("A", "2026-12-11T10:00:00Z")}
 	res := h.run(evNow, curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ci_failed")
+	wantEvents(t, res, "ci_failed", "status_changed")
 	if got := res.Events[0].DedupKey; got != "head1:A" {
 		t.Fatalf("A-only key = %q, want head1:A", got)
 	}
@@ -333,7 +333,7 @@ func TestDetectCIPassedRerunSameHead(t *testing.T) {
 	curr := evPR()
 	curr.Checks = []github.Check{greenAt("ci", "2026-12-11T10:00:00Z")}
 	res := h.run(evNow, curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ci_passed")
+	wantEvents(t, res, "ci_passed", "status_changed")
 	if got := res.Events[0].DedupKey; got != "head1:2026-12-11T10:00:00Z" {
 		t.Fatalf("first green key = %q, want head1 + first completedAt", got)
 	}
@@ -347,10 +347,10 @@ func TestDetectCIPassedRerunSameHead(t *testing.T) {
 	// new completion time makes a fresh dedup key.
 	curr.Checks = []github.Check{failedAt("ci", "2026-12-11T12:00:00Z")}
 	res = h.run(evNow.Add(2*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ci_failed")
+	wantEvents(t, res, "ci_failed", "status_changed")
 	curr.Checks = []github.Check{greenAt("ci", "2026-12-11T13:00:00Z")}
 	res = h.run(evNow.Add(3*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ci_passed")
+	wantEvents(t, res, "ci_passed", "status_changed")
 	if got := res.Events[0].DedupKey; got != "head1:2026-12-11T13:00:00Z" {
 		t.Fatalf("rerun green key = %q, want head1 + rerun completedAt", got)
 	}
@@ -368,7 +368,7 @@ func TestDetectCIPassedStatusContextAndCINone(t *testing.T) {
 		CompletedAt: mustTime("2026-12-11T09:30:00Z"),
 	}}
 	res := h.run(evNow, curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ci_passed")
+	wantEvents(t, res, "ci_passed", "status_changed")
 	if got := res.Events[0].DedupKey; got != "head1:2026-12-11T09:30:00Z" {
 		t.Fatalf("statuscontext green key = %q, want head1 + createdAt", got)
 	}
@@ -397,7 +397,7 @@ func TestDetectConflictClearConflictRefires(t *testing.T) {
 	curr := evPR()
 	curr.Mergeable = "CONFLICTING"
 	res := h.run(evNow, curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "pr_conflicted")
+	wantEvents(t, res, "pr_conflicted", "status_changed")
 	if got := res.Events[0].DedupKey; got != "head1:base1" {
 		t.Fatalf("conflict key = %q, want head1:base1", got)
 	}
@@ -412,10 +412,10 @@ func TestDetectConflictClearConflictRefires(t *testing.T) {
 	curr.Mergeable = "MERGEABLE"
 	curr.BaseRefOid = "base2"
 	res = h.run(evNow.Add(2*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "conflict_resolved")
+	wantEvents(t, res, "conflict_resolved", "status_changed")
 	curr.Mergeable = "CONFLICTING"
 	res = h.run(evNow.Add(3*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "pr_conflicted")
+	wantEvents(t, res, "pr_conflicted", "status_changed")
 	if got := res.Events[0].DedupKey; got != "head1:base2" {
 		t.Fatalf("second conflict key = %q, want head1:base2", got)
 	}
@@ -441,7 +441,7 @@ func TestDetectSnoozeSuppressesReminderOnly(t *testing.T) {
 	// Past the 48h timeout but snoozed: no reminder_due, clock keeps
 	// running untouched — and ci_failed still fires during snooze.
 	res := h.run(evNow, curr, tracked, evStepOpts{})
-	wantEvents(t, res, "ci_failed")
+	wantEvents(t, res, "ci_failed", "status_changed")
 	wantTimePtr(t, "waiting_since while snoozed", res.WaitingSince, &waitingSince)
 	wantTimePtr(t, "last_reminded_at while snoozed", res.LastRemindedAt, nil)
 
@@ -472,13 +472,13 @@ func TestDetectCIPendingBlipDoesNotRestartClock(t *testing.T) {
 	curr.Checks = []github.Check{pendingCheck("ci")}
 	curr.ReviewRequests = []github.ReviewRequest{userRequest("alice")}
 	res := h.run(evNow, curr, tracked, evStepOpts{})
-	wantEvents(t, res, "ci_pending")
+	wantEvents(t, res, "ci_pending", "status_changed")
 	wantTimePtr(t, "waiting_since after ci_pending blip", res.WaitingSince, &waitingSince)
 
 	// ci_failed primary status also preserves the clock.
 	curr.Checks = []github.Check{failedAt("ci", "2026-12-11T11:00:00Z")}
 	res = h.run(evNow.Add(time.Hour), curr, tracked, evStepOpts{})
-	wantEvents(t, res, "ci_failed")
+	wantEvents(t, res, "ci_failed", "status_changed")
 	wantTimePtr(t, "waiting_since after ci_failed", res.WaitingSince, &waitingSince)
 
 	// At 48h elapsed the original clock is due — the blips never
@@ -486,7 +486,9 @@ func TestDetectCIPendingBlipDoesNotRestartClock(t *testing.T) {
 	curr.Checks = []github.Check{greenAt("ci", "2026-12-11T13:00:00Z")}
 	now3 := evNow.Add(2 * time.Hour)
 	res = h.run(now3, curr, tracked, evStepOpts{})
-	wantEvents(t, res, "ci_passed", "reminder_due")
+	// B6: the failed -> awaiting_review flip also fires
+	// status_changed, after reminder_due (section 3 last).
+	wantEvents(t, res, "ci_passed", "reminder_due", "status_changed")
 	wantTimePtr(t, "waiting_since at due", res.WaitingSince, &waitingSince)
 }
 
@@ -578,7 +580,9 @@ func TestDetectSelfReviewStartsClockAfterCodeowners(t *testing.T) {
 	tracked.SelfReviewedAt = timePtr(evNow.Add(30 * time.Minute))
 	now2 := evNow.Add(time.Hour)
 	res = h.run(now2, pr, tracked, evStepOpts{})
-	wantEvents(t, res)
+	// B6: setting self_reviewed_at between polls is poll-detected
+	// as a self_reviewed event (status stays ci_pending here).
+	wantEvents(t, res, "self_reviewed")
 	wantTimePtr(t, "waiting_since after self-review", res.WaitingSince, &now2)
 }
 
@@ -757,7 +761,7 @@ func TestDetectEffectiveCRClearsAndBypassStartsClock(t *testing.T) {
 		SubmittedAt: evNow.Add(-time.Hour), CommitOid: "head1",
 	}}
 	res := h.run(evNow, curr, tracked, evStepOpts{})
-	wantEvents(t, res, "review_changes_requested")
+	wantEvents(t, res, "review_changes_requested", "status_changed")
 	if !res.After.EffectiveChangesRequested {
 		t.Fatalf("after = %+v, want effective CR", res.After)
 	}
@@ -779,7 +783,7 @@ func TestDetectEffectiveCRClearsAndBypassStartsClock(t *testing.T) {
 	res = h.run(now2, curr, tracked, evStepOpts{})
 	// B5: alice's new COMMENTED latest review gains a commented
 	// member and her re-request gains a request identity.
-	wantEvents(t, res, "review_commented", "reviewer_requested")
+	wantEvents(t, res, "review_commented", "reviewer_requested", "status_changed")
 	if res.After.EffectiveChangesRequested || !res.After.ChangesRequestedBypassed {
 		t.Fatalf("after = %+v, want bypassed (not effective) CR", res.After)
 	}
@@ -869,8 +873,8 @@ func TestDetectBaselineTerminalSilent(t *testing.T) {
 			// B2: baseline still fires nothing, but the D17
 			// dimensions seed (both = current) instead of the v1
 			// empty Fired map; reminder_due stays excluded.
-			if len(res.EventValues) != 24 {
-				t.Fatalf("state %s baseline=%v: event_values = %v, want 24 seeded dimensions", state, baseline, res.EventValues)
+			if len(res.EventValues) != 27 {
+				t.Fatalf("state %s baseline=%v: event_values = %v, want 27 seeded dimensions", state, baseline, res.EventValues)
 			}
 			if _, ok := res.EventValues["reminder_due"]; ok {
 				t.Fatalf("state %s baseline=%v: reminder_due in event_values, want excluded from D17", state, baseline)
@@ -896,7 +900,7 @@ func TestDetectTerminalTransitionsFireOnce(t *testing.T) {
 	curr := evPR()
 	curr.State = "MERGED"
 	res := h.run(evNow, curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "pr_merged")
+	wantEvents(t, res, "pr_merged", "status_changed")
 	if got := res.EventValues["pr_merged"]; got != (store.EventValue{Observed: "terminal", Fired: "terminal"}) {
 		t.Fatalf("pr_merged event value = %+v, want {terminal terminal}", got)
 	}
@@ -910,7 +914,7 @@ func TestDetectTerminalTransitionsFireOnce(t *testing.T) {
 	curr2 := evPR()
 	curr2.State = "CLOSED"
 	res = h2.run(evNow, curr2, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "pr_closed")
+	wantEvents(t, res, "pr_closed", "status_changed")
 	res = h2.run(evNow.Add(time.Hour), curr2, baseTracked(), evStepOpts{})
 	wantEvents(t, res)
 }
@@ -963,7 +967,7 @@ func TestDetectReviewEventKeys(t *testing.T) {
 		Previous: &prev2, Current: pr2, Tracked: baseTracked(), RequireCI: true,
 		EventValues: seededValuesFor(prev2),
 	}, evNow)
-	wantEvents(t, res, "review_changes_requested")
+	wantEvents(t, res, "review_changes_requested", "status_changed")
 	ev = res.Events[0]
 	if ev.DedupKey != "bob:2026-12-11T11:00:00Z:c2" {
 		t.Fatalf("CR key = %q, want bob + submittedAt + commitOid", ev.DedupKey)
@@ -993,7 +997,7 @@ func TestDetectReadyAndStackUnblocked(t *testing.T) {
 	})
 	// B5: alice's request was absent from prev, so
 	// reviewer_requested fires ahead of the unblock.
-	wantEvents(t, res, "reviewer_requested", "stack_unblocked")
+	wantEvents(t, res, "reviewer_requested", "stack_unblocked", "status_changed")
 	ev := res.Events[1]
 	if ev.DedupKey != "head1:7001" {
 		t.Fatalf("stack_unblocked key = %q, want head1:7001", ev.DedupKey)
@@ -1031,7 +1035,7 @@ func TestDetectReadyAndStackUnblocked(t *testing.T) {
 		beforeSiblings: lowerOpen,
 		afterSiblings:  lowerMerged,
 	})
-	wantEvents(t, res, "ready_to_merge", "stack_unblocked")
+	wantEvents(t, res, "ready_to_merge", "stack_unblocked", "status_changed")
 	if res.Events[0].DedupKey != "head1" {
 		t.Fatalf("ready key = %q, want headOid", res.Events[0].DedupKey)
 	}
@@ -1048,7 +1052,7 @@ func TestDetectReadyAndStackUnblocked(t *testing.T) {
 	pr4.ReviewDecision = "APPROVED"
 	res = h4.run(evNow, pr4, baseTracked(), evStepOpts{})
 	// B5: clearing the last thread fires threads_resolved too.
-	wantEvents(t, res, "threads_resolved", "ready_to_merge")
+	wantEvents(t, res, "threads_resolved", "ready_to_merge", "status_changed")
 }
 
 func TestDetectDedupSuppressesRefires(t *testing.T) {
@@ -1263,8 +1267,8 @@ func TestDetectFirstSeenOpenSeedsSilently(t *testing.T) {
 	if got := res.Events[0].DedupKey; got != evURL {
 		t.Fatalf("pr_added key = %q, want tracked URL %q", got, evURL)
 	}
-	if len(res.EventValues) != 24 {
-		t.Fatalf("event_values = %v, want 24 seeded dimensions", res.EventValues)
+	if len(res.EventValues) != 27 {
+		t.Fatalf("event_values = %v, want 27 seeded dimensions", res.EventValues)
 	}
 	wantSeeded := map[string]string{
 		"pr_added":                 evURL,
@@ -1308,7 +1312,8 @@ func TestDetectOrderingWithinPR(t *testing.T) {
 		"review_approved",
 		"new_unresolved_comment",
 		"ci_failed",
-		"pr_conflicted")
+		"pr_conflicted",
+		"status_changed")
 }
 
 func TestDetectReminderContextFields(t *testing.T) {

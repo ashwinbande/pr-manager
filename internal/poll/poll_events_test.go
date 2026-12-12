@@ -147,7 +147,7 @@ func TestPollReminderLifecycleAndApprovalPersisted(t *testing.T) {
 	// B5: alice's request disappears with her approval; her
 	// submittedAt (15:00) predates the prior poll (15:30), so
 	// reviewer_removed is not suppressed.
-	wantPollEvents(t, res, "review_approved", "reviewer_removed", "ci_passed", "ready_to_merge")
+	wantPollEvents(t, res, "review_approved", "reviewer_removed", "ci_passed", "ready_to_merge", "status_changed")
 	entry, _ = snapshotOf(t, st, backend7002)
 	if entry.WaitingSince != nil || entry.LastRemindedAt != nil {
 		t.Fatalf("poll5 clock = %v/%v, want cleared on approval", entry.WaitingSince, entry.LastRemindedAt)
@@ -194,19 +194,21 @@ func TestPollStackUnblockedAfterLowerMerges(t *testing.T) {
 	}
 
 	// Poll 2: lower merges. Events are in tracking order: the lower
-	// PR's pr_merged first, then the upper PR's stack_unblocked
-	// (evaluated after all snapshots recomputed for this poll).
+	// PR's pr_merged first, then its status_changed (B6: ci_pending
+	// -> merged for the lower PR), then the upper PR's
+	// stack_unblocked (evaluated after all snapshots recomputed
+	// for this poll; the upper PR's own status stays ci_pending).
 	*now = now.Add(time.Hour)
 	res = mustPoll(t, &poller)
-	wantPollEvents(t, res, "pr_merged", "stack_unblocked")
-	if res.Events[0].Context.PRURL != backend7002 || res.Events[1].Context.PRURL != backend7003 {
-		t.Fatalf("event URLs = %q / %q, want lower then upper", res.Events[0].Context.PRURL, res.Events[1].Context.PRURL)
+	wantPollEvents(t, res, "pr_merged", "status_changed", "stack_unblocked")
+	if res.Events[0].Context.PRURL != backend7002 || res.Events[2].Context.PRURL != backend7003 {
+		t.Fatalf("event URLs = %q / %q, want lower then upper", res.Events[0].Context.PRURL, res.Events[2].Context.PRURL)
 	}
-	if got := res.Events[1].DedupKey; got != "head7003:7002" {
+	if got := res.Events[2].DedupKey; got != "head7003:7002" {
 		t.Fatalf("stack_unblocked key = %q, want head7003:7002", got)
 	}
-	if res.Events[1].Context.BlockedBy != 7002 {
-		t.Fatalf("stack_unblocked blocked_by = %d, want removed blocker 7002", res.Events[1].Context.BlockedBy)
+	if res.Events[2].Context.BlockedBy != 7002 {
+		t.Fatalf("stack_unblocked blocked_by = %d, want removed blocker 7002", res.Events[2].Context.BlockedBy)
 	}
 	entry, _ = snapshotOf(t, st, backend7003)
 	if entry.StackBlockedBy != 0 {
@@ -308,9 +310,14 @@ func TestPollTeamAskedResetUsesFlagTimestamp(t *testing.T) {
 
 	// Poll 2 (13:00): fresh mark (after last successful poll 12:00,
 	// after waiting_since) resets the clock to the *flag* moment.
+	// B6: the mark is also poll-detected as a team_asked event
+	// whose value is the flag timestamp.
 	*now = now.Add(time.Hour)
 	res = mustPoll(t, &poller)
-	wantPollEvents(t, res)
+	wantPollEvents(t, res, "team_asked")
+	if got := res.Events[0].DedupKey; got != "2026-12-11T12:30:00Z" {
+		t.Fatalf("team_asked key = %q, want flag timestamp", got)
+	}
 	entry, _ = snapshotOf(t, st, backend7002)
 	askedAt := time.Date(2026, 12, 11, 12, 30, 0, 0, time.UTC)
 	if entry.WaitingSince == nil || !entry.WaitingSince.Equal(askedAt) {

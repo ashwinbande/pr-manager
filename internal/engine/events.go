@@ -155,6 +155,9 @@ const (
 	EventBecameStackBlocked     EventName = "became_stack_blocked"
 	EventTitleChanged           EventName = "title_changed"
 	EventBaseRetargeted         EventName = "base_retargeted"
+	EventSelfReviewed           EventName = "self_reviewed"
+	EventTeamAsked              EventName = "team_asked"
+	EventStatusChanged          EventName = "status_changed"
 )
 
 // EventContext carries everything hook rendering needs (SPEC section
@@ -185,8 +188,16 @@ type EventContext struct {
 	UnresolvedCount int      `json:"unresolved_count"`
 	// WaitingHours is whole hours since the (updated) waiting_since,
 	// 0 when the clock is not running.
-	WaitingHours  int    `json:"waiting_hours"`
-	Status        Status `json:"status"`
+	WaitingHours int    `json:"waiting_hours"`
+	Status       Status `json:"status"`
+	// FromStatus / ToStatus are populated ONLY for status_changed
+	// (B6, SPEC-HOOKS-V2 D23): FromStatus is the previous poll's
+	// stored observed derived status, ToStatus the current derived
+	// status. Empty (zero) for every other event, so the
+	// {{from_status}}/{{to_status}} placeholders and their env
+	// mirrors render empty outside status_changed.
+	FromStatus    Status `json:"from_status,omitempty"`
+	ToStatus      Status `json:"to_status,omitempty"`
 	StackPosition int    `json:"stack_position"`
 	BlockedBy     int    `json:"blocked_by,omitempty"`
 	ConfigDir     string `json:"config_dir,omitempty"`
@@ -418,12 +429,27 @@ func Detect(in DetectInput, now time.Time) DetectResult {
 	// eventDimensions for the per-event condition sources and cur
 	// encodings). DedupKey is the cur value, exactly the v1 dedup
 	// key material for qualifying polls.
+	// status_changed runs through D17 in the dimension loop like
+	// every other dimension, but its emission is deferred until
+	// after reminder_due appended below: SPEC-HOOKS-V2 section 3
+	// puts status_changed LAST in poll order, and reminder_due is
+	// appended outside the dimension loop, so an in-loop append
+	// would emit status_changed before reminder_due. (B7 owns the
+	// global section 3 order reconciliation around this.)
+	var deferredStatus *Event
 	for _, dim := range eventDimensions(in, curr, after, before, epoch, values) {
 		if !applyD17(&d17, dim) {
 			continue
 		}
 		ctx := makeContext(dim.reviewer, dim.blockedBy, dim.approvers, dim.crReviewers)
 		ctx.Event = dim.name
+		if dim.name == EventStatusChanged {
+			ctx.FromStatus = dim.fromStatus
+			ctx.ToStatus = dim.toStatus
+			ev := Event{Name: dim.name, DedupKey: dim.cur, Context: ctx}
+			deferredStatus = &ev
+			continue
+		}
 		res.Events = append(res.Events, Event{Name: dim.name, DedupKey: dim.cur, Context: ctx})
 	}
 
@@ -433,6 +459,9 @@ func Detect(in DetectInput, now time.Time) DetectResult {
 		ctx := makeContext("", after.BlockedBy, nil, nil)
 		ctx.Event = EventReminderDue
 		res.Events = append(res.Events, Event{Name: EventReminderDue, Context: ctx})
+	}
+	if deferredStatus != nil {
+		res.Events = append(res.Events, *deferredStatus)
 	}
 
 	return res
@@ -455,9 +484,15 @@ type eventDimension struct {
 	blockedBy   int
 	approvers   []string
 	crReviewers []string
+	// fromStatus / toStatus are status_changed-only (B6): the
+	// previous poll's stored observed derived status and the
+	// current derived status, copied into EventContext only when
+	// that dimension fires.
+	fromStatus Status
+	toStatus   Status
 }
 
-// eventDimensions computes the twenty-four D17 dimensions in poll
+// eventDimensions computes the twenty-seven D17 dimensions in poll
 // order (SPEC-HOOKS-V2 section 3 placements for the B4 events fit
 // into the existing relative order; reminder_due is excluded from
 // D17 and handled separately in Detect). The ten original
@@ -676,6 +711,52 @@ type eventDimension struct {
 //		                           cur is headOid:0:epoch and a later
 //		                           resolve->new-thread->resolve cycle
 //		                           refires via the new epoch).
+//		self_reviewed /
+//		team_asked (B6)          cond: stored (priorValues)
+//		                           Observed differs from the
+//		                           current tracked flag timestamp.
+//		                           cur: always the current tracked
+//		                           flag timestamp (RFC3339Nano via
+//		                           formatKeyTime, "" when unset) — an
+//		                           always-value dimension like
+//		                           title_changed. The stored Observed
+//		                           IS the persisted last-seen flag
+//		                           value (SPEC section 8): every poll
+//		                           rewrites it to cur, so no separate
+//		                           StatePR last-seen fields exist (a
+//		                           second pair would be a dual source
+//		                           of truth for the same fact). Any
+//		                           change fires, including unset
+//		                           (mark --unset clears the tracking
+//		                           timestamp, so cur="" differs from a
+//		                           set Observed and from Fired) and a
+//		                           re-mark at a new timestamp; the
+//		                           fired value on an unset fire is ""
+//		                           (the DedupKey is ""). No snapshot
+//		                           comparison is involved: flags are
+//		                           tracking-side, and the before
+//		                           derivation reuses the CURRENT
+//		                           tracked entry, so a Previous-based
+//		                           condition could never see the change.
+//		status_changed (B6)      cond: stored Observed (priorValues)
+//		                           differs from after.Status. cur:
+//		                           always after.Status (SPEC 7.1
+//		                           derived status string). The stored
+//		                           Observed is the previous poll's
+//		                           ACTUAL derived status (computed
+//		                           with that poll's flags/stack), so
+//		                           from/to are honest for flag-caused
+//		                           and stack-caused transitions too —
+//		                           the before-derivation (which
+//		                           reuses current tracked flags/stack)
+//		                           must NOT be used here, or flag/stack
+//		                           transitions would be invisible in
+//		                           "before". FromStatus = stored
+//		                           Observed, ToStatus = after.Status,
+//		                           populated only on this event. No
+//		                           suppression vs specific events
+//		                           (D23): configuring both ci_passed
+//		                           and status_changed fires both.
 //		ci_pending (B5)          cond: Previous && after CI
 //		                           pending && prev CI not pending
 //		                           (MED-1 owner ruling: entering
@@ -692,9 +773,11 @@ type eventDimension struct {
 //		                           pending->pending poll: cond
 //		                           false, no fire.
 //
-// priorValues is the pre-poll stored EventValues; only
-// conflict_resolved reads it (stored-memory across UNKNOWN gaps,
-// MED-3) — every other dimension is snapshot-pure.
+// priorValues is the pre-poll stored EventValues; conflict_resolved
+// reads it (stored-memory across UNKNOWN gaps, MED-3),
+// review_dismissed reads its own stored set, and the B6 flag/status
+// dimensions read their stored Observed (last-seen flag / previous
+// derived status) — the remaining dimensions are snapshot-pure.
 func eventDimensions(in DetectInput, curr github.PR, after Derived, before *Derived, epoch int, priorValues map[string]store.EventValue) []eventDimension {
 	prevDecision, prevMergeable, prevTitle, prevBaseRefName, prevHead := "", "", "", "", ""
 	prevCount := 0
@@ -926,6 +1009,37 @@ func eventDimensions(in DetectInput, curr github.PR, after Derived, before *Deri
 	// not fire — new_commits covers pushes.
 	ciPendingCond := in.Previous != nil && after.CI == CIPending && prevCI != CIPending
 
+	// B6 dimensions (manual flags + status; see the table comment
+	// above). Conditions compare against the stored Observed in
+	// priorValues, never against a Previous-derived value: the
+	// before derivation reuses the current tracked flags, so it
+	// cannot see a flag change, and the stored Observed is the
+	// previous poll's last-seen flag / actual derived status.
+	// An absent stored entry makes cond false here, and applyD17's
+	// seeding (absent -> observed=fired=cur, no fire) is the second
+	// guard — either way a first poll with flags already set, or
+	// on upgrade day, seeds silently (D15).
+	flagCur := func(ts *time.Time) string {
+		if ts == nil {
+			return ""
+		}
+		return formatKeyTime(*ts)
+	}
+	selfReviewedCur := flagCur(in.Tracked.SelfReviewedAt)
+	teamAskedCur := flagCur(in.Tracked.TeamAskedAt)
+	selfPrevObserved, selfHasStored := priorValues[string(EventSelfReviewed)]
+	teamPrevObserved, teamHasStored := priorValues[string(EventTeamAsked)]
+	selfReviewedCond := selfHasStored && selfReviewedCur != selfPrevObserved.Observed
+	teamAskedCond := teamHasStored && teamAskedCur != teamPrevObserved.Observed
+
+	statusCur := string(after.Status)
+	statusPrevStored, statusHasStored := priorValues[string(EventStatusChanged)]
+	statusPrevObserved := ""
+	if statusHasStored {
+		statusPrevObserved = statusPrevStored.Observed
+	}
+	statusChangedCond := statusHasStored && statusCur != statusPrevObserved
+
 	return []eventDimension{
 		{name: EventPRAdded, cond: in.Previous == nil && !in.Baseline && curr.State == "OPEN", cur: prAddedCur, seedExempt: true, blockedBy: after.BlockedBy},
 		{name: EventReviewApproved, cond: prevDecision != "APPROVED" && curr.ReviewDecision == "APPROVED", cur: approvedCur, reviewer: approvedReviewer, blockedBy: after.BlockedBy, approvers: approvers},
@@ -951,6 +1065,12 @@ func eventDimensions(in DetectInput, curr github.PR, after Derived, before *Deri
 		{name: EventStackUnblocked, cond: stackCond, cur: stackCur, blockedBy: stackBlockedBy},
 		{name: EventTitleChanged, cond: in.Previous != nil && prevTitle != curr.Title, cur: curr.Title, blockedBy: after.BlockedBy},
 		{name: EventBaseRetargeted, cond: in.Previous != nil && prevBaseRefName != curr.BaseRefName, cur: curr.BaseRefName, blockedBy: after.BlockedBy},
+		{name: EventSelfReviewed, cond: selfReviewedCond, cur: selfReviewedCur, blockedBy: after.BlockedBy},
+		{name: EventTeamAsked, cond: teamAskedCond, cur: teamAskedCur, blockedBy: after.BlockedBy},
+		// status_changed is last among the dimensions; Detect
+		// additionally defers its emission past reminder_due (see
+		// the loop there) for the section 3 order.
+		{name: EventStatusChanged, cond: statusChangedCond, cur: statusCur, blockedBy: after.BlockedBy, fromStatus: Status(statusPrevObserved), toStatus: after.Status},
 	}
 }
 

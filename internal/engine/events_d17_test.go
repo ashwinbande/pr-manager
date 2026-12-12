@@ -33,8 +33,8 @@ func TestDetectD17SeedThenIdenticalThenTransition(t *testing.T) {
 		Previous: nil, Current: curr, Tracked: baseTracked(), RequireCI: true,
 	}, evNow)
 	wantEvents(t, res, "pr_added")
-	if len(res.EventValues) != 24 {
-		t.Fatalf("event_values = %v, want 24 seeded dimensions", res.EventValues)
+	if len(res.EventValues) != 27 {
+		t.Fatalf("event_values = %v, want 27 seeded dimensions", res.EventValues)
 	}
 	wantSeeded := map[string]string{
 		"review_approved":          "alice:2026-12-11T11:00:00Z",
@@ -71,7 +71,7 @@ func TestDetectD17SeedThenIdenticalThenTransition(t *testing.T) {
 		Previous: &prev, Current: curr, Tracked: baseTracked(), RequireCI: true,
 		EventValues: res.EventValues,
 	}, evNow.Add(2*time.Hour))
-	wantEvents(t, res, "threads_resolved", "conflict_resolved", "ready_to_merge")
+	wantEvents(t, res, "threads_resolved", "conflict_resolved", "ready_to_merge", "status_changed")
 }
 
 func TestDetectD17ReadyAndStackOscillationRefiresSameHead(t *testing.T) {
@@ -88,13 +88,13 @@ func TestDetectD17ReadyAndStackOscillationRefiresSameHead(t *testing.T) {
 
 	// Unblock into ready: both fire (table order ready, stack).
 	res := h.run(evNow, pr, tracked, evStepOpts{beforeSiblings: lowerOpen, afterSiblings: lowerMerged})
-	wantEvents(t, res, "ready_to_merge", "stack_unblocked")
+	wantEvents(t, res, "ready_to_merge", "stack_unblocked", "status_changed")
 
 	// Re-blocked (lower reopens): became_stack_blocked fires (B4);
 	// the ready/stack_unblocked exits silently reset their fired
 	// values to "".
 	res = h.run(evNow.Add(time.Hour), pr, tracked, evStepOpts{beforeSiblings: lowerMerged, afterSiblings: lowerOpen})
-	wantEvents(t, res, "became_stack_blocked")
+	wantEvents(t, res, "became_stack_blocked", "status_changed")
 	if ev := res.EventValues["ready_to_merge"]; ev.Fired != "" {
 		t.Fatalf("ready fired after re-block = %q, want silent reset to empty", ev.Fired)
 	}
@@ -103,7 +103,7 @@ func TestDetectD17ReadyAndStackOscillationRefiresSameHead(t *testing.T) {
 	// refire. Under v1 the stored keys (head1 / head1:7001) would
 	// have suppressed both forever.
 	res = h.run(evNow.Add(2*time.Hour), pr, tracked, evStepOpts{beforeSiblings: lowerOpen, afterSiblings: lowerMerged})
-	wantEvents(t, res, "ready_to_merge", "stack_unblocked")
+	wantEvents(t, res, "ready_to_merge", "stack_unblocked", "status_changed")
 	if got := res.Events[0].DedupKey; got != "head1" {
 		t.Fatalf("second ready key = %q, want head1", got)
 	}
@@ -120,13 +120,13 @@ func TestDetectD17CIPassedOscillationSameCompletedAtRefires(t *testing.T) {
 	curr := evPR()
 	curr.Checks = []github.Check{greenAt("ci", "2026-12-11T10:00:00Z")}
 	res := h.run(evNow, curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ci_passed")
+	wantEvents(t, res, "ci_passed", "status_changed")
 
 	// Green -> failed at the same completedAt: the failed poll's
 	// ci_passed exit resets its fired value to "".
 	curr.Checks = []github.Check{failedAt("ci", "2026-12-11T10:00:00Z")}
 	res = h.run(evNow.Add(time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ci_failed")
+	wantEvents(t, res, "ci_failed", "status_changed")
 	if ev := res.EventValues["ci_passed"]; ev != (store.EventValue{}) {
 		t.Fatalf("ci_passed after failed poll = %+v, want silent-reset zero", ev)
 	}
@@ -135,7 +135,7 @@ func TestDetectD17CIPassedOscillationSameCompletedAtRefires(t *testing.T) {
 	// ci_passed (v1's head1:ts key would have suppressed it).
 	curr.Checks = []github.Check{greenAt("ci", "2026-12-11T10:00:00Z")}
 	res = h.run(evNow.Add(2*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ci_passed")
+	wantEvents(t, res, "ci_passed", "status_changed")
 	if got := res.Events[0].DedupKey; got != "head1:2026-12-11T10:00:00Z" {
 		t.Fatalf("second green key = %q, want head1 + original completedAt", got)
 	}
@@ -148,13 +148,13 @@ func TestDetectD17ConflictOscillationSameHeadBaseRefires(t *testing.T) {
 	curr := evPR()
 	curr.Mergeable = "CONFLICTING"
 	res := h.run(evNow, curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "pr_conflicted")
+	wantEvents(t, res, "pr_conflicted", "status_changed")
 
 	// Clear on the same head+base: conflict_resolved fires (B4),
 	// and pr_conflicted's fired silently resets to "".
 	curr.Mergeable = "MERGEABLE"
 	res = h.run(evNow.Add(time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "conflict_resolved")
+	wantEvents(t, res, "conflict_resolved", "status_changed")
 	if ev := res.EventValues["pr_conflicted"]; ev != (store.EventValue{}) {
 		t.Fatalf("pr_conflicted after clear = %+v, want silent-reset zero", ev)
 	}
@@ -163,7 +163,7 @@ func TestDetectD17ConflictOscillationSameHeadBaseRefires(t *testing.T) {
 	// fixed: the stored head1:base1 key used to suppress it).
 	curr.Mergeable = "CONFLICTING"
 	res = h.run(evNow.Add(2*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "pr_conflicted")
+	wantEvents(t, res, "pr_conflicted", "status_changed")
 	if got := res.Events[0].DedupKey; got != "head1:base1" {
 		t.Fatalf("second conflict key = %q, want head1:base1", got)
 	}
@@ -177,7 +177,7 @@ func TestDetectD17CIFailedSilentLossAndRegain(t *testing.T) {
 	curr := evPR()
 	curr.Checks = []github.Check{failedAt("A", "2026-12-11T10:00:00Z")}
 	res := h.run(evNow, curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ci_failed")
+	wantEvents(t, res, "ci_failed", "status_changed")
 
 	curr.Checks = []github.Check{
 		failedAt("B", "2026-12-11T10:05:00Z"),
@@ -207,13 +207,13 @@ func TestDetectD17CIFailedSilentLossAndRegain(t *testing.T) {
 	// the same failing set on the same head refires ci_failed.
 	curr.Checks = []github.Check{greenAt("ci", "2026-12-11T10:00:00Z")}
 	res = h.run(evNow.Add(4*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ci_passed")
+	wantEvents(t, res, "ci_passed", "status_changed")
 	curr.Checks = []github.Check{
 		failedAt("A", "2026-12-11T10:00:00Z"),
 		failedAt("B", "2026-12-11T10:05:00Z"),
 	}
 	res = h.run(evNow.Add(5*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ci_failed")
+	wantEvents(t, res, "ci_failed", "status_changed")
 	if got := res.Events[0].DedupKey; got != "head1:A,B" {
 		t.Fatalf("refired ci_failed key = %q, want head1:A,B", got)
 	}
@@ -319,7 +319,7 @@ func TestDetectD17ReminderExcludedFromSeeding(t *testing.T) {
 	if _, ok := res.EventValues["reminder_due"]; ok {
 		t.Fatalf("reminder_due stored in event_values = %v, want excluded from D17", res.EventValues)
 	}
-	if len(res.EventValues) != 24 {
-		t.Fatalf("event_values = %v, want the other 24 dimensions seeded", res.EventValues)
+	if len(res.EventValues) != 27 {
+		t.Fatalf("event_values = %v, want the other 27 dimensions seeded", res.EventValues)
 	}
 }

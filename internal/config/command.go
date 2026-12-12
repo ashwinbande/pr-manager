@@ -16,6 +16,10 @@ var KnownPlaceholders = []string{
 	"event", "pr_url", "pr_number", "title", "repo", "feature",
 	"reviewer", "reviewers", "failing_checks", "unresolved_count",
 	"waiting", "status", "stack_position", "blocked_by", "config_dir",
+	// from_status / to_status (SPEC-HOOKS-V2 section 7, B6): the
+	// previous / current derived status, populated only for
+	// status_changed events and empty otherwise.
+	"from_status", "to_status",
 }
 
 // KnownEnvVars are the PR_MANAGER_* environment variables mirroring the
@@ -25,7 +29,7 @@ var KnownEnvVars = []string{
 	"PR_MANAGER_REPO", "PR_MANAGER_FEATURE", "PR_MANAGER_REVIEWER", "PR_MANAGER_REVIEWERS",
 	"PR_MANAGER_FAILING_CHECKS", "PR_MANAGER_UNRESOLVED_COUNT", "PR_MANAGER_WAITING_HOURS",
 	"PR_MANAGER_STATUS", "PR_MANAGER_STACK_POSITION", "PR_MANAGER_BLOCKED_BY",
-	"PR_MANAGER_CONFIG_DIR",
+	"PR_MANAGER_CONFIG_DIR", "PR_MANAGER_FROM_STATUS", "PR_MANAGER_TO_STATUS",
 	// PR_MANAGER_SCOPE (SPEC-HOOKS-V2 section 7, D26) is env-only: there
 	// is deliberately no {{scope}} placeholder. The runner sets it per
 	// run ("global"/"feature"/"pr" for hook runs, "keybinding" for TUI
@@ -42,7 +46,7 @@ var KnownEvents = []string{
 	"ready_to_merge", "stack_unblocked", "reminder_due",
 	"pr_added", "draft_entered", "ready_for_review", "new_commits",
 	"conflict_resolved", "became_stack_blocked", "title_changed",
-	"base_retargeted",
+	"base_retargeted", "self_reviewed", "team_asked", "status_changed",
 }
 
 // FeatureEvents are the feature aggregate events of SPEC-HOOKS-V2

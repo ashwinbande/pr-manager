@@ -121,7 +121,7 @@ func TestDetectB4DraftReadyOscillationRefires(t *testing.T) {
 	curr := evPR()
 	curr.IsDraft = true
 	res = h.run(evNow.Add(time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "draft_entered")
+	wantEvents(t, res, "draft_entered", "status_changed")
 	if got := res.Events[0].DedupKey; got != "true" {
 		t.Fatalf("draft_entered key = %q, want true", got)
 	}
@@ -133,7 +133,7 @@ func TestDetectB4DraftReadyOscillationRefires(t *testing.T) {
 	// Ready again on the same head.
 	curr.IsDraft = false
 	res = h.run(evNow.Add(3*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ready_for_review")
+	wantEvents(t, res, "ready_for_review", "status_changed")
 	if got := res.Events[0].DedupKey; got != "true" {
 		t.Fatalf("ready_for_review key = %q, want true", got)
 	}
@@ -142,7 +142,7 @@ func TestDetectB4DraftReadyOscillationRefires(t *testing.T) {
 	// reset draft_entered's fired value).
 	curr.IsDraft = true
 	res = h.run(evNow.Add(4*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "draft_entered")
+	wantEvents(t, res, "draft_entered", "status_changed")
 }
 
 func TestDetectB4NewCommitsHeadChangeOnly(t *testing.T) {
@@ -174,7 +174,7 @@ func TestDetectB4NewCommitsHeadChangeOnly(t *testing.T) {
 	curr.HeadRefOid = "head3"
 	curr.State = "MERGED"
 	res = h.run(evNow.Add(4*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "pr_merged")
+	wantEvents(t, res, "pr_merged", "status_changed")
 }
 
 func TestDetectB4TitleAndBaseChangesRefire(t *testing.T) {
@@ -230,11 +230,11 @@ func TestDetectB4ConflictResolvedOscillationRefires(t *testing.T) {
 	curr := evPR()
 	curr.Mergeable = "CONFLICTING"
 	res := h.run(evNow, curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "pr_conflicted")
+	wantEvents(t, res, "pr_conflicted", "status_changed")
 
 	curr.Mergeable = "MERGEABLE"
 	res = h.run(evNow.Add(time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "conflict_resolved")
+	wantEvents(t, res, "conflict_resolved", "status_changed")
 	if got := res.Events[0].DedupKey; got != "head1:base1" {
 		t.Fatalf("conflict_resolved key = %q, want head1:base1", got)
 	}
@@ -246,10 +246,10 @@ func TestDetectB4ConflictResolvedOscillationRefires(t *testing.T) {
 	// Conflict -> resolved again on the same head+base refires both.
 	curr.Mergeable = "CONFLICTING"
 	res = h.run(evNow.Add(3*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "pr_conflicted")
+	wantEvents(t, res, "pr_conflicted", "status_changed")
 	curr.Mergeable = "MERGEABLE"
 	res = h.run(evNow.Add(4*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "conflict_resolved")
+	wantEvents(t, res, "conflict_resolved", "status_changed")
 }
 
 func TestDetectB4ConflictResolvedAcrossUnknownGap(t *testing.T) {
@@ -264,18 +264,20 @@ func TestDetectB4ConflictResolvedAcrossUnknownGap(t *testing.T) {
 	h := newEvHarness(&prev)
 	curr := evPR()
 	res := h.run(evNow, curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "conflict_resolved")
+	wantEvents(t, res, "conflict_resolved", "status_changed")
 
-	// CONFLICTING -> UNKNOWN -> MERGEABLE fires once, on the
-	// MERGEABLE poll; the UNKNOWN poll itself fires nothing and the
-	// identical re-poll after resolving does not refire.
+	// CONFLICTING -> UNKNOWN -> MERGEABLE: conflict_resolved fires
+	// once, on the MERGEABLE poll. The UNKNOWN poll itself already
+	// flips the derived status conflict -> self_review, so
+	// status_changed fires THERE (B6); the identical re-poll after
+	// resolving does not refire either event.
 	prev = evPR()
 	prev.Mergeable = "CONFLICTING"
 	h = newEvHarness(&prev)
 	curr = evPR()
 	curr.Mergeable = "UNKNOWN"
 	res = h.run(evNow, curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res)
+	wantEvents(t, res, "status_changed")
 	curr.Mergeable = "MERGEABLE"
 	res = h.run(evNow.Add(time.Hour), curr, baseTracked(), evStepOpts{})
 	wantEvents(t, res, "conflict_resolved")
@@ -292,7 +294,7 @@ func TestDetectB4ConflictResolvedAcrossUnknownGap(t *testing.T) {
 	curr = evPR()
 	curr.Mergeable = "UNKNOWN"
 	res = h.run(evNow, curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res)
+	wantEvents(t, res, "status_changed")
 	res = h.run(evNow.Add(time.Hour), curr, baseTracked(), evStepOpts{})
 	wantEvents(t, res)
 	curr.Mergeable = "MERGEABLE"
@@ -376,5 +378,6 @@ func TestDetectB4PollOrderWithinTransition(t *testing.T) {
 		"ready_for_review",
 		"new_commits",
 		"title_changed",
-		"base_retargeted")
+		"base_retargeted",
+		"status_changed")
 }
