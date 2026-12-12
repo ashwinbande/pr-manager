@@ -25,8 +25,10 @@ const hooksUsage = `Usage: pr-manager hooks <list|test|log> [options]
 
 Commands:
   list [--json]                              Configured events + their commands, in full
-  test <event> --pr <PRREF> [--execute]      Render (dry-run) or run an event's hooks for one PR
-  log [--pr <PRREF>] [--tail N] [--json]     Tail actions.log (live file only)
+  test <event> (--pr <PRREF>|--feature <name>) [--scope global|feature|pr|all] [--execute]
+                                             Render (dry-run) or run an event's hooks
+  log [--pr <PRREF>] [--scope <scope>] [--feature <name>] [--tail N] [--json]
+                                             Tail actions.log (live file only)
 
 PRREF: full URL, <owner/repo>#<number>, or <number> with --repo <owner/repo>.
 Global flags: --config-dir <path>, --json
@@ -131,25 +133,33 @@ type hooksTestCommand struct {
 }
 
 type hooksTestData struct {
-	Event       string             `json:"event"`
-	PRURL       string             `json:"pr_url"`
-	PRNumber    int                `json:"pr_number"`
-	Repo        string             `json:"repo"`
-	Feature     string             `json:"feature"`
-	Degraded    bool               `json:"degraded"`
-	EmptyFields []string           `json:"empty_fields"`
-	Executed    bool               `json:"executed"`
-	Commands    []hooksTestCommand `json:"commands"`
+	Event    string `json:"event"`
+	Scope    string `json:"scope"`
+	PRURL    string `json:"pr_url"`
+	PRNumber int    `json:"pr_number"`
+	Repo     string `json:"repo"`
+	Feature  string `json:"feature"`
+	// Counts are pointers so the PR form can omit them entirely
+	// when a sibling PR was never polled (LOW-1: counts would be
+	// incomplete); the feature form always sets them.
+	FeaturePRCount     *int                   `json:"feature_pr_count,omitempty"`
+	FeatureOpenCount   *int                   `json:"feature_open_count,omitempty"`
+	FeatureMergedCount *int                   `json:"feature_merged_count,omitempty"`
+	Skipped            []core.HookTestSkipped `json:"skipped"`
+	Degraded           bool                   `json:"degraded"`
+	EmptyFields        []string               `json:"empty_fields"`
+	Executed           bool                   `json:"executed"`
+	Commands           []hooksTestCommand     `json:"commands"`
 }
 
 func (c *cli) cmdHooksTest(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager hooks test <event> --pr <PRREF> [--repo <owner/repo>] [--execute] [--config-dir <path>] [--json]\n\nRender an event's hook commands for a PR from its current snapshot. Dry-run (default) prints rendered commands and runs nothing; --execute runs them exactly as the daemon would and logs via=hooks-test.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager hooks test <event> (--pr <PRREF> | --feature <name>) [--repo <owner/repo>] [--scope global|feature|pr|all] [--execute] [--config-dir <path>] [--json]\n\nRender (dry-run) or run an event's hooks. --pr tests a PR event with global+feature+pr scope runs (vars G+F+P in PR context); --feature tests with no PR (PR placeholders empty, vars G+F) and is required for feature events. --pr and --feature together exit 2. --scope (default all) limits to one scope. --execute runs exactly as the daemon would and logs via=hooks-test. Schedule form is not available yet (stage (d)).\n")
 		return 0
 	}
 	execute := false
 	positional, values, err := parseCmdFlags(args,
-		map[string]bool{"pr": false, "repo": false},
+		map[string]bool{"pr": false, "repo": false, "feature": false, "scope": false},
 		map[string]*bool{"execute": &execute})
 	if err != nil {
 		return c.fail("usage_error", fmt.Sprintf("pr-manager hooks test: %v", err), "Run 'pr-manager hooks test --help' for usage")
@@ -158,12 +168,35 @@ func (c *cli) cmdHooksTest(args []string) int {
 		return c.fail("usage_error", "pr-manager hooks test: exactly one <event> is required", "Run 'pr-manager hooks test --help' for usage")
 	}
 	eventName := positional[0]
-	if !config.IsKnownEvent(eventName) {
-		return c.fail("unknown_event", fmt.Sprintf("unknown hook event %q; known events: %s", eventName, strings.Join(config.KnownEvents, ", ")), "Pass a SPEC section 7.2 event name")
+	// The schedule form (`hooks test schedule <name> ...`, stage (d))
+	// special-cases this positional before the known-event gate; until
+	// it lands, "schedule" is simply an unknown event (exit 2).
+	if !config.IsKnownHookEvent(eventName) {
+		known := append(append([]string{}, config.KnownEvents...), config.FeatureEvents...)
+		return c.fail("unknown_event", fmt.Sprintf("unknown hook event %q; known events: %s", eventName, strings.Join(known, ", ")), "Pass a SPEC section 7.2 PR event or feature event name")
 	}
 	prRefRaw := singleValue(values, "pr")
-	if prRefRaw == "" {
+	featureName := singleValue(values, "feature")
+	if _, hasPR := values["pr"]; hasPR && prRefRaw == "" {
 		return c.fail("usage_error", "pr-manager hooks test: --pr <PRREF> is required", "Run 'pr-manager hooks test --help' for usage")
+	}
+	if prRefRaw != "" && featureName != "" {
+		return c.fail("usage_error", "pr-manager hooks test: --pr and --feature are mutually exclusive", "Pass exactly one of --pr or --feature")
+	}
+	scope := singleValue(values, "scope")
+	if scope == "" {
+		scope = "all"
+	}
+	switch scope {
+	case "global", "feature", "pr", "all":
+	default:
+		return c.fail("usage_error", fmt.Sprintf("pr-manager hooks test: invalid --scope %q (want global, feature, pr or all)", scope), "Run 'pr-manager hooks test --help' for usage")
+	}
+	if config.IsFeatureEvent(eventName) && featureName == "" {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager hooks test: feature event %q needs --feature <name> (PR placeholders render empty)", eventName), "Pass --feature <name> without --pr")
+	}
+	if prRefRaw == "" && featureName == "" {
+		return c.fail("usage_error", "pr-manager hooks test: --pr <PRREF> or --feature <name> is required", "Run 'pr-manager hooks test --help' for usage")
 	}
 
 	s, ok := c.newStore()
@@ -174,8 +207,13 @@ func (c *cli) cmdHooksTest(args []string) int {
 	if c.now != nil {
 		svc.Now = c.now
 	}
-	ref := core.PRRef{Raw: prRefRaw, Repo: singleValue(values, "repo")}
-	built, err := svc.HookContextForTest(ref, eventName)
+	var built core.HookTestRuns
+	if featureName != "" {
+		built, err = svc.HookTestRunsForFeature(featureName, eventName, scope)
+	} else {
+		ref := core.PRRef{Raw: prRefRaw, Repo: singleValue(values, "repo")}
+		built, err = svc.HookTestRunsForPR(ref, eventName, scope)
+	}
 	if err != nil {
 		return c.failCore(err)
 	}
@@ -183,48 +221,61 @@ func (c *cli) cmdHooksTest(args []string) int {
 	if err != nil {
 		return c.fail("config_invalid", err.Error(), "Fix the YAML in config.yaml; nothing was run")
 	}
-	ectx := built.Context
-	hookList := cfg.Hooks[eventName]
+	runs := built.Runs
 
-	// Pre-render every command: an ordinary render failure anywhere
-	// fails the whole test run (exit 2) with nothing executed — the
-	// fail-safe of SPEC section 8.2 applied to the manual path. An
-	// unset referenced var is NOT that failure (A5/D13): it is
-	// recorded per command here, and --execute lets the runner skip
-	// that command, log skipped_unset_var via=hooks-test, and still
-	// run its siblings. (The daemon runner renders per command
-	// instead; see internal/hooks.)
-	rendered := make([]string, len(hookList))
-	unsetVars := make([]string, len(hookList))
-	for i, hook := range hookList {
-		// Legacy vars path (A5): hooks test resolves vars from
-		// Config.Vars only until A9 builds per-entry contexts.
-		r, rerr := hooks.Render(hook.Command, ectx, cfg.Vars)
+	// Pre-render every resolved command with its own context and
+	// resolved vars (D4): an ordinary render failure anywhere fails
+	// the whole test run (exit 2) with nothing executed. An unset
+	// referenced var is NOT that failure (A5/D13): it is recorded
+	// per command here, and --execute lets the runner skip that
+	// command, log skipped_unset_var via=hooks-test, and still run
+	// its siblings.
+	rendered := make([]string, len(runs))
+	unsetVars := make([]string, len(runs))
+	for i, run := range runs {
+		r, rerr := hooks.Render(run.Hook.Command, run.Context, run.Vars)
 		if rerr != nil {
 			var unset *hooks.UnsetVarError
 			if errors.As(rerr, &unset) {
 				unsetVars[i] = unset.Var
 				continue
 			}
-			return c.fail("hook_render_failed", rerr.Error(), "Fix the command in config.yaml (bare placeholders only) and re-run")
+			return c.fail("hook_render_failed", rerr.Error(), "Fix the command (bare placeholders only) and re-run")
 		}
 		rendered[i] = r
 	}
 
 	data := hooksTestData{
 		Event:       eventName,
-		PRURL:       ectx.PRURL,
-		PRNumber:    ectx.Number,
-		Repo:        ectx.Repo,
-		Feature:     ectx.Feature,
+		Scope:       scope,
+		PRURL:       built.Context.PRURL,
+		PRNumber:    built.Context.Number,
+		Repo:        built.Context.Repo,
+		Feature:     built.Context.Feature,
 		Degraded:    built.Degraded,
 		EmptyFields: built.EmptyFields,
 		Executed:    execute,
 		Commands:    []hooksTestCommand{},
+		Skipped:     built.Skipped,
 	}
-	for i, hook := range hookList {
+	// LOW-1: in PR form, counts over a feature with a never-polled
+	// sibling are incomplete — omit the fields instead of reporting
+	// wrong numbers. Feature form keeps counts + degraded (above).
+	if featureName != "" || !built.FeatureCountsDegraded {
+		data.FeaturePRCount = &built.FeaturePRCount
+		data.FeatureOpenCount = &built.FeatureOpenCount
+		data.FeatureMergedCount = &built.FeatureMergedCount
+	}
+	if data.Skipped == nil {
+		data.Skipped = []core.HookTestSkipped{}
+	}
+	if data.EmptyFields == nil {
+		data.EmptyFields = []string{}
+	}
+	for i, run := range runs {
 		cr := hooks.CommandResult{
-			Command: hook.Command, RenderedCommand: rendered[i], ExitCode: hooks.ExitCodeNotRun,
+			Scope: run.Scope, Feature: run.Feature,
+			Command: run.Hook.Command, RenderedCommand: rendered[i], ExitCode: hooks.ExitCodeNotRun,
 		}
 		if unsetVars[i] != "" {
 			cr.Outcome = hooks.OutcomeSkippedUnsetVar
@@ -232,18 +283,29 @@ func (c *cli) cmdHooksTest(args []string) int {
 		}
 		data.Commands = append(data.Commands, hooksTestCommand{
 			CommandResult:  cr,
-			TimeoutSeconds: hooks.EffectiveTimeoutSeconds(hook, cfg),
+			TimeoutSeconds: run.TimeoutSeconds,
 		})
 	}
 
 	runner := &hooks.Runner{Store: s, Config: cfg, Now: c.now}
 	execFailed := false
 	if execute {
-		ev := engine.Event{Name: engine.EventName(eventName), Context: ectx}
-		result := runner.RunEvent(context.Background(), ev, hooks.ViaHooksTest)
-		if len(hookList) > 0 {
+		resolved := make([]engine.ResolvedRun, len(runs))
+		for i, run := range runs {
+			resolved[i] = engine.ResolvedRun{
+				Scope: engine.HookScope(run.Scope), Feature: run.Feature,
+				Command: run.Hook.Command, TimeoutSeconds: run.TimeoutSeconds,
+				Vars: run.Vars, Context: run.Context,
+			}
+		}
+		ev := engine.Event{Name: engine.EventName(eventName), Context: built.Context, Runs: resolved}
+		result := runner.RunResolved(context.Background(), ev, hooks.ViaHooksTest)
+		if len(runs) > 0 {
 			for i := range data.Commands {
 				data.Commands[i].CommandResult = result.Commands[i]
+				if data.Commands[i].Scope == "" {
+					data.Commands[i].Scope = runs[i].Scope
+				}
 				if data.Commands[i].Error != "" {
 					execFailed = true
 				}
@@ -271,14 +333,31 @@ func (c *cli) cmdHooksTest(args []string) int {
 
 func (c *cli) printHooksTestText(data hooksTestData, execute bool) {
 	fmt.Fprintf(c.stdout, "event: %s\n", data.Event)
-	fmt.Fprintf(c.stdout, "pr: #%d %s (%s, feature %q)\n", data.PRNumber, data.PRURL, data.Repo, data.Feature)
+	if data.PRURL != "" {
+		fmt.Fprintf(c.stdout, "pr: #%d %s (%s, feature %q)\n", data.PRNumber, data.PRURL, data.Repo, data.Feature)
+	} else {
+		fmt.Fprintf(c.stdout, "feature: %q (prs=%d open=%d merged=%d)\n", data.Feature, intPtrVal(data.FeaturePRCount), intPtrVal(data.FeatureOpenCount), intPtrVal(data.FeatureMergedCount))
+	}
+	if data.Scope != "" && data.Scope != "all" {
+		fmt.Fprintf(c.stdout, "scope: %s\n", data.Scope)
+	}
 	if data.Degraded {
-		fmt.Fprintf(c.stdout, "degraded: no snapshot (PR never polled); empty GitHub fields: %s\n", strings.Join(data.EmptyFields, ", "))
+		if data.PRURL != "" {
+			fmt.Fprintf(c.stdout, "degraded: no snapshot (PR never polled); empty GitHub fields: %s\n", strings.Join(data.EmptyFields, ", "))
+		} else {
+			fmt.Fprintf(c.stdout, "degraded: some PRs never polled (counts from state may be incomplete)\n")
+		}
 	}
 	if !execute {
 		fmt.Fprintln(c.stdout, "mode: dry-run (nothing executed; pass --execute to run)")
 	} else {
 		fmt.Fprintln(c.stdout, "mode: execute (running as the daemon would, via=hooks-test)")
+	}
+	if len(data.Skipped) > 0 {
+		fmt.Fprintf(c.stdout, "skipped: %d\n", len(data.Skipped))
+		for _, sk := range data.Skipped {
+			fmt.Fprintf(c.stdout, "  - [%s] %s (%s)\n", sk.Scope, sk.Command, sk.Reason)
+		}
 	}
 	if len(data.Commands) == 0 {
 		fmt.Fprintln(c.stdout, "commands: (none configured for this event)")
@@ -318,6 +397,13 @@ func (c *cli) printHooksTestText(data hooksTestData, execute bool) {
 	}
 }
 
+func intPtrVal(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
 func indentTail(tail string) string {
 	return strings.ReplaceAll(tail, "\n", "\n   ")
 }
@@ -329,15 +415,17 @@ const defaultHooksLogTail = 20
 type hooksLogData struct {
 	Entries []hooks.LogEntry `json:"entries"`
 	PRURL   string           `json:"pr_url,omitempty"`
+	Scope   string           `json:"scope,omitempty"`
+	Feature string           `json:"feature,omitempty"`
 	Tail    int              `json:"tail"`
 }
 
 func (c *cli) cmdHooksLog(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager hooks log [--pr <PRREF>] [--repo <owner/repo>] [--tail N] [--config-dir <path>] [--json]\n\nPrint the last N actions.log entries (live file only), optionally filtered to one tracked PR. Default tail is 20.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager hooks log [--pr <PRREF>] [--repo <owner/repo>] [--scope global|feature|pr|keybinding|none] [--feature <name>] [--tail N] [--config-dir <path>] [--json]\n\nPrint the last N actions.log entries (live file only), optionally filtered to one tracked PR, one normalized scope, or one feature. A missing scope in old lines reads as global, except keybinding lines (via=keybinding). Default tail is 20.\n")
 		return 0
 	}
-	positional, values, err := parseCmdFlags(args, map[string]bool{"pr": false, "repo": false, "tail": false}, map[string]*bool{})
+	positional, values, err := parseCmdFlags(args, map[string]bool{"pr": false, "repo": false, "tail": false, "scope": false, "feature": false}, map[string]*bool{})
 	if err != nil {
 		return c.fail("usage_error", fmt.Sprintf("pr-manager hooks log: %v", err), "Run 'pr-manager hooks log --help' for usage")
 	}
@@ -368,8 +456,15 @@ func (c *cli) cmdHooksLog(args []string) int {
 	} else if singleValue(values, "repo") != "" {
 		return c.fail("usage_error", "pr-manager hooks log: --repo only makes sense with --pr <number>", "Run 'pr-manager hooks log --help' for usage")
 	}
+	scope := singleValue(values, "scope")
+	switch scope {
+	case "", "global", "feature", "pr", "keybinding", "none":
+	default:
+		return c.fail("usage_error", fmt.Sprintf("pr-manager hooks log: invalid --scope %q (want global, feature, pr, keybinding or none)", scope), "Run 'pr-manager hooks log --help' for usage")
+	}
+	feature := singleValue(values, "feature")
 
-	entries, err := hooks.ReadTail(s.ActionsLogPath(), prURL, tail)
+	entries, err := hooks.ReadTailFiltered(s.ActionsLogPath(), hooks.LogFilter{PRURL: prURL, Scope: scope, Feature: feature}, tail)
 	if err != nil {
 		return c.fail("hooks_log_failed", err.Error(), "")
 	}
@@ -377,7 +472,7 @@ func (c *cli) cmdHooksLog(args []string) int {
 		entries = []hooks.LogEntry{}
 	}
 	if c.opts.json {
-		c.printJSONSuccess(hooksLogData{Entries: entries, PRURL: prURL, Tail: tail})
+		c.printJSONSuccess(hooksLogData{Entries: entries, PRURL: prURL, Scope: scope, Feature: feature, Tail: tail})
 		return 0
 	}
 	if len(entries) == 0 {

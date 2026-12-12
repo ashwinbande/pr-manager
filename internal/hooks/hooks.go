@@ -479,6 +479,23 @@ func (r *Runner) RunSnapshot(ctx context.Context, events []engine.Event) []Event
 	return r.runEvents(ctx, events, true)
 }
 
+// RunResolved executes one event's resolved snapshot runs (built by
+// the caller, e.g. `hooks test --execute --scope` via core's test-run
+// resolution) with an explicit via value, exactly like a daemon
+// snapshot run but logging under via (ViaHooksTest). An event with
+// no Runs (nil) executes nothing and records an error, mirroring
+// RunSnapshot's strictness; a non-nil empty Runs synthesises the
+// no-hooks record.
+func (r *Runner) RunResolved(ctx context.Context, ev engine.Event, via string) EventResult {
+	if ev.Runs == nil {
+		return missingSnapshotResult(ev)
+	}
+	if via == "" {
+		via = ViaDaemon
+	}
+	return r.runSnapshotEvent(ctx, ev, via)
+}
+
 // RunEvents runs the hooks for every event, in the order given,
 // and returns one result per event in the same order. Snapshot
 // events (non-nil Event.Runs) execute their poll snapshot exactly

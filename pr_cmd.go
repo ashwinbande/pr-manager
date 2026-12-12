@@ -16,7 +16,7 @@ import (
 // comment/merge, SPEC sections 11-12; Task 11, in pr_write_cmd.go).
 // Thin CLI adapters over internal/core.
 
-const prUsage = `Usage: pr-manager pr <list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|set-var|unset-var|list-vars|open|diff|re-request|approve|comment|comments|reply|merge> [options]
+const prUsage = `Usage: pr-manager pr <list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|open|diff|re-request|approve|comment|comments|reply|merge> [options]
 
 Commands:
   list [--feature <name>] [--repo <owner/repo>] [--status <s>] [--open-only] [--require-fresh]
@@ -27,6 +27,11 @@ Commands:
   set-var <PRREF> <key> <value> [--as-list]  Set one PR var (same value = noop)
   unset-var <PRREF> <key>              Remove one PR var (missing = noop)
   list-vars <PRREF>                    List PR vars per scope (G / G+F / G+F+P)
+  add-hook <PRREF> <event> --command "<shell>" [--timeout <s>]
+                                        Append a PR hook (identical triple = noop)
+  remove-hook <PRREF> <event> [--index N]
+                                        Remove one PR hook (index required when >1)
+  list-hooks <PRREF>                   List effective hooks per scope (global/feature/pr)
   untrack <PRREF> [--yes]                Stop tracking a PR (confirm-gated)
   move-feature <PRREF> --feature <name>  Move a PR to another feature
   stack <PRREF> <position>               Set stack position within feature+repo
@@ -50,7 +55,7 @@ Global flags: --config-dir <path>, --json, --yes, --override-stack (merge only)
 
 func (c *cli) cmdPR(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "pr-manager pr: missing subcommand (list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze, set-var, unset-var, list-vars, open, diff, re-request, approve, comment, comments, reply, merge)", "Run 'pr-manager pr --help' for usage")
+		return c.fail("usage_error", "pr-manager pr: missing subcommand (list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, open, diff, re-request, approve, comment, comments, reply, merge)", "Run 'pr-manager pr --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -80,6 +85,12 @@ func (c *cli) cmdPR(args []string) int {
 		return c.cmdPRUnsetVar(args[1:])
 	case "list-vars":
 		return c.cmdPRListVars(args[1:])
+	case "add-hook":
+		return c.cmdPRAddHook(args[1:])
+	case "remove-hook":
+		return c.cmdPRRemoveHook(args[1:])
+	case "list-hooks":
+		return c.cmdPRListHooks(args[1:])
 	case "open":
 		return c.cmdPROpen(args[1:])
 	case "diff":

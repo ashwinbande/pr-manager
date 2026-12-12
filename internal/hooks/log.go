@@ -48,11 +48,9 @@ type LogEntry struct {
 	// (stage (d); always "" in A4). The synthesised no-hooks
 	// record carries scope "none". Keybinding records carry scope
 	// "keybinding" (A7, D26) alongside via=keybinding; pre-A7
-	// keybinding lines carry "". No normalization happens here:
-	// a missing scope in pre-A4 lines stays "" on read for now —
-	// treating "" as "global" is deferred to the A9 `hooks log
-	// --scope` filter, because those pre-A7 keybinding lines
-	// would be mislabelled "global" by a blanket normalization.
+	// keybinding lines carry "". ReadTail normalizes a missing
+	// scope on read (A9): scope "" with via=keybinding reads as
+	// "keybinding", scope "" otherwise reads as "global".
 	Scope    string `json:"scope,omitempty"`
 	Feature  string `json:"feature,omitempty"`
 	Schedule string `json:"schedule,omitempty"`
@@ -202,6 +200,26 @@ func (w *LogWriter) rotateLocked() error {
 // O(file size).
 const readChunkSize = 32 * 1024
 
+// NormalizeScope resolves a decoded entry's effective scope (A9):
+// a missing scope ("") reads as "keybinding" for pre-A7 keybinding
+// lines (via=keybinding, no scope field) and as "global" otherwise.
+func NormalizeScope(e LogEntry) string {
+	if e.Scope != "" {
+		return e.Scope
+	}
+	if e.Via == ViaKeybinding {
+		return "keybinding"
+	}
+	return "global"
+}
+
+// LogFilter narrows ReadTailFiltered: empty fields match everything.
+type LogFilter struct {
+	PRURL   string
+	Scope   string // normalized scope: global|feature|pr|keybinding|none
+	Feature string
+}
+
 // ReadTail returns the last n log entries matching prURL (all entries
 // when prURL is "") in chronological order, reading the file by
 // reverse-chunked scanning from EOF: it seeks backwards chunk by
@@ -212,6 +230,15 @@ const readChunkSize = 32 * 1024
 // final write; either way they are not entries). A missing file
 // reads as an empty log.
 func ReadTail(path, prURL string, n int) ([]LogEntry, error) {
+	return ReadTailFiltered(path, LogFilter{PRURL: prURL}, n)
+}
+
+// ReadTailFiltered is ReadTail with scope/feature filters (A9).
+// Every returned entry's Scope is normalized (see NormalizeScope),
+// so a legacy line with no scope field reads back as its effective
+// scope. The scan still stops after n matching entries, newest
+// first internally, chronological on return.
+func ReadTailFiltered(path string, filter LogFilter, n int) ([]LogEntry, error) {
 	if n <= 0 {
 		return nil, fmt.Errorf("hooks log: tail count must be positive, got %d", n)
 	}
@@ -284,7 +311,14 @@ func ReadTail(path, prURL string, n int) ([]LogEntry, error) {
 			if err := json.Unmarshal(line, &entry); err != nil {
 				continue
 			}
-			if prURL != "" && entry.PRURL != prURL {
+			entry.Scope = NormalizeScope(entry)
+			if filter.PRURL != "" && entry.PRURL != filter.PRURL {
+				continue
+			}
+			if filter.Scope != "" && entry.Scope != filter.Scope {
+				continue
+			}
+			if filter.Feature != "" && entry.Feature != filter.Feature {
 				continue
 			}
 			found = append(found, entry)
