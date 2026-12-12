@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 func mustFetch(t *testing.T, c *Client, repo string, numbers []int) []PR {
@@ -60,14 +62,17 @@ func TestFetchBasicScenario(t *testing.T) {
 	}
 	c0 := pr.Checks[0]
 	if c0.Kind != "CheckRun" || c0.Name != "ci / test" || c0.Status != "COMPLETED" ||
-		c0.Conclusion != "SUCCESS" || !c0.CompletedAt.Equal(parseTime(t, "2026-12-11T09:58:00Z")) {
+		c0.Conclusion != "SUCCESS" || !c0.CompletedAt.Equal(parseTime(t, "2026-12-11T09:58:00Z")) ||
+		!c0.StartedAt.Equal(parseTime(t, "2026-12-11T09:50:00Z")) {
 		t.Errorf("check[0] = %+v", c0)
 	}
-	if pr.Checks[1].Conclusion != "SKIPPED" {
+	if pr.Checks[1].Conclusion != "SKIPPED" ||
+		!pr.Checks[1].StartedAt.Equal(parseTime(t, "2026-12-11T09:52:00Z")) {
 		t.Errorf("check[1] = %+v", pr.Checks[1])
 	}
 
 	if len(pr.LatestReviews) != 1 || pr.LatestReviews[0].AuthorLogin != "alice" ||
+		pr.LatestReviews[0].AuthorKind != "User" ||
 		pr.LatestReviews[0].State != "APPROVED" || pr.LatestReviews[0].CommitOid != "head7002aaaa" ||
 		!pr.LatestReviews[0].SubmittedAt.Equal(parseTime(t, "2026-12-11T09:00:00Z")) {
 		t.Errorf("reviews = %+v", pr.LatestReviews)
@@ -102,9 +107,10 @@ func TestFetchBasicScenario(t *testing.T) {
 		"author { login }",
 		"baseRefOid", "headRefOid", "reviewDecision",
 		"commits(last: 1)", "statusCheckRollup", "contexts(first: 100)",
-		"... on CheckRun { name status conclusion completedAt }",
+		"... on CheckRun { name status conclusion completedAt startedAt }",
 		"... on StatusContext { context state createdAt }",
 		"latestReviews(first: 100)",
+		"author { __typename login }",
 		"commitOid: commit { oid }",
 		"... on User { login }", "... on Team { slug }",
 		"reviewThreads(first: 100)", "isResolved",
@@ -219,6 +225,12 @@ func TestStatusContextMapping(t *testing.T) {
 	if c := checks[1]; c.State != "PENDING" || !c.CompletedAt.Equal(parseTime(t, "2026-12-11T07:16:00Z")) {
 		t.Errorf("check[1] = %+v", c)
 	}
+	// A StatusContext has no startedAt: the field stays zero (B3).
+	for i, c := range checks {
+		if !c.StartedAt.IsZero() {
+			t.Errorf("check[%d].StartedAt = %v, want zero for StatusContext", i, c.StartedAt)
+		}
+	}
 	// Null reviewDecision normalises to "".
 	if prs[0].ReviewDecision != "" {
 		t.Errorf("reviewDecision = %q, want empty for null", prs[0].ReviewDecision)
@@ -301,5 +313,43 @@ func TestInvalidInputsMakeNoGhCall(t *testing.T) {
 	}
 	if invs := readInvocations(t, logPath); len(invs) != 0 {
 		t.Errorf("invocations = %d, want 0 for invalid inputs", len(invs))
+	}
+}
+
+// TestCheckStartedAtYAMLOmitEmpty pins the B3 snapshot tags: a zero
+// StartedAt (every StatusContext, every pre-B3 snapshot) marshals
+// without a startedAt key, a set one round-trips, and the same
+// holds for Review.AuthorKind.
+func TestCheckStartedAtYAMLOmitEmpty(t *testing.T) {
+	zero, err := yaml.Marshal(Check{Name: "ci", Kind: "StatusContext"})
+	if err != nil {
+		t.Fatalf("marshal zero check: %v", err)
+	}
+	if strings.Contains(string(zero), "startedAt") {
+		t.Errorf("zero StartedAt marshaled a startedAt key:\n%s", zero)
+	}
+
+	started := parseTime(t, "2026-12-11T09:50:00Z")
+	set, err := yaml.Marshal(Check{Name: "ci", Kind: "CheckRun", StartedAt: started})
+	if err != nil {
+		t.Fatalf("marshal started check: %v", err)
+	}
+	if !strings.Contains(string(set), "startedAt: 2026-12-11T09:50:00Z") {
+		t.Errorf("set StartedAt missing from yaml:\n%s", set)
+	}
+	var back Check
+	if err := yaml.Unmarshal(set, &back); err != nil {
+		t.Fatalf("unmarshal check: %v", err)
+	}
+	if !back.StartedAt.Equal(started) {
+		t.Errorf("round-trip StartedAt = %v, want %v", back.StartedAt, started)
+	}
+
+	revZero, err := yaml.Marshal(Review{AuthorLogin: "alice", State: "APPROVED"})
+	if err != nil {
+		t.Fatalf("marshal review: %v", err)
+	}
+	if strings.Contains(string(revZero), "authorKind") {
+		t.Errorf("empty AuthorKind marshaled a key:\n%s", revZero)
 	}
 }

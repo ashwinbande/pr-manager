@@ -33,11 +33,21 @@ type changesRequested struct {
 
 // CurrentCRReviewers returns the logins whose latest review is
 // CHANGES_REQUESTED, sorted. Reviews with a null (empty) author
-// carry no reviewer identity and are skipped.
+// carry no reviewer identity and are skipped. The persisted
+// cr_reviewers format is plain logins, so authors fold by lowercased
+// login here (identity kinds still break the per-author selection
+// tie-break inside latestReviewsByAuthor).
 func CurrentCRReviewers(pr github.PR) []string {
+	latest := latestReviewsByAuthor(pr)
 	out := []string{}
-	for _, rev := range latestReviewsByAuthor(pr) {
-		if rev.State == "CHANGES_REQUESTED" {
+	seen := map[string]bool{}
+	for _, id := range sortedReviewIdentities(latest) {
+		rev := latest[id]
+		if rev.State != "CHANGES_REQUESTED" {
+			continue
+		}
+		if key := strings.ToLower(rev.AuthorLogin); !seen[key] {
+			seen[key] = true
 			out = append(out, rev.AuthorLogin)
 		}
 	}
@@ -131,13 +141,11 @@ func maintainCRReviewers(persisted []string, pr github.PR) []string {
 		}
 	}
 	latest := latestReviewsByAuthor(pr)
-	authors := make([]string, 0, len(latest))
-	for key := range latest {
-		authors = append(authors, key)
-	}
-	sort.Strings(authors)
-	for _, key := range authors {
-		rev := latest[key]
+	for _, id := range sortedReviewIdentities(latest) {
+		rev := latest[id]
+		// The persisted set is keyed by lowercased login (its stored
+		// format), whatever kind the review author's identity has.
+		key := strings.ToLower(rev.AuthorLogin)
 		switch rev.State {
 		case "APPROVED":
 			delete(set, key)
@@ -158,24 +166,44 @@ func maintainCRReviewers(persisted []string, pr github.PR) []string {
 }
 
 // latestReviewsByAuthor folds LatestReviews to one review per
-// author (login match is case-insensitive). The slice from the
-// client is already latest-per-author; folding by SubmittedAt
-// (later slice entry wins a tie) keeps hand-built inputs with
-// duplicate authors deterministic too.
+// author identity (kind:lower(login); see reviewIdentity). The
+// slice from the client is already latest-per-author; folding
+// duplicate authors through pickLatestReview keeps hand-built
+// inputs deterministic (submittedAt desc, identity asc, zero
+// last, then state order) instead of slice-order dependent. A
+// User and a Bot sharing a login are distinct authors under this
+// key; the login-keyed persisted CR set folds them back together
+// in its callers.
 func latestReviewsByAuthor(pr github.PR) map[string]github.Review {
-	latest := map[string]github.Review{}
+	groups := map[string][]github.Review{}
 	for _, rev := range pr.LatestReviews {
 		login := strings.TrimSpace(rev.AuthorLogin)
 		if login == "" {
 			continue
 		}
 		rev.AuthorLogin = login
-		key := strings.ToLower(login)
-		if cur, ok := latest[key]; !ok || !rev.SubmittedAt.Before(cur.SubmittedAt) {
-			latest[key] = rev
+		key := reviewIdentity(rev)
+		groups[key] = append(groups[key], rev)
+	}
+	latest := make(map[string]github.Review, len(groups))
+	for key, revs := range groups {
+		if best, ok := pickLatestReview(revs); ok {
+			latest[key] = best
 		}
 	}
 	return latest
+}
+
+// sortedReviewIdentities returns the keys of a
+// latestReviewsByAuthor map in ascending identity order, so
+// callers folding over the map iterate deterministically.
+func sortedReviewIdentities(latest map[string]github.Review) []string {
+	ids := make([]string, 0, len(latest))
+	for id := range latest {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 func loginSet(logins []string) map[string]bool {

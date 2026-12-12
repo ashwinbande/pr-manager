@@ -30,14 +30,16 @@
                         "name": "ci / test",
                         "status": "COMPLETED",
                         "conclusion": "SUCCESS",
-                        "completedAt": "2026-12-11T09:58:00Z"
+                        "completedAt": "2026-12-11T09:58:00Z",
+                        "startedAt": "2026-12-11T09:50:00Z"
                       },
                       {
                         "__typename": "CheckRun",
                         "name": "ci / lint",
                         "status": "COMPLETED",
                         "conclusion": "SKIPPED",
-                        "completedAt": "2026-12-11T09:59:00Z"
+                        "completedAt": "2026-12-11T09:59:00Z",
+                        "startedAt": "2026-12-11T09:52:00Z"
                       }
                     ],
                     "pageInfo": { "hasNextPage": false, "endCursor": "Mg" }
@@ -50,7 +52,7 @@
         "latestReviews": {
           "nodes": [
             {
-              "author": { "login": "alice" },
+              "author": { "__typename": "User", "login": "alice" },
               "state": "APPROVED",
               "submittedAt": "2026-12-11T09:00:00Z",
               "commitOid": "head7002aaaa"

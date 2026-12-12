@@ -2,7 +2,6 @@ package engine
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -154,7 +153,11 @@ type EventContext struct {
 	Feature string    `json:"feature"`
 
 	// Reviewer is the single actor for review events (latest approver
-	// / latest CHANGES_REQUESTED reviewer) and "" otherwise.
+	// / latest CHANGES_REQUESTED reviewer, selected by
+	// pickLatestReview's SPEC-HOOKS-V2 section 5.2 tie-break) and ""
+	// otherwise. The value is the reviewer's login, as before B3;
+	// identities (kind:login) drive ordering and B5 set values, not
+	// this placeholder's format.
 	Reviewer string `json:"reviewer,omitempty"`
 	// Reviewers is the pending reviewer list of SPEC 8.2
 	// {{reviewers}}: user logins and team slugs from the current
@@ -533,7 +536,7 @@ func eventDimensions(in DetectInput, curr github.PR, after Derived, before *Deri
 		crReviewer = rev.AuthorLogin
 		isNew := true
 		if in.Previous != nil {
-			if prevRev, exists := latestReviewsByAuthor(*in.Previous)[strings.ToLower(rev.AuthorLogin)]; exists &&
+			if prevRev, exists := latestReviewsByAuthor(*in.Previous)[reviewIdentity(rev)]; exists &&
 				prevRev.State == "CHANGES_REQUESTED" &&
 				prevRev.SubmittedAt.Equal(rev.SubmittedAt) &&
 				prevRev.CommitOid == rev.CommitOid {
@@ -767,38 +770,35 @@ func isTerminalGitHubState(state string) bool {
 }
 
 func approvingReviewers(pr github.PR) []string {
+	// Lowercased logins, as before B3 (the review_approved dedup
+	// key and the ApprovingReviewers context field are login
+	// lists, not identity strings). sortedIdentities dedupes the
+	// rare case of two identity kinds sharing one login and
+	// sorts ascending, matching the old sortLogins order on
+	// already-lowercased entries.
 	out := []string{}
-	for login, rev := range latestReviewsByAuthor(pr) {
+	for _, rev := range latestReviewsByAuthor(pr) {
 		if rev.State == "APPROVED" {
-			out = append(out, login)
+			out = append(out, strings.ToLower(rev.AuthorLogin))
 		}
 	}
-	sortLogins(out)
-	return out
+	return sortedIdentities(out)
 }
 
-// latestReviewWithState returns the latest-per-author review in the
-// given state with the greatest submittedAt (ties: smallest login,
-// for determinism).
+// latestReviewWithState returns the winning review in the given
+// state under the SPEC-HOOKS-V2 section 5.2 order (pickLatestReview
+// over the per-author latest reviews): latest submittedAt wins,
+// ties break by identity ascending with zero submittedAt last.
+// This selection is also the {{reviewer}} derivation for review
+// events; EventContext.Reviewer carries the winner's login.
 func latestReviewWithState(pr github.PR, state string) (github.Review, bool) {
-	byAuthor := latestReviewsByAuthor(pr)
-	logins := make([]string, 0, len(byAuthor))
-	for login := range byAuthor {
-		logins = append(logins, login)
-	}
-	sort.Strings(logins)
-	var best github.Review
-	found := false
-	for _, login := range logins {
-		rev := byAuthor[login]
-		if rev.State != state {
-			continue
-		}
-		if !found || rev.SubmittedAt.After(best.SubmittedAt) {
-			best, found = rev, true
+	candidates := []github.Review{}
+	for _, rev := range latestReviewsByAuthor(pr) {
+		if rev.State == state {
+			candidates = append(candidates, rev)
 		}
 	}
-	return best, found
+	return pickLatestReview(candidates)
 }
 
 func latestCompletedAt(checks []github.Check) time.Time {

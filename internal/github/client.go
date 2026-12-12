@@ -407,7 +407,7 @@ const scalarFields = "number title url author { login } state isDraft mergeable 
 
 // checkNodes selects the StatusCheckRollupContext union (SPEC section 5).
 const checkNodes = "__typename " +
-	"... on CheckRun { name status conclusion completedAt } " +
+	"... on CheckRun { name status conclusion completedAt startedAt } " +
 	"... on StatusContext { context state createdAt }"
 
 const pageInfoFields = "pageInfo { hasNextPage endCursor }"
@@ -434,7 +434,7 @@ func reviewsField(after string) string {
 	if after != "" {
 		arg += ", after: " + after
 	}
-	return "latestReviews(" + arg + ") { nodes { author { login } state submittedAt commitOid: commit { oid } } " +
+	return "latestReviews(" + arg + ") { nodes { author { __typename login } state submittedAt commitOid: commit { oid } } " +
 		pageInfoFields + " }"
 }
 
@@ -612,6 +612,7 @@ type rawCheckNode struct {
 	Status      string     `json:"status"`
 	Conclusion  *string    `json:"conclusion"`
 	CompletedAt *time.Time `json:"completedAt"`
+	StartedAt   *time.Time `json:"startedAt"`
 
 	// StatusContext
 	Context   string     `json:"context"`
@@ -626,7 +627,8 @@ type rawReviewConnection struct {
 
 type rawReview struct {
 	Author *struct {
-		Login string `json:"login"`
+		Typename string `json:"__typename"`
+		Login    string `json:"login"`
 	} `json:"author"`
 	State       string       `json:"state"`
 	SubmittedAt *time.Time   `json:"submittedAt"`
@@ -701,6 +703,9 @@ func normalizeCheck(node rawCheckNode) (Check, error) {
 		if node.CompletedAt != nil {
 			check.CompletedAt = *node.CompletedAt
 		}
+		if node.StartedAt != nil {
+			check.StartedAt = *node.StartedAt
+		}
 		return check, nil
 	case "StatusContext":
 		check := Check{
@@ -726,6 +731,7 @@ func normalizeReview(r rawReview) Review {
 	}
 	if r.Author != nil {
 		review.AuthorLogin = r.Author.Login
+		review.AuthorKind = r.Author.Typename
 	}
 	if r.SubmittedAt != nil {
 		review.SubmittedAt = *r.SubmittedAt

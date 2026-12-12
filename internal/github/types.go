@@ -67,6 +67,11 @@ type Check struct {
 	// StatusContext has no completedAt of its own; the ci_passed dedup
 	// key needs the mapped value). Zero when a CheckRun has not completed.
 	CompletedAt time.Time `yaml:"completedAt"`
+
+	// StartedAt is CheckRun.startedAt (SPEC-HOOKS-V2 section 5.2
+	// snapshot addition; needed for a sane ci_pending value in B5).
+	// A StatusContext has no startedAt and always leaves this zero.
+	StartedAt time.Time `yaml:"startedAt,omitempty"`
 }
 
 // Review is one latestReviews entry.
@@ -74,7 +79,15 @@ type Review struct {
 	// AuthorLogin is the review author's login, or "" when GitHub reports
 	// a null author (deleted user). Null authors are tolerated, never an
 	// error (SPEC section 5).
-	AuthorLogin string    `yaml:"authorLogin"`
+	AuthorLogin string `yaml:"authorLogin"`
+	// AuthorKind is the review author's GraphQL __typename ("User",
+	// "Bot", "Mannequin", ...), fetched via author { __typename login }
+	// so the engine can form reviewer identities (kind:login) without
+	// assuming every author is a user. Empty for snapshots recorded
+	// before this field existed, for canned responses without the
+	// typename, and for null authors; the engine defaults an empty
+	// kind to "user" when forming an identity.
+	AuthorKind  string    `yaml:"authorKind,omitempty"`
 	State       string    `yaml:"state"`       // APPROVED | CHANGES_REQUESTED | COMMENTED | DISMISSED | PENDING
 	SubmittedAt time.Time `yaml:"submittedAt"` // zero for a pending (unsubmitted) review
 	CommitOid   string    `yaml:"commitOid"`   // the head oid the review was submitted against
