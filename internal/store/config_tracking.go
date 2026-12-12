@@ -36,12 +36,21 @@ func (s *Store) MutateConfig(mutate func(doc *yaml.Node) error) error {
 
 // LoadTracking loads tracking.yaml as a node tree.
 func (s *Store) LoadTracking() (*NodeFile, error) {
-	return s.LoadNode(s.TrackingPath())
+	f, err := s.LoadNode(s.TrackingPath())
+	if err == nil {
+		f.completeTracking = true
+	}
+	return f, err
 }
 
 // SaveTracking writes a mutated tracking document back (hash-guarded; see
-// SaveNode). Prefer UpdateTracking when the handle may be stale.
+// SaveNode). Prefer UpdateTracking when the handle may be stale. SaveNode
+// completes the document (CompleteTracking) under lock after the hash
+// check, so every save leaves all entries carrying every registry key.
 func (s *Store) SaveTracking(f *NodeFile) error {
+	if f != nil {
+		f.completeTracking = true
+	}
 	return s.SaveNode(f)
 }
 
@@ -51,7 +60,12 @@ func (s *Store) SaveTracking(f *NodeFile) error {
 // fresh content; if that is impossible, UpdateTracking fails cleanly and
 // changes nothing (SPEC section 4).
 func (s *Store) UpdateTracking(loaded *NodeFile, mutate func(doc *yaml.Node) error) error {
-	return s.UpdateNode(loaded, mutate)
+	return s.UpdateNode(loaded, func(doc *yaml.Node) error {
+		if err := mutate(doc); err != nil {
+			return err
+		}
+		return CompleteTracking(doc)
+	})
 }
 
 // MutateTracking is the one-shot form of UpdateTracking: load, apply, save.

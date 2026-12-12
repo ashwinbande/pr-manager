@@ -10,8 +10,41 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// completedSample is trackingSample after CompleteTracking: every user
+// comment/value preserved byte-for-byte, template keys added active or
+// commented. ts is the toggled self_reviewed_at for PR 7002.
+func completedSample(ts string) string {
+	return `# tracking.yaml - hand-edited, keep my comments
+tracking_version: 1 # schema version
+features:
+  # the big one
+  - name: Entity resolution
+    archived: false
+    # reminder:  # optional: reminder override for this feature
+    #   timeout_hours: 48  # hours waiting before reminder_due
+    #   repeat_hours: 24  # hours between reminder_due repeats
+    prs:
+      - url: https://github.com/delightiq/diq-backend/pull/7002 # email/meeting APIs
+        stack: 1
+        self_reviewed_at: ` + ts + ` # when I looked at it
+        # team_asked_at: 2026-01-01T00:00:00Z  # optional: when you asked/re-asked reviewers
+        # snoozed_until: 2026-01-01T00:00:00Z  # optional: suppress reminder_due until this time
+        # reminder:  # optional: reminder override for this PR
+        #   timeout_hours: 48  # hours waiting before reminder_due
+        #   repeat_hours: 24  # hours between reminder_due repeats
+      - url: https://github.com/delightiq/diq-backend/pull/7003
+        stack: 2
+        # self_reviewed_at: 2026-01-01T00:00:00Z  # optional: when you finished self-review
+        # team_asked_at: 2026-01-01T00:00:00Z  # optional: when you asked/re-asked reviewers
+        # snoozed_until: 2026-01-01T00:00:00Z  # optional: suppress reminder_due until this time
+        # reminder:  # optional: reminder override for this PR
+        #   timeout_hours: 48  # hours waiting before reminder_due
+        #   repeat_hours: 24  # hours between reminder_due repeats
+`
+}
+
 // Acceptance (SPEC section 4 / todo Task 1): a hand-commented tracking.yaml
-// survives a flag toggle byte-for-byte outside the edited node.
+// survives a flag toggle: user lines byte-for-byte, template keys added.
 func TestTrackingFlagTogglePreservesCommentsByteForByte(t *testing.T) {
 	s := newTestStore(t)
 	writeTestFile(t, s.TrackingPath(), trackingSample)
@@ -26,7 +59,7 @@ func TestTrackingFlagTogglePreservesCommentsByteForByte(t *testing.T) {
 		t.Fatalf("UpdateTracking: %v", err)
 	}
 
-	want := strings.Replace(trackingSample, "2026-12-11T10:00:00Z", "2026-12-12T09:30:00Z", 1)
+	want := completedSample("2026-12-12T09:30:00Z")
 	if got := readTestFile(t, s.TrackingPath()); got != want {
 		t.Errorf("tracking.yaml after toggle differs outside the edited node\n--- got ---\n%s\n--- want ---\n%s", got, want)
 	}
@@ -57,7 +90,7 @@ func TestTrackingDirectSavePreservesCommentsByteForByte(t *testing.T) {
 		t.Fatalf("SaveTracking: %v", err)
 	}
 
-	want := strings.Replace(trackingSample, "2026-12-11T10:00:00Z", "2026-12-13T08:00:00Z", 1)
+	want := completedSample("2026-12-13T08:00:00Z")
 	if got := readTestFile(t, s.TrackingPath()); got != want {
 		t.Errorf("tracking.yaml after direct save differs outside the edited node\n--- got ---\n%s\n--- want ---\n%s", got, want)
 	}

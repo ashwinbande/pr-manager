@@ -23,6 +23,10 @@ type NodeFile struct {
 	doc     *yaml.Node
 	hash    string // hex sha256 of the bytes last read/written; "" if the file did not exist
 	modTime time.Time
+	// completeTracking marks a tracking.yaml handle: SaveNode completes
+	// the document (CompleteTracking) after lock+hash check, before
+	// encode, so completion never mutates a stale caller's doc.
+	completeTracking bool
 }
 
 // Doc returns the document node. Mutations should go through Store update
@@ -175,6 +179,12 @@ func (s *Store) SaveNode(f *NodeFile) error {
 	}
 	if currentHash != f.hash {
 		return fmt.Errorf("%w: %s (reload and re-apply the mutation instead of overwriting)", ErrStaleFile, f.Path)
+	}
+
+	if f.completeTracking {
+		if err := CompleteTracking(f.doc); err != nil {
+			return err
+		}
 	}
 
 	data, err := encodeNode(f.doc)

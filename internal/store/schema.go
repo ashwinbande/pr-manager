@@ -33,10 +33,92 @@ func fieldsSchema(fields map[string]*Schema) *Schema {
 	return &Schema{Fields: fields}
 }
 
-var reminderSchema = fieldsSchema(map[string]*Schema{
-	"timeout_hours": leafSchema(),
-	"repeat_hours":  leafSchema(),
-})
+// FieldMode controls how a TrackingField is written by entry
+// constructors and by CompleteTracking: Active fields are always real
+// YAML nodes; Commented fields are real nodes only when a value is set,
+// and commented-out template lines otherwise.
+type FieldMode int
+
+const (
+	FieldActive FieldMode = iota
+	FieldCommented
+)
+
+// TrackingField is one ordered field spec in the tracking.yaml registry.
+// Adding a key to tracking.yaml is adding one entry here (plus the
+// decode struct field and logic): entry constructors, the unknown-key
+// schema, the completer, and ordering all derive from this registry.
+type TrackingField struct {
+	Key string
+	// Mode is FieldActive or FieldCommented.
+	Mode FieldMode
+	// Example is the placeholder value shown on the commented line.
+	// Required for Commented fields.
+	Example string
+	// Comment is help text appended to the commented line.
+	// Required for Commented fields.
+	Comment string
+	// Default builds the node for an Active field with no caller value.
+	Default func() *yaml.Node
+	// Children describes a nested mapping value, or, when Seq is set,
+	// each element mapping of a sequence value.
+	Children []TrackingField
+	Seq      bool
+}
+
+func emptySeqLite() *yaml.Node {
+	return &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+}
+
+// TrackingReminderFields is the shared reminder block spec (feature and
+// PR level, precedence PR > feature > config).
+var TrackingReminderFields = []TrackingField{
+	{Key: "timeout_hours", Mode: FieldCommented, Example: "48", Comment: "hours waiting before reminder_due"},
+	{Key: "repeat_hours", Mode: FieldCommented, Example: "24", Comment: "hours between reminder_due repeats"},
+}
+
+// TrackingPRFields is the ordered spec for one features[].prs[] entry.
+var TrackingPRFields = []TrackingField{
+	{Key: "url", Mode: FieldActive},
+	{Key: "stack", Mode: FieldActive, Example: "1"},
+	{Key: "self_reviewed_at", Mode: FieldCommented, Example: "2026-01-01T00:00:00Z", Comment: "optional: when you finished self-review"},
+	{Key: "team_asked_at", Mode: FieldCommented, Example: "2026-01-01T00:00:00Z", Comment: "optional: when you asked/re-asked reviewers"},
+	{Key: "snoozed_until", Mode: FieldCommented, Example: "2026-01-01T00:00:00Z", Comment: "optional: suppress reminder_due until this time"},
+	{Key: "reminder", Mode: FieldCommented, Comment: "optional: reminder override for this PR", Children: TrackingReminderFields},
+}
+
+// TrackingFeatureFields is the ordered spec for one features[] entry.
+var TrackingFeatureFields = []TrackingField{
+	{Key: "name", Mode: FieldActive},
+	{Key: "archived", Mode: FieldActive, Default: func() *yaml.Node { return BoolNode(false) }},
+	{Key: "reminder", Mode: FieldCommented, Comment: "optional: reminder override for this feature", Children: TrackingReminderFields},
+	{Key: "prs", Mode: FieldActive, Seq: true, Children: TrackingPRFields, Default: emptySeqLite},
+}
+
+// TrackingRootFields is the ordered spec for the document root.
+var TrackingRootFields = []TrackingField{
+	{Key: "tracking_version", Mode: FieldActive, Default: func() *yaml.Node { return IntNode(1) }},
+	{Key: "features", Mode: FieldActive, Seq: true, Children: TrackingFeatureFields, Default: emptySeqLite},
+}
+
+// schemaForTrackingFields derives the known-key Schema from a field spec.
+func schemaForTrackingFields(fields []TrackingField) *Schema {
+	m := make(map[string]*Schema, len(fields))
+	for _, f := range fields {
+		if len(f.Children) == 0 {
+			m[f.Key] = leafSchema()
+			continue
+		}
+		child := schemaForTrackingFields(f.Children)
+		if f.Seq {
+			child = &Schema{Elem: child}
+		}
+		m[f.Key] = child
+	}
+	return fieldsSchema(m)
+}
+
+var reminderSchema = schemaForTrackingFields(TrackingReminderFields)
 
 // ConfigSchema is the known-key schema for config.yaml (SPEC section 4.1).
 var ConfigSchema = fieldsSchema(map[string]*Schema{
@@ -71,27 +153,10 @@ var ConfigSchema = fieldsSchema(map[string]*Schema{
 	"environment": {AllowAnyKeys: true},
 })
 
-// TrackingSchema is the known-key schema for tracking.yaml (SPEC section 4.2).
-var TrackingSchema = fieldsSchema(map[string]*Schema{
-	"tracking_version": leafSchema(),
-	"features": {
-		Elem: fieldsSchema(map[string]*Schema{
-			"name":     leafSchema(),
-			"archived": leafSchema(),
-			"reminder": reminderSchema,
-			"prs": {
-				Elem: fieldsSchema(map[string]*Schema{
-					"url":              leafSchema(),
-					"stack":            leafSchema(),
-					"self_reviewed_at": leafSchema(),
-					"team_asked_at":    leafSchema(),
-					"snoozed_until":    leafSchema(),
-					"reminder":         reminderSchema,
-				}),
-			},
-		}),
-	},
-})
+// TrackingSchema is the known-key schema for tracking.yaml (SPEC section
+// 4.2), derived from the TrackingRootFields registry so the schema and
+// the entry template (CompleteTracking, entry constructors) cannot drift.
+var TrackingSchema = schemaForTrackingFields(TrackingRootFields)
 
 // StateSchema is the known-key schema for state.yaml (SPEC section 4.3).
 // PR URLs and event names are dynamic keys; snapshot contents are opaque

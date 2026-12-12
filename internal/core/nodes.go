@@ -218,11 +218,33 @@ func maxStackForRepo(feature *yaml.Node, repo string) (int, error) {
 	return max, nil
 }
 
+// trackingMapping builds a mapping from a registry spec: Active fields
+// in spec order, caller value else spec Default. Commented fields are
+// added by store.CompleteTracking on save, never here, so the key list
+// lives in exactly one place (internal/store/schema.go).
+func trackingMapping(fields []store.TrackingField, values map[string]*yaml.Node) *yaml.Node {
+	node := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	for _, f := range fields {
+		if f.Mode != store.FieldActive {
+			continue
+		}
+		v := values[f.Key]
+		if v == nil && f.Default != nil {
+			v = f.Default()
+		}
+		if v == nil {
+			continue
+		}
+		node.Content = append(node.Content, store.StringNode(f.Key), v)
+	}
+	return node
+}
+
 func newPRNode(canonicalURL string, stack int) *yaml.Node {
-	return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{
-		store.StringNode("url"), store.StringNode(canonicalURL),
-		store.StringNode("stack"), store.IntNode(int64(stack)),
-	}}
+	return trackingMapping(store.TrackingPRFields, map[string]*yaml.Node{
+		"url":   store.StringNode(canonicalURL),
+		"stack": store.IntNode(int64(stack)),
+	})
 }
 
 // appendPRNode appends a fresh PR entry for canonicalURL to feature at
@@ -262,9 +284,7 @@ func removePRNode(feature *yaml.Node, node *yaml.Node) error {
 }
 
 func newFeatureNode(name string) *yaml.Node {
-	return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{
-		store.StringNode("name"), store.StringNode(name),
-		store.StringNode("archived"), store.BoolNode(false),
-		store.StringNode("prs"), emptySeqNode(),
-	}}
+	return trackingMapping(store.TrackingFeatureFields, map[string]*yaml.Node{
+		"name": store.StringNode(name),
+	})
 }
