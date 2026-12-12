@@ -4,7 +4,10 @@
 >
 > **Agent-setup amendment (2026-12-11, Task 16):** a hog-style "Setup for agents" surface is added — `pr-manager commands [--json]` (machine-readable catalog derived from the single completion-spec table: description, positional arguments as parsed, flags with `takes_value`, `effect`, `requires_yes`, plus global flags and exit codes), `pr-manager skills list|search|read|add` (two embedded skills, `pr-manager` and `stacked-pr-review`, in `skillsdata/*.md`; `add` copies to `<skills-root>/<name>/SKILL.md`, default root `.claude/skills` when `./.claude` exists else `.agents/skills`, existing file without `--force` is `already_exists` exit 1), and `pr-manager agent setup [--file <path>] [--dry-run]` (idempotent marked snippet block in `./AGENTS.md` by default). CLI+JSON remains the agent interface and there is deliberately no MCP server; GitHub access still rides the owner's `gh` login. SPEC v1.2 behaviour is otherwise unchanged.
 
-- **Version:** 1.2 (2026-12-11; v1.1 incorporated external review #1 — hook quoting, launchd PATH, GraphQL union/pagination, status/reminder/dedup/file-safety; v1.2 incorporates review #2 — vacuous-truth CR bypass, baseRefOid/StatusContext schema fixes, quote-state validation, CI-none event, log lock, key casing, SIGUSR1 async criterion)
+> **v2 amendment (2026-12-12, stages a–d):** SPEC-HOOKS-V2 is promoted into this file as v2.0. Stage (a): per-entry `vars:`/`hooks:` at global/feature/PR scope, poll-time snapshot, unset-var skip (D13). Stage (b): D17 two-value dedup + seed-silently first observation (D15) for all events, 27 D17 PR dimensions (28 PR events including `reminder_due`, which is excluded from D17), `Check.startedAt` + reviewer identity/tie-breaks, terminal-poll dimension events (D25). Stage (c): nine feature aggregate events (§7.2, §5.3 of the design record), archived features stop fetching and unarchive reseeds (D19). Stage (d): schedules in `PollOnce` — latest due slot only, `expiry:` drop, older slots `superseded`, robfig/cron v3 pinned behaviour (§8.7) — plus schedule CLI, `hooks test schedule`, and `daemon status.next_schedule`. Schema stays v1 additive (no version bump); `SPEC-HOOKS-V2.md` remains the historical design record and this file is normative.
+>
+
+- **Version:** 2.0 (2026-12-12; v2.0 promotes SPEC-HOOKS-V2 stages a–d, see amendment above; v1.2 (2026-12-11; v1.1 incorporated external review #1 — hook quoting, launchd PATH, GraphQL union/pagination, status/reminder/dedup/file-safety; v1.2 incorporates review #2 — vacuous-truth CR bypass, baseRefOid/StatusContext schema fixes, quote-state validation, CI-none event, log lock, key casing, SIGUSR1 async criterion))
 - **Status:** Owner-confirmed intent. Pending external review for suggestions before build.
 - **Working name:** `pr-manager` (rename freely; spec uses it throughout)
 - **Owner/user:** Single user, single Mac. Local files only. No server, no sync, no multi-user.
@@ -115,7 +118,7 @@ Write rules:
 - **`config.yaml` and `tracking.yaml` are edited via YAML node trees** (Go `yaml.Node` read-modify-write), never by marshaling structs over the file. This preserves owner comments and formatting — critically the commented-out hook examples in a stock `config.yaml` — when the tool itself mutates these files (repo auto-add §4.1, any TUI flag toggle). `state.yaml`/`ui.yaml` are machine-only and may be struct-marshaled freely.
 - A malformed hand-edited YAML must produce a precise error (`file:line`-style message from the parser) and a non-zero exit; the tool must never silently reset a user's file to defaults.
 
-### 4.1 `config.yaml` schema (v1)
+### 4.1 `config.yaml` schema (v1, plus v2 `vars:`)
 
 ```yaml
 config_version: 1
@@ -139,6 +142,8 @@ merge:
 hook_defaults:
   timeout_seconds: 30            # per-command timeout; per-hook override allowed
 
+vars: {}                         # NEW in v2: global vars (G), any YAML value (SPEC-HOOKS-V2 §2.1). NOT environment: (§4.1 below)
+
 hooks:                           # event -> ordered list of commands (§8). Ships empty.
   # review_approved:
   #   - command: "terminal-notifier -title \"$PR_MANAGER_PR_NUMBER approved\" -open $PR_MANAGER_PR_URL"
@@ -150,20 +155,40 @@ keybindings:                     # extra owner keys -> shell command, same conte
 - A PR URL whose repo is absent from `repos:` is still trackable: on add, the tool appends the repo to `repos:` (in TUI after a one-line confirm; in CLI automatically, reported in output as a warning field), editing via YAML node tree so existing comments survive (§4). Predefined means "never asked twice", not "closed set". New entries default `require_ci: true`.
 - **`github.com` only in v1.** `repos:` names and tracked PR URLs must be `github.com/<owner>/<repo>`; a URL with any other host is rejected at add time (exit 2). Enterprise support would be a schema change to `host/owner/repo` — deferred (§18).
 - Per-feature and per-PR reminder overrides: a feature entry may carry `reminder: {timeout_hours, repeat_hours}`; a PR entry may carry the same. Precedence: PR > feature > config.
+- **Global `vars:` (v2, SPEC-HOOKS-V2 §2.1):** `config.yaml` may carry a global `vars:` map (scope G in §8.6) holding any YAML value; `ConfigSchema.vars` is `AllowAnyKeys` so validate does not warn "unknown key" on it. It is **not** `environment:` — that block feeds the launchd plist/daemon environment (§6) and does not reach hook child env (`PR_MANAGER_*` stripped), while `vars:` feeds hook rendering (`{{vars.<key>}}` / `$PR_MANAGER_VAR_<KEY>`, §8.2/§8.6). Validate warns if `environment:` keys start with `PR_MANAGER_VAR_` (confusable, no effect on hooks). `config unset-var` removing the last var deletes the `vars:` key entirely (no empty block, no null).
 - Optional daemon environment override: `environment: {PATH: "/opt/homebrew/bin:/usr/bin:/bin"}` — used verbatim in the launchd plist (§6) instead of the captured shell PATH. Other variables follow the same block shape.
 
-### 4.2 `tracking.yaml` schema (v1)
+### 4.2 `tracking.yaml` schema (v1, plus v2 dynamic blocks)
 
 ```yaml
 tracking_version: 1
 features:
   - name: Entity resolution        # unique, case-sensitive; the feature's identity
     archived: false
+    vars: {repo_path: /work/backend, reviewer_emails: [abc@x.com, pqr@x.com]}   # v2 dynamic block (§8.6)
+    hooks:                          # v2 dynamic block; feature events here run once per feature
+      all_ci_passed:
+        - command: "..."            # mode defaults per_pr; mode: feature allowed (PR events)
+    schedules:                      # v2 dynamic block (§8.7)
+      morning_digest:
+        cron: "0 9 * * 1-5"
+        timezone: Asia/Kolkata
+        mode: feature               # feature | per_pr (feature schedules only)
+        expiry: 1h                  # slot dropped if evaluated >1h late; unset/0 = no expiry
+        command: "..."
     reminder:                     # optional override block
       timeout_hours: 72
     prs:
       - url: https://github.com/delightiq/diq-backend/pull/7002
         stack: 1                  # position within this feature+repo; contiguous from 1
+        vars: {orca_workspace_id: ws-123, preferred_ai: "claude sonnet 5.5 : medium",
+               reviewer_slack_ids: ["U111", "U222"]}
+        hooks:
+          ci_failed:
+            - command: "..."
+              timeout_seconds: 60
+        schedules:
+          daily_nudge: {cron: "0 9 * * 1-5", command: "..."}
         self_reviewed_at: 2026-12-11T10:00:00Z   # optional
         team_asked_at: 2026-12-11T11:00:00Z      # optional
         snoozed_until: 2026-12-13T09:00:00Z      # optional
@@ -174,11 +199,20 @@ features:
 - Feature identity is its name (renaming a feature = hand-edit or future command; no rename command in v1, YAML is the escape hatch). **Name uniqueness includes archived features**: `feature create` with an archived feature's name is rejected (exit 2, hint: unarchive it) — silently resurrecting or shadowing an archived feature would corrupt the identity model.
 - `stack` values within a feature+repo are always contiguous `1..N` after any mutation (add appends `max+1`; untrack/move renumbers).
 - Duplicate URL anywhere in tracking is an error at load/add time (a PR lives in exactly one feature).
-- **`pr move-feature` semantics:** the whole PR entry moves — `self_reviewed_at`, `team_asked_at`, `snoozed_until` and any per-PR reminder override are preserved (they describe the PR, not the feature). In the destination it is appended at `max+1` for its feature+repo; the source feature+repo renumbers contiguously. Its `state.yaml` snapshot/fired-keys carry over unchanged (keyed by URL, §5).
+- **`pr move-feature` semantics:** the whole PR entry moves — `self_reviewed_at`, `team_asked_at`, `snoozed_until`, any per-PR reminder override, and any v2 `vars:`/`hooks:`/`schedules:` blocks are preserved (the whole entry moves) (they describe the PR, not the feature). In the destination it is appended at `max+1` for its feature+repo; the source feature+repo renumbers contiguously. Its `state.yaml` snapshot/fired-keys carry over unchanged (keyed by URL, §5).
 - **Full-key completion on every save:** every entry the tool writes carries every v1 key — Active fields as real nodes, optional fields commented out when unset — so the owner never has to remember key names. This also covers hand-added entries and hand-deleted keys: the next tracking save restores missing keys (defaults for Active-with-default fields, commented template lines for optional fields, contiguous stack renumber). Keys with no default and no value (`name`, `url`) cannot be invented: a save that finds them missing fails precisely and writes nothing — for every tracking write, including unrelated ones, until the hand edit is fixed. Entries the current operation did not touch are completed too (keys added active-or-commented, pairs in spec order, stacks renumbered contiguous); non-template owner comments and values are preserved. Driven by one registry (`TrackingField` specs in `internal/store/schema.go`): entry constructors, the unknown-key schema, and the completer all derive from it, so adding a future key is one registry entry and the template rule cannot drift. Read-only commands and the daemon never rewrite the file; completion happens on the next CLI/TUI tracking write.
-- **Dynamic blocks `vars:` / `hooks:` / `schedules:` (stage a, SPEC-HOOKS-V2 §2.2–§2.3):** feature and PR entries may carry these opaque dynamic-map blocks (order: after `archived`/`stack`, before `reminder`/`prs`). The completer never recurses into, reorders, or strips comments inside them; absent renders one commented template line, an empty block deletes the key, duplicate literal keys inside fail the save. `schedules:` shape lands in stage (d); it decodes tolerantly until then (§8.6).
+- **Dynamic blocks `vars:` / `hooks:` / `schedules:` (v2, normative text promoted from SPEC-HOOKS-V2 §2.2–§2.3):** feature and PR entries may carry these opaque dynamic-map blocks (registry order: feature `name, archived, vars, hooks, schedules, reminder, prs`; PR `url, stack, vars, hooks, schedules, self_reviewed_at, team_asked_at, snoozed_until, reminder`). Per-scope allowed entry keys (validation is per scope, not one lumped set; unknown key in a scope's entry = validation error at that scope's bar, §8.6):
 
-### 4.3 `state.yaml` schema (v1, daemon-owned exclusively)
+| Scope | `hooks:` entry keys | `schedules:` entry keys |
+|---|---|---|
+| global | `command`, `timeout_seconds` | — (no global schedules v1) |
+| feature | `command`, `timeout_seconds`, `mode` | `cron`, `timezone`, `mode`, `command`, `timeout_seconds`, `expiry` |
+| PR | `command`, `timeout_seconds` | `cron`, `timezone`, `command`, `timeout_seconds`, `expiry` |
+
+  `vars:` rules: key charset `[A-Za-z0-9_-]+`; normalized env name (`upper`, `-`→`_`) must be **unique within the effective set for each scope** (checked at validate + `set-var` time; `a-b` and `a_b` collide → reject). Duplicate literal keys at one level = error (below). Size cap: rendered var value ≤128 KiB, total `PR_MANAGER_VAR_*` ≤256 KiB (validate error beyond).
+  Registry/completer: `TrackingField` gains a **dynamic-map kind** for `vars`, `hooks`, `schedules` — schema `AllowAnyKeys` with per-scope elem validation (§2.2 table above), not fixed fields. The completer treats them as **opaque subtrees** — never recurse, reorder, strip comments, or delete pairs inside. Only: (a) commented template lines when the whole field is absent, (b) duplicate literal key check inside `vars:`, schedule names, **and hook event keys**, (c) empty block (`vars: {}`, `hooks: {}`, `schedules: {}`) → delete key, template returns (same rule as empty `reminder:` today). Consequence stated: a duplicate key inside these blocks fails **every** tracking save until hand-fixed (same class as missing `url`). Literal commented templates (absent field): `# vars:  # optional: custom variables passed to hook actions (PR > feature > global)`, `# hooks:  # optional: per-entry shell commands per event (run after global+feature scopes)`, `# schedules:  # optional: cron jobs owned by this entry (see SPEC-HOOKS-V2 §6)`. Constructors emit Active fields only; the completer adds these Commented templates on save.
+
+### 4.3 `state.yaml` schema (v1 additive in v2, daemon-owned exclusively)
 
 ```yaml
 state_version: 1
@@ -187,13 +221,28 @@ poll_error: ""                            # last poll error, "" if healthy
 prs:
   "https://github.com/delightiq/diq-backend/pull/7002":
     snapshot: {…GitHub fields, §5…}
+    baseline: false                       # first-ever snapshot already MERGED/CLOSED (§5)
+    archived: false                       # stamped every poll (D19): feature archived in that poll's tracking; prior true→now false = unarchive reseed
     waiting_since: 2026-12-10T09:00:00Z   # reminder clock origin, §7.3 lifecycle
     last_reminded_at: 2026-12-12T09:00:00Z
+    last_poll_at: 2026-12-12T09:00:00Z    # last poll that successfully fetched this PR (reviewer_removed, §7.2)
     unresolved_epoch: 0                   # increments whenever unresolved count decreases (§7.2)
     cr_reviewers: ["alice"]               # reviewers recorded as CHANGES_REQUESTED while reviewDecision was CR; removed on their APPROVED (§5)
-    fired:                                  # dedup keys, event -> key (§7.2)
+    event_values:                         # v2 D17 two-value dedup (replaces v1 fired strings; both seed on first v2 poll)
+      ci_failed: {observed: "head1:ci", fired: "head1:ci"}
+      # …one entry per D17 dimension (27; reminder_due excluded, keeps last_reminded_at)…
+    schedules:                            # v2 per-schedule slot state, keyed by schedule name
+      daily_nudge: {last_fired_slot: 2026-12-11T09:00:00Z, cron: "0 9 * * 1-5", timezone: ""}
+    fired:                                  # LEGACY v1 dedup keys, event -> key (§7.2 v1): ignored by v2 detection, kept for decode compat only
       review_approved: "ankushchavan1:2026-12-11T10:22Z"
+features:                                 # v2 per-feature state, keyed by feature name
+  "Entity resolution":
+    aggregates: {all_ci_passed: false}    # feature-event bool per event (§7.2); absent entry = seed silently (D15)
+    schedules:
+      morning_digest: {last_fired_slot: 2026-12-11T09:00:00Z, cron: "0 9 * * 1-5", timezone: Asia/Kolkata}
 ```
+
+- **v2 additions (additive within schema v1; `StateSchema` entries required for every key above):** per-PR `event_values` stores two strings per D17 dimension, `{observed, fired}` (presence is map-key presence — `""` is a legit value; migration: absent on upgrade = seed both to current on first v2 poll, D15; v1 `fired` strings are **not** converted and are ignored). For `self_reviewed`/`team_asked`/`status_changed`, `EventValues.observed` **is** the persisted last-seen value (flag timestamp / previous derived status) — there are no separate last-seen fields. `reminder_due` is excluded from D17 (§7.2) and keeps `last_reminded_at`. Per-PR `last_poll_at` advances only on successful fetch of that PR (global `generated_at` does not advance on partial polls). Per-feature `{aggregates: {event: bool}}` is **GC'd each poll** to names present in tracking (rename orphans collected; renamed feature re-seeds); accepted limitation: feature deleted+recreated with same name (or PR untrack+retrack) *within one poll interval* keeps old state (GC runs at poll; daemon is sole state writer) — same class as §5 PR GC. Archived features: state retained, not fetched (D19); the per-PR `archived` stamp is set every poll, and unarchive reseeds (stored aggregate bools cleared on the unarchive-detecting poll before re-seed; schedule slots re-baseline, §8.7). Per entry+schedule `{last_fired_slot, cron, timezone}` (no evaluated-at watermark, §8.7) is GC'd with PR untrack / feature delete / schedule removal (absent schedule name → dropped). Old binary reading new state ignores additions. Single atomic write per poll unchanged; the poll-time snapshot (§8.6) is built from the same tracking/config decode that produced the events.
 
 `ui.yaml` (TUI-owned, separate file): `collapsed: [{feature: "Entity resolution", repo: null}, {feature: "Entity resolution", repo: "delightiq/diq-backend"}]` — **structured entries, never `"feature/repo"` path strings**, because feature names may contain `/`.
 
@@ -206,9 +255,10 @@ prs:
 - Merged/closed PRs are **not** re-fetched every poll. Fetch rule per tracked PR: fetch if it has **no snapshot yet** or its snapshot `state == OPEN`. The poll on which GitHub reports it merged/closed records the terminal snapshot, fires the terminal event, and stops fetching it. **Baseline rule:** a PR whose *first-ever* snapshot (no prior snapshot existed) is already MERGED/CLOSED records a silent baseline — no `pr_merged`/`pr_closed` event (the owner pasted a finished PR; nothing "happened"). Re-adding a merged PR URL is allowed; it renders as merged and is not polled.
 - **Garbage collection:** each poll, the daemon prunes `state.yaml` PR entries whose URLs are no longer in `tracking.yaml`. Untrack-then-retrack therefore starts with a clean snapshot, `waiting_since`, and fired-keys (first snapshot after re-track follows the baseline rule above if terminal; if still open, events fire normally from the new baseline).
 - Fields per PR: `number, title, url, state, isDraft, mergeable, reviewDecision, headRefOid, baseRefName, baseRefOid` (a **direct scalar field on PullRequest**, like `headRefOid` — there is no `baseRef { oid }` sub-selection to write; `baseRef` is a Ref whose oid lives under `target`), `headRefName, updatedAt, additions, deletions, changedFiles`, plus connections:
-  - `statusCheckRollup.contexts` — a paginated connection of a **union**: `CheckRun {name, status, conclusion, completedAt}` or legacy `StatusContext {context, state, createdAt}`. Normalise both into internal checks `{name, category, completedAt}` per the mapping below; a StatusContext's `createdAt` maps into the internal `completedAt` (it has no `completedAt` of its own — §7.2 `ci_passed` dedup needs the mapped value). A null `statusCheckRollup` (0-check commits) normalises to an **empty check list**, never an error.
-  - `latestReviews` (connection) `{author {login} (nullable — deleted users have null author; bots appear as normal logins), state, submittedAt, commitOid}`
+  - `statusCheckRollup.contexts` — a paginated connection of a **union**: `CheckRun {name, status, conclusion, completedAt, startedAt}` (`startedAt` added in v2, B3 — needed for a sane `ci_pending` value, §7.2) or legacy `StatusContext {context, state, createdAt}` (no `startedAt`; internal value stays zero). Normalise both into internal checks `{name, category, completedAt, startedAt}` per the mapping below; a StatusContext's `createdAt` maps into the internal `completedAt` (it has no `completedAt` of its own — §7.2 `ci_passed` dedup needs the mapped value). A null `statusCheckRollup` (0-check commits) normalises to an **empty check list**, never an error.
+  - `latestReviews` (connection) `{author {login, __typename} (nullable — deleted users have null author; bots appear as normal logins; `__typename` lands in the snapshot as `authorKind`, v2 B3), state, submittedAt, commitOid}`
   - `reviewRequests` (connection) `{requestedReviewer}` — a **union of User `{login}` or Team `{slug}`**; both kinds are preserved distinctly (needed by §11 re-request).
+  - **Reviewer identity + latest-review tie-break (v2, §7.2):** identity = `kind:lower(login|slug)` (kind/login/slug lowercased; `authorKind` + login from `latestReviews`, request kind from the union), sets sorted by identity string. Latest-review selection and `{{reviewer}}` derivation order by `submittedAt` **descending**, then identity **ascending**; missing/zero `submittedAt` sorts **last**; if still tied, state order `APPROVED < CHANGES_REQUESTED < COMMENTED < DISMISSED < PENDING` (earlier wins). One helper feeds reviewer selection and `{{reviewer}}`. Zero `startedAt`/`authorKind` marshal omitted (pre-v2 snapshots decode cleanly).
   - `reviewThreads` (connection) `{isResolved}` — only the count of unresolved is retained.
 - **Pagination:** every connection above is fetched with `first: 100` and followed via `pageInfo {hasNextPage, endCursor}` until exhausted (hard cap 100 pages per connection per PR per poll — exceeding it records a `poll_error` warning, never a silent truncation). This applies to the rollup contexts as well; >100 checks on one commit must not read as "all green".
 - Parse/derivation rules (all in `engine`, unit-tested). CI is categorised per check first:
@@ -229,7 +279,7 @@ prs:
 - Signal handling: `SIGTERM`/`SIGINT` — finish current poll write atomically, exit 0. `SIGUSR1` — trigger an immediate poll now (queued if a poll is already running; never concurrent with itself). The triggering writer does **not** wait: the poll is asynchronous, so a script doing `pr-manager pr approve … && pr-manager pr show` may still read pre-poll state — callers needing freshness must poll `pr show` until `generated_at` advances past their write (timeout caller-side). CLI/TUI GitHub writes send `SIGUSR1` best-effort (§3).
 - `pr-manager daemon install` — writes `~/Library/LaunchAgents/com.pr-manager.daemon.plist` (`RunAtLoad`, `KeepAlive`, logs to `~/.config/pr-manager/daemon.log`), loads it via `launchctl bootstrap`. Idempotent; reinstall replaces. **PATH:** launchd agents inherit a minimal `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`) in which `gh`, `terminal-notifier`, and `orca` (typically under `/opt/homebrew/bin` or `/usr/local/bin`) **do not exist** — a daemon installed naively polls nothing forever. `install` therefore captures the *installing shell's* `PATH`, appends the standard fallbacks (`/opt/homebrew/bin`, `/usr/local/bin`) deduplicated, and writes the result as the plist's `EnvironmentVariables.PATH`. An explicit `environment: {PATH: "…"}` block in `config.yaml` overrides the captured value verbatim.
 - `pr-manager daemon uninstall` — unloads and removes the plist.
-- `pr-manager daemon status` — launchd loaded?, PID (from `daemon.pid`), plist `PATH`, last poll time, last error, consecutive failures, next poll in. `--json` supported.
+- `pr-manager daemon status` — launchd loaded?, PID (from `daemon.pid`), plist `PATH`, last poll time, last error, consecutive failures, next poll in, and (v2) `next_schedule`: the soonest upcoming schedule slot across all entries (`{name, scope, feature, pr_url, next_due}`; **absent** when no schedule can fire). `--json` supported.
 - `pr-manager daemon restart` — `launchctl kickstart -k`.
 - **Log rotation:** at startup, if `daemon.log` exceeds 10 MB it is renamed to `daemon.log.1` (older generations shifted/deleted, max 3 kept) before opening the new one. launchd itself never rotates; startup-time rotation bounds growth without in-flight file surgery.
 - `pr-manager doctor` (§10.2) verifies the **launchd environment**, not just the interactive shell: it reads the installed plist's `EnvironmentVariables.PATH` and checks that the directory containing the `gh` resolved from the *current* shell's PATH is present in it; absence is a doctor failure naming the fix (`pr-manager daemon install` again).
@@ -259,25 +309,94 @@ The `ready_to_merge` **event** (§7.2) fires on transition into status 8. An app
 
 Badges independent of primary status (shown alongside): unresolved-thread count (>0), `blocked-by-stack #<lowest blocking PR number>`, `snoozed until <time>`, `self-reviewed`, `team-asked <age>`, `waiting <age>`.
 
-### 7.2 Events (daemon-detected transitions only)
+### 7.2 Events (daemon-detected transitions only) — v2 catalog
 
-An event fires when the freshly polled snapshot differs from stored snapshot in the event's dimension **and** its dedup key (§ below) differs from `state.yaml`'s stored key for that PR+event. After firing (success or failure of commands), the key is updated — a failed hook is logged, *not* retried on the next poll (no silent double-send; owner can re-run via `hooks test --execute`).
+**Dedup is D17 two-value for every dimension event** (promoted from SPEC-HOOKS-V2 D15–D17/D25): per PR per event, state stores `observed` (dimension value last poll) and `fired` (dimension value at last fire) in `event_values` (§4.3). Each poll: compute `cur`; **fire iff condition(`observed`→`cur`) holds AND `cur` ≠ `fired`**. Post-poll update, in order: (1) if fired, `fired = cur`; (2) if condition does **not** hold this poll (qualifying state exited, incl. silent-on-loss for gain-only set events), `fired = cur` silently; (3) `observed = cur` **every poll**. The reset in (2) is what makes oscillation refire (draft→ready→draft same head, conflict→clear→conflict, blocker A→B, pending on new head). **Seed-silently (D15):** when no stored value exists (new PR, upgrade day), both fields seed to current and nothing fires — for **all** events incl. the existing 11 (a newly tracked already-CI-failing PR does not fire `ci_failed` until a later transition into failed). `pr_added` is the only first-poll event. Accepted loss: a transition landing between the last v1 poll and first v2 poll is seeded away — one legitimate fire per affected event, one time. Migration from v1 `fired` strings: ignored, both fields seed on first v2 poll. **`reminder_due` is excluded from D17**: time-based, no dimension value, keeps its `last_reminded_at` throttle (§7.3). After firing (success or failure), state advances that poll — a failed hook is logged, *not* retried next poll (no silent double-send; owner can re-run via `hooks test --execute`).
 
-| Event | Fires when | Dedup key material |
+**Coalescing (D16):** multi-actor events coalesce per poll — one event per PR; context carries the reviewer *set*; dedup by sorted set. Two comments by one author between polls = one event (documented loss). **Endpoint invisibility (all review events):** `latestReviews` is latest-per-author, so approve→comment→approve within one poll interval is invisible — documented for every review event, not just `reviewer_removed`. **Terminal poll (D25):** a poll where a PR merges/closes fires changed dimension events (draft/CI/review/title…) alongside the terminal event; OPEN-guarded events (`new_commits`, `ready_for_review`, `became_stack_blocked`) do not fire on a terminal poll. Baseline rule (§5) still suppresses terminal events for a first-ever MERGED/CLOSED snapshot.
+
+The catalog is **27 D17 PR dimensions + `reminder_due` = 28 PR events, plus 9 feature events** (below). `schedule_due` is a schedule pseudo-event (§8.7), not bindable to any hook.
+
+**Existing PR events (conditions unchanged from v1; dedup key material now feeds the D17 `cur` value):**
+
+| Event | Fires when (condition `observed`→`cur`) | `cur` value material |
 |---|---|---|
-| `review_approved` | reviewDecision transitions to APPROVED | approving reviewer(s) + latest approval `submittedAt` |
-| `review_changes_requested` | a reviewer whose latest review becomes CHANGES_REQUESTED | reviewer + that review's `submittedAt` + `commitOid` |
-| `new_unresolved_comment` | unresolved-thread count increases vs. previous snapshot | headOid + count + `unresolved_epoch`; the epoch increments every poll where count *decreases* (§4.3), so 1→2→1→2 on one head fires again instead of colliding with the first `oid:2` |
-| `ci_passed` | CI category transitions into **actual green** (≥1 check, all green) from any non-green category — pending, failed (a re-run of a flaky job on the same headOid fires), or none (checks appear already-passing). CI-**none** itself never fires this (§5) | headOid + latest check `completedAt` (StatusContext `createdAt` mapped in, §5; a rerun has a new completion time, so failed→green→failed→green refires) |
-| `ci_failed` | failing-check **set gains a new member** vs. previous poll on this head, or transitions non-failed→failed | headOid + sorted failing check names (with the gain-condition, `A` then `A+B` both fire; the key alone would have suppressed the second) |
+| `review_approved` | latest reviews gain an approver vs `observed` | approving reviewer(s) + latest approval `submittedAt` |
+| `review_changes_requested` | a reviewer whose latest review becomes CHANGES_REQUESTED (gains member) | reviewer + that review's `submittedAt` + `commitOid` |
+| `new_unresolved_comment` | unresolved-thread count increases vs `observed` | headOid + count + `unresolved_epoch`; the epoch increments every poll where count *decreases* (§4.3), so 1→2→1→2 on one head fires again instead of colliding with the first `oid:2` |
+| `ci_passed` | CI category transitions into **actual green** (≥1 check, all green) from any non-green — pending, failed (a re-run of a flaky job on the same headOid fires), or none. CI-**none** itself never fires (§5) | headOid + latest check `completedAt` (StatusContext `createdAt` mapped in, §5) |
+| `ci_failed` | failing-check **set gains a new member** vs `observed` on this head, or transitions non-failed→failed | headOid + sorted failing check names (with the gain-condition, `A` then `A+B` both fire) |
 | `pr_conflicted` | mergeable becomes CONFLICTING | headOid + baseRefOid (main advancing changes baseRefOid, so conflict→clear→conflict again refires) |
 | `pr_merged` | state becomes MERGED (terminal) | terminal, fires once ever per tracking entry |
 | `pr_closed` | state becomes CLOSED unmerged (terminal) | terminal, fires once |
-| `ready_to_merge` | Ready condition (§7.1) becomes true | headOid |
-| `stack_unblocked` | PR was stack-blocked last poll, is not now (lower PR merged, closed, or untracked), while still open | headOid + blocking-PR number removed |
-| `reminder_due` | §7.3 | n/a — throttled by `last_reminded_at` |
+| `ready_to_merge` | Ready condition (§7.1 row 8) becomes true | headOid |
+| `stack_unblocked` | was stack-blocked in `observed`, is not now (lower PR merged, closed, or untracked), while still open | headOid + blocking-PR number removed |
+| `reminder_due` | §7.3 | n/a — throttled by `last_reminded_at` (excluded from D17) |
 
-Ordering within one poll: process PRs in tracking order; for each, evaluate in table order; `stack_unblocked`/`ready_to_merge` are evaluated **after** all PR snapshots and stack positions are recomputed for that poll. Hook failures never block other events in the same poll.
+**New PR events (SPEC-HOOKS-V2 §5.2, verbatim conditions/values):**
+
+
+All fire under D15 (absent stored values seed) + D16 (coalesce) + D17 (two stored values per
+event, `observed` + `fired`; fire = condition(`observed`→`cur`) ∧ `cur` ≠ `fired`; silent reset of `fired` when condition exits).
+Identity normalization (all reviewer sets): identity = `kind + ":" + login-or-slug`, kind/login/slug
+lowercased (GitHub logins are case-insensitive; API returns canonical case). Sets are sorted by identity string.
+Latest-review selection and `{{reviewer}}` derivation tie-break (deterministic): order by
+`submittedAt` **descending**, then identity **ascending**; missing/zero `submittedAt` sorts **last**
+(pending reviews have zero time and never outrank a submitted review); if still tied, state order
+`APPROVED < CHANGES_REQUESTED < COMMENTED < DISMISSED < PENDING` (earlier wins). Same order feeds
+feature fan-out `{{reviewer}}` (§7.2 feature events) and review-event actor selection.
+Endpoint invisibility (all review events): `latestReviews` is latest-per-author, so
+approve→comment→approve within one poll interval is invisible — documented for every review event, not just `reviewer_removed`.
+Reviewer identity = `kind:login-or-slug` (User `alice` ≠ Team `alice`).
+
+| Event | Fires when (snapshot-diff terms) | Value stored |
+|---|---|---|
+| `pr_added` | `Previous == nil && !baseline` and snapshot OPEN (exempt from D15 seeding — this *is* the seed event; on upgrade `Previous` exists for all tracked PRs, so it does not fire) | URL (once per entry) |
+| `draft_entered` | `isDraft` false→true | bool |
+| `ready_for_review` | `isDraft` true→false | bool |
+| `new_commits` | `headOid` changes while OPEN | headOid |
+| `review_commented` | set of (reviewer, submittedAt) with latest state COMMENTED gains a member (member leaving set = silent update, D17) | sorted set |
+| `review_dismissed` | reviewer previously in approving/CR set now absent from latestReviews or DISMISSED (GitHub may drop the review entirely — absence is the signal); value includes submittedAt so approve→dismiss→approve-same-reviewer refires correctly | (reviewer, submittedAt) set |
+| `reviewer_requested` | identity in `reviewRequests` absent last poll | identity set |
+| `reviewer_removed` | identity present last poll, absent now, **and** no review by that login with submittedAt after this PR's stored `last_poll_at` (per-PR, §4.3 — global `generated_at` does not advance on partial polls); request→review→remove between polls is indistinguishable (documented invisibility window; request+remove within one poll interval is invisible); team-request limitation: suppression compares the team slug to review author logins and therefore never suppresses for team requests (the snapshot has no team membership) | identity set |
+| `threads_resolved` | unresolved count >0→0 | count |
+| `conflict_resolved` | `mergeable` CONFLICTING→MERGEABLE (not UNKNOWN) | mergeable |
+| `became_stack_blocked` | stack-blocked false→true (tracking-caused counts, D22) | blocker number |
+| `ci_pending` | CI category enters pending (from green/failed/none) | headOid + latest `startedAt` among pending checks, falling back to latest `completedAt` when no pending check carries a `startedAt` (StatusContexts, pre-B3 snapshots) |
+| `title_changed` | `title` differs | title |
+| `base_retargeted` | `baseRefName` differs | baseRefName |
+| `self_reviewed` / `team_asked` | flag timestamp differs from persisted last-seen — `EventValues.observed` IS that last-seen value (poll-detected; CLI never fires hooks directly) | timestamp |
+| `status_changed` | derived status differs from persisted previous status — `EventValues.observed` IS that previous status (D23) | status |
+
+Snapshot addition (shipped, B3): `Check.startedAt` (GraphQL `startedAt`, §5) — a StatusContext has no `startedAt` and leaves it zero, which is exactly the `ci_pending` fallback case in the table above. Query golden tests pin the field.
+
+Deferred by name (need new snapshot fields, not v1): thread *replies* (only root count kept —
+`received_comment` replies inside open threads fire nothing; needs per-thread
+comment-count/updatedAt), comment bodies/authors, per-check completion events, force-push
+detection, PR body edits, `pr_reopened` (D18).
+
+
+**Feature events (SPEC-HOOKS-V2 §5.3):**
+
+
+| Event | Set | True when |
+|---|---|---|
+| `all_ci_passed` | A | ≥1 A PR, all CI-green |
+| `all_approved` | A | ≥1 A PR, all `reviewDecision == APPROVED` |
+| `all_ready_to_merge` | A | ≥1 A PR, all ready (SPEC §7.1 row 8) |
+| `all_self_reviewed` | B | ≥1 B PR, all B have `self_reviewed_at` |
+| `all_team_asked` | B | ≥1 B PR, all B have `team_asked_at` |
+| `feature_completed` | tracked | ≥1 currently tracked PR and **every** tracked PR has `state == MERGED` (closed-unmerged blocks; no ever-tracked history stored). Renamed from draft `all_merged`, which misleadingly counted closed-unmerged as done. |
+| `any_ci_failed` / `any_changes_requested` / `any_conflict` | B | ≥1 B PR in that state |
+
+Rules: seed-silently when stored bool absent (D15); suppress feature
+detection for a poll in which **any tracked, non-terminal PR in the feature was not fetched
+this poll** (repo failure → mixed fresh/stale must not flip; universe A/B membership itself
+comes from snapshots, so a failed fetch has unknown draft state and must suppress by this
+wider rule); tracking-caused flips fire (D22); archived suppresses (D19).
+
+
+**Poll order (normative v2 replacement for the v1 ordering paragraph):** per PR in tracking order, PR events in this order — `pr_added`, terminal (`pr_merged`, `pr_closed`), `draft_entered`, `ready_for_review`, `new_commits`, `pr_conflicted`, `conflict_resolved`, `ci_failed`, `ci_pending`, `ci_passed`, `review_approved`, `review_changes_requested`, `review_commented`, `review_dismissed`, `reviewer_requested`, `reviewer_removed`, `new_unresolved_comment`, `threads_resolved`, `became_stack_blocked`, `stack_unblocked`, `ready_to_merge`, `title_changed`, `base_retargeted`, `self_reviewed`, `team_asked`, `reminder_due`, `status_changed` **last**. Then feature aggregates (in §7.2 feature-table order), then schedules (§8.7). This order is pinned by a sync test (`config.KnownEvents` == engine constants == this list). `ready_to_merge` is evaluated after all PR snapshots and stack positions are recomputed for that poll. Hook failures never block other events in the same poll. `reminder_due` ordering vs others unchanged in effect (snooze suppresses only it; schedules ignore snooze — §8.7). Tracking-caused flips fire anyway (D22: untrack the red PR → `all_ci_passed` fires; same for stack events caused by tracking edits). Deferred by name (need new snapshot fields, not v2): thread *replies* (only root count kept), comment bodies/authors, per-check completion events, force-push detection, PR body edits, `pr_reopened` (terminal PRs are never refetched, §5 — invisible by construction).
 
 ### 7.3 Reminder logic
 
@@ -314,6 +433,7 @@ hooks:
 ```
 
 - Shipped `config.yaml` (from `pr-manager config init`) contains **all hooks commented out** except examples in comments. Default behaviour with zero hooks configured: daemon still detects events, updates state, and logs `event-detected (no hooks configured)` lines — visible in `pr-manager hooks log`, so behaviour is never mysterious.
+- **v2 scopes:** this block is the **global** scope. Global `hooks:` may bind feature events (D21, §8.6) and, per D4, a global hook may use feature/PR vars (resolved from the event context at run time). Per-entry `hooks:` live in `tracking.yaml` (§4.2 allowed-keys table; PR entries bind PR events only, `schedule_due` binds nowhere).
 - Multiple commands per event run sequentially in list order. Each is independent: failure/timeout of one is logged and the next still runs.
 
 ### 8.2 Context: placeholders and environment
@@ -326,35 +446,263 @@ Placeholders (substituted in the command string **only as bare, unquoted tokens*
 
 Environment variables mirror placeholders: `PR_MANAGER_EVENT`, `PR_MANAGER_PR_URL`, `PR_MANAGER_PR_NUMBER`, `PR_MANAGER_TITLE`, `PR_MANAGER_REPO`, `PR_MANAGER_FEATURE`, `PR_MANAGER_REVIEWER`, `PR_MANAGER_REVIEWERS`, `PR_MANAGER_FAILING_CHECKS`, `PR_MANAGER_UNRESOLVED_COUNT`, `PR_MANAGER_WAITING_HOURS`, `PR_MANAGER_STATUS`, `PR_MANAGER_STACK_POSITION`, `PR_MANAGER_BLOCKED_BY`, plus `PR_MANAGER_CONFIG_DIR`.
 
+Additional v2 placeholders (additive; promoted from SPEC-HOOKS-V2 §7): `{{schedule_name}}` (empty outside schedules), `{{feature_pr_count}}` (all tracked PRs in feature), `{{feature_open_count}}` (`state == OPEN`, universe B), `{{feature_merged_count}}`, `{{prs}}` (comma-joined universe-A URLs, tracking order), `{{from_status}}`/`{{to_status}}` (`status_changed` only, else empty). Env mirrors added: `PR_MANAGER_SCHEDULE_NAME`, `PR_MANAGER_FEATURE_*_COUNT`, `PR_MANAGER_PRS`, `PR_MANAGER_FROM_STATUS`, `PR_MANAGER_TO_STATUS`, plus `PR_MANAGER_VAR_*`. `{{scope}}` has **no placeholder — env only** (`PR_MANAGER_SCOPE` = `global|feature|pr|keybinding|none`). Feature counts/`{{prs}}` are stamped unconditionally (PR-event contexts too).
+
+**Vars rendering (D13, §8.6):** var values render from their `yaml.Node` verbatim (preserves `007`, `1.0`, dates): scalar → node string value; sequence → comma-joined rendered elements (null element → empty element, producing consecutive commas; nested maps → compact JSON element); mapping → compact JSON with keys in **file order**; null → empty. A referenced var **unset in the resolved set skips that command run** (never renders empty — `rm -rf {{vars.repo_path}}/build` with unset var must never execute; set-but-empty `""`/`null` renders empty on purpose). See §8.6 for extraction/skip logging.
+
 Unknown placeholder in a command → config validation error at load (`pr-manager config validate`, and daemon refuses to start), never a silently-broken command at fire time.
 
 ### 8.3 Execution
 
 - Via `sh -c <rendered>` with the owner's full user privileges — **by design**: hooks are owner code, and `config.yaml` is therefore trusted code (same trust class as shell rc files). Stated plainly in `config init` output and §14.
 - Working directory: config dir. `stdin`: closed. Per-command timeout from hook or `hook_defaults` (default 30s); on timeout the process group is killed, logged as `timeout`.
+- **Poll-time snapshot (v2, §8.6):** the daemon executes the immutable run snapshot `PollOnce` resolved for that poll (scope, command, timeout, resolved vars, context) **without reloading config** — a mid-poll tracking/config edit cannot change what fires for already-spent events (at-most-once). The no-hooks synthesised record is written **only when no scope had commands** for that event+PR/feature, tagged `scope: none` (§8.6).
 - **No built-in confirmation for event hooks** — the owner configured them to fire unattended. Manual (keypress/CLI) actions that write to GitHub have their own safeguards (§12); hooks fired by `hooks test --execute` print the rendered command and require `--execute` (dry-run is the default).
 
 ### 8.4 `hooks test`
 
 `pr-manager hooks test <event> (--pr <PRREF> | --feature <name>) [--repo <owner/repo>] [--scope global|feature|pr|all] [--execute]` — `--pr` builds context from the PR's current snapshot (or, if never polled, an explicitly degraded context with empty GitHub fields listed in output; vars G+F+P, global+feature+pr scopes) and renders every command for the event; `--feature` is the pure feature context (no PR, PR placeholders empty, vars G+F) and is required for feature events; `--pr` and `--feature` together exit 2; `--scope` (default `all`) limits the run to one scope. Without `--execute`: prints only, runs nothing, exit 0. With `--execute`: runs them exactly as the daemon would (logged to `actions.log` with `via: hooks-test`).
 
+**Schedule form (v2/D5):** `pr-manager hooks test schedule <name> (--pr <PRREF> | --feature <name>) [--repo <owner/repo>] [--execute] [--json]` — the literal first positional `schedule` is special-cased **before** the known-event gate (exit 2 otherwise; there is no `--schedule` flag form). It renders/runs that schedule's own command with `{{event}}`/`PR_MANAGER_EVENT` = `schedule_due` and `{{schedule_name}}` set; per-command JSON gains `scope` and `schedule`. `--scope` is **rejected** with the schedule form (a schedule carries its own scope). `--pr`+`--feature` together = exit 2; neither = exit 2. Missing schedule name = exit 2 listing that entry's schedule names. Feature `per_pr` schedules fan out over universe-A PRs as of evaluation (§8.7). Unset-var schedules skip+log exactly like hooks (D13) and never execute with `--execute` (warned in output). Degraded context (never-polled PR) renders with empty GitHub fields listed (§8.6).
+
 ### 8.5 Action log
 
 Append-only JSONL, one object per command execution:
-`{ts, event, pr_url, rendered_command, exit_code, timed_out, duration_ms, stdout_tail, stderr_tail, via}` — tails capped at 4 KiB each. `pr-manager hooks log [--pr <PRREF>] [--tail N] [--json]` reads it **by reverse-chunked scanning from EOF** (last N matching lines without loading the whole file; no `grep`-subprocess dependency). The log is the audit trail for "what did my automation do at 3am".
-- **Rotation:** when `actions.log` exceeds 10 MB at append time, it is renamed to `actions.log.1` (shifting `.1→.2→.3`, oldest deleted) and a fresh file started. `hooks log` reads the live file only (rotated files are an owner `cat` away, deliberately out of the command surface).
+`{ts, event, pr_url, rendered_command, exit_code, timed_out, duration_ms, stdout_tail, stderr_tail, via, scope, feature, schedule}` (v2 additions: `scope` `global|feature|pr|none|keybinding` — missing `scope` in old lines reads as `global`; `feature`; `schedule` on schedule runs) — tails capped at 4 KiB each. Two non-run records share the file: `outcome: skipped_unset_var` (D13: `{var: <first missing key>, command: <unrendered template>, scope, event, feature/pr identity}`, no rendered command) and the one-per-schedule-per-poll dropped-slots summary (§8.7, D27). `pr-manager hooks log [--pr <PRREF>] [--tail N] [--json]` reads it **by reverse-chunked scanning from EOF** (last N matching lines without loading the whole file; no `grep`-subprocess dependency). The log is the audit trail for "what did my automation do at 3am".
+- **Rotation:** when `actions.log` exceeds 10 MB at append time, it is renamed to `actions.log.1` (shifting `.1→.2→.3`, oldest deleted) and a fresh file started. `hooks log` reads the live file only (rotated files are an owner `cat` away, deliberately out of the command surface). `hooks log --pr` excludes `scope=none` feature-event records (`pr_url` empty by construction); `--scope`/`--feature` filters added in v2 (missing scope = global).
 - **Locking:** every append **and** rotation is guarded by `actions.log.lock` using the §4 pattern (`O_EXCL`, recorded PID, broken only on dead PID). This covers daemon appends and `pr-manager hooks test --execute` appends alike — a manual test run can never race a daemon rotation mid-rename.
 
-### 8.6 Per-entry hooks, vars, and schedules (stage a summary)
+### 8.6 Per-entry hooks, vars, snapshot, and validation (v2 normative)
 
-Stage (a) only — full v2 normative text is `SPEC-HOOKS-V2.md` (stages b–d pending; this section is not a v2 promotion). Summary:
+Promoted from SPEC-HOOKS-V2 §3/§4/§7. Stage (a) summary text is superseded by this section.
 
-- **Scopes:** a hook for an event runs global (`config.yaml hooks:`) → feature (`hooks:` on the feature entry) → PR (`hooks:` on the PR entry), in that order. Feature-entry hooks carry `mode: per_pr` (default, stored without a field) or `mode: feature` (once per feature per poll, triggered by the first matching PR event; feature events always run once per feature (stage c; not yet fired in stage a)). PR entries bind PR events only; `schedule_due` binds nowhere until stage (d).
-- **Snapshot:** each poll resolves an immutable ordered snapshot of runs (scope, command, timeout, resolved vars) before executing any of them; the daemon executes the snapshot without reloading config, so a mid-poll tracking edit cannot change commands already resolved for that poll (at-most-once semantics, SPEC-HOOKS-V2 §4).
-- **Vars:** `vars:` blocks at global (`config.yaml`), feature, and PR level; nearer scope wins (G+F+P in PR context, G+F in feature context). Commands reference them as bare `{{vars.<key>}}` or `$PR_MANAGER_VAR_<KEY>` (expandable context only, §7 of SPEC-HOOKS-V2).
-- **Unset-var skip:** a run referencing a var defined in no scope is **skipped, never executed**, logged `outcome: skipped_unset_var`; siblings still run. A var set to `""`/`null` counts as set and renders empty. Keybindings get the same skip plus a transient TUI `unset var: <key>` notice.
+**Scopes, precedence, run order (§3 of the design record):**
 
----
+
+One PR event in a poll runs, in order, each independent (failure never blocks next):
+
+| Run | Context | Vars (resolved from event context, D4) |
+|---|---|---|
+| global | PR context | G+F+P (this event's feature+PR) |
+| feature `per_pr` | PR context (this PR) | G+F+P |
+| feature `mode: feature` | feature context, **PR placeholders empty** | G+F |
+| PR | PR context | G+F+P |
+
+Vars differ by **context kind**, not scope: any PR-context run sees the merged G+F+P of its
+PR; any feature-context run sees G+F. A global hook referencing a feature var therefore
+validates and runs without per-feature copies. Unset referenced var
+in the resolved set ⇒ skip run + log (D13), never empty render.
+
+- `mode: feature` on a PR event: fires **once per poll per (feature, event, hook entry)** —
+  key = feature name + event name + ordinal of the command in that entry's list for the event
+  (two distinct commands both fire once each; other PR events same poll do not re-fire the
+  same entry). Triggered by the first matching PR event in **tracking order**.
+  Context carries no single PR identity (fixes review M8 hybrid).
+- Feature events: global run (feature context; global hooks carry no `mode:` key — allowed
+  keys §4.2 — so global feature-event runs are **always** once-per-feature) + feature-entry
+  runs **always once-per-feature, feature context, G+F** — `per_pr` fan-out for feature
+  events is **cut from v1** (owner round 12); a `mode: per_pr` on a feature-event hook entry
+  is rejected at validate/add-hook. (`per_pr` remains for feature hooks bound to *PR* events
+  and for feature *schedules*.) PR-scope binding of feature events is rejected at `add-hook`
+  (§10.2 matrix) and never runs.
+- Schedules: the schedule's own `command` is the only run (plus global feature-event hooks
+  do **not** apply — `schedule_due` is not bindable, D21).
+- Keybindings: PR row = PR run vars/context; feature/repo row = G+F of that row's feature, feature context (D26).
+- `pr list-vars` shows effective vars **per scope column** (G / G+F / G+F+P), not one merge.
+
+Poll order (normative; replaces the v1 §7.2 ordering paragraph): per PR in tracking order, PR events
+in this order — `pr_added`, terminal (`pr_merged`, `pr_closed`), `draft_entered`,
+`ready_for_review`, `new_commits`, `pr_conflicted`, `conflict_resolved`, `ci_failed`,
+`ci_pending`, `ci_passed`, `review_approved`, `review_changes_requested`, `review_commented`,
+`review_dismissed`, `reviewer_requested`, `reviewer_removed`, `new_unresolved_comment`,
+`threads_resolved`, `became_stack_blocked`, `stack_unblocked`, `ready_to_merge`,
+`title_changed`, `base_retargeted`, `self_reviewed`, `team_asked`, `reminder_due`,
+`status_changed` **last**. Then feature aggregates, then schedules. Terminal polls fire
+dimension events whose conditions naturally hold (D25); OPEN-guarded events (`new_commits`,
+`ready_for_review`, `became_stack_blocked`) do not fire on a terminal poll.
+`reminder_due` ordering vs others unchanged in effect
+(snooze suppresses only it; schedules ignore snooze — D14/§8.7).
+
+
+**Hook snapshot at poll time (§4):**
+
+
+`PollOnce` resolves, **at poll start**, for every event it returns: the immutable ordered
+list of runs (scope, command, timeout) + merged vars. Runner executes exactly that snapshot.
+Plumbing (normative, as implemented): (a) a **tolerant decode** of
+tracking hooks/schedules/vars from the node tree with explicit units — **decode unit = one
+var key/value pair, one hook command entry (per event key), or one schedule entry (per
+schedule name)**. Bad cron in schedule `daily_nudge` skips only that schedule; a malformed
+`hooks:` block (wrong type) skips only that entry's hooks; sibling schedules/hooks/vars on
+the same entry decode and run normally. Cron-string validation is owned by the scheduler
+(§8.7), which skips+logs bad-cron schedules per §8.6 validation — a bad cron *string* therefore
+decodes at this layer and is only rejected when the scheduler evaluates it.
+Structural errors outside these blocks (YAML parse
+failure, `features` not a list, PR entry not a mapping, missing `url`) abort the poll wholesale. Each skipped unit logs **one `daemon.log` line** naming entry (feature/PR URL),
+block, item name/event, and reason; no `actions.log` record (nothing ran); skipped units are
+also surfaced by `config validate` (§8.6 bar). **One exception — silent by design:** invalid-var drops in **feature context** (`resolveFeature` for feature events, `resolveScheduleFeature` for feature-mode schedules) record **no** `SkippedUnit` and no `daemon.log` line. This is the dedupe contract: exactly one drop record per bad var per poll, recorded in PR context (a feature-context record would duplicate it with `PRURL ""`); if a feature event/schedule is the only event for that feature this poll, the bad var drops with no record at all — acceptable because the runner's unset-var skip still logs the execution-time skip in `actions.log` (`outcome: skipped_unset_var`, D13). PR-context var drops record normally. Vars decode from nodes verbatim, so a bad var
+*value* cannot fail decode — only bad key charset/collision/oversize (§4.2) drops that key. (b) the **scheduler runs inside
+`PollOnce`** — slots spent in the same single state write, runs returned in `Result`
+alongside events, snapshot-built from the same decode; (c) `runCycle` executes returned runs
+**without reloading config** (delay computation may still reload interval).
+A tracking/config edit mid-poll therefore cannot change what fires for already-spent events.
+Applies to schedules too (command from poll-time tracking). Run record (`actions.log`)
+carries `scope` (`global|feature|pr|none`), `feature`, `schedule` fields; missing `scope`
+in old lines reads as `global` (back-compat for `hooks log --scope`).
+
+No-hooks synthesised record: written **only when no scope had commands** for that
+event+PR/feature, tagged `scope: none` (fixes M13; never lies when a hook ran).
+Responsibility: the **runner** synthesises it when the snapshot run list for an event is
+empty (same spot as today's `RunEvent` no-hooks path); PollOnce does not emit runner records.
+
+Worst case (review L4): scopes multiply sequential hook time in the single-threaded daemon
+loop (e.g. 60s timeouts × commands × events delays next poll/schedules). Documented
+owner-beware; no per-poll budget in v1.
+
+
+**Vars, contexts, rendering, validation (§7, D13/D26):**
+
+
+New fixed placeholders (additive): `{{scope}}` is **env-only** (`PR_MANAGER_SCOPE`, no
+placeholder — picked per review L2). Placeholders: `{{schedule_name}}` (empty outside
+schedules), `{{feature_pr_count}}` (all tracked PRs in feature), `{{feature_open_count}}`
+(`state == OPEN`), `{{feature_merged_count}}`, `{{prs}}` (comma-joined universe-A URLs,
+tracking order), `{{from_status}}`/`{{to_status}}` (status_changed; else empty).
+Env mirrors added: `PR_MANAGER_SCOPE`, `PR_MANAGER_SCHEDULE_NAME`, `PR_MANAGER_FEATURE_*_COUNT`,
+`PR_MANAGER_PRS`, `PR_MANAGER_FROM_STATUS`, `PR_MANAGER_TO_STATUS`, plus `PR_MANAGER_VAR_*`.
+
+Vars rendering (from `yaml.Node`, verbatim — preserves `007`, `1.0`, dates; review M4):
+scalar → node string value; sequence → comma-joined rendered elements (null element → empty
+element, producing consecutive commas; nested maps → compact JSON element); mapping →
+compact JSON with keys in **file order** (deterministic); null → empty. Caps per §4.2.
+
+Scanner: scope-aware grammar — `{{vars.<key>}}` and `$PR_MANAGER_VAR_<KEY>` syntax/quote
+checks everywhere (both forms). **Unset referenced var ⇒ the command run is skipped and
+logged, never rendered empty (D13)** — this replaces the earlier render-empty rule: the
+runner extracts referenced var keys (placeholders anywhere bare; env refs only in
+expandable context — single-quoted `$PR_MANAGER_VAR_X` does not count, shell never expands
+it there), checks them against the run's resolved var set (§8.6 scopes), and on any miss skips that
+one command with an `actions.log` record `{outcome: skipped_unset_var, var: <first missing
+key>, command: <unrendered template>, scope, event, feature/pr identity}` (no rendered
+command exists). Other commands in the same run still execute. Global *config* commands
+additionally get a validate-time known-key check against G+all entry var keys present in
+tracking (a var defined nowhere = validate error; a var defined per-entry = runtime-resolved
+per D4, missing on this event = skip+log). Entry/keybinding commands: validate warns per
+entry vs its effective set + `hooks test` warning (both forms). The validator already
+computes per-entry effective sets for collision checks (§4.2).
+`Render` takes the per-run vars map and refuses (error, no execution) when a referenced var
+is absent — signature change ripples to keybindings + `hooks test` pre-render (budgeted).
+
+Heredocs (rejection rule, normative): placeholders and `PR_MANAGER_*` references **must not appear in heredoc bodies at all** — shell heredoc expansion ignores quoting, so a `{{placeholder}}` or `$PR_MANAGER_X` on a heredoc body line (bare, `<<EOF` / `<<-EOF` forms included) is **rejected at scan time** by `ScanCommand` (validation error naming the token, delimiter, and command), quoted delimiter (`<<'EOF'`) or not. `ReferencedVars` never extracts references from heredoc bodies, and the runner's `Render` re-gates on `ScanCommand` (error, no execution) — a hand-edited command that bypassed validation still cannot render a heredoc-body placeholder. Use env vars in a following command line instead; do not put placeholders in heredoc bodies.
+
+Secrets (D10, widened): validate warns on keys matching
+`token|password|secret|api_key|apikey|auth|session|webhook|bearer|credential|private` (substring,
+case-insensitive; false positives like `author`, `token_count` accepted — warn-only). §14 trust text (v2): **tracking.yaml is trusted-code-equivalent**
+(CLI can plant daemon-executed commands; rendered var values land in `actions.log`, daemon.log
+command dumps, `hooks test` stdout, `pr show` JSON).
+
+Validation bar table (one rule per cell — fixes review H8):
+
+| Error class | CLI write | `config validate` | daemon start | per-poll |
+|---|---|---|---|---|
+| bad cron/tz, unknown event, quoted placeholder, unknown fixed placeholder (in config/global) | reject | error exit 2 | refuse start | — |
+| same classes in tracking entries | reject | reported (exit 0 warn; `--strict` exit 2) | skip item + log | skip item |
+| bad var key / env collision / oversize var **in tracking entry** | reject at set time | reported as above | drop **only the offending key** (commands referencing it then skip+log per D13 in `actions.log`); other vars unaffected. **Note:** feature-context drops (`resolveFeature`/`resolveScheduleFeature`) are silent by design — no `daemon.log` line/`SkippedUnit` (dedupe contract: one drop record per bad var per poll, in PR context; runner unset-var skip still logs in `actions.log`) | same |
+| bad var key / collision / oversize **in config.yaml global `vars:`** | reject at set time | error exit 2 | **refuse start** (config bar wins; no drop-key — a global hook may reference it, and silently dropping would change/skips runs opaquely) | — |
+| hand-written bindable-matrix break in tracking entry (feature event on PR hook, `schedule_due` hook, `per_pr` on feature-event hook) | reject at add-hook time | reported (warn; `--strict` exit 2) | **skip item + `daemon.log` line** — never silently never-fire | skip item |
+| referenced var unset at runtime (any scope) | n/a | warn (entry) / error only if var defined nowhere (global commands) | skip command + `actions.log` `skipped_unset_var` (D13) | same |
+
+
+Degraded-context guards (v2): degraded rendering exists **only in `hooks test`** — a never-polled PR renders there with empty GitHub fields explicitly listed (`empty_fields`), never fabricated values (§8.4). The poll itself never fires with a degraded env: PR schedules (and feature `per_pr` fan-out runs) whose fetched PR has **no derived result this poll** (`derivedByURL` missing — the never-polled-through-detection case) are **skip+recorded** (one `SkippedUnit`, reason "fetched PR has no derived result this poll (degraded never-polled): schedule skipped"). For a PR schedule the guard runs before evaluation, so the slot is **not spent** (`last_fired_slot` does not advance) and evaluation is reconsidered next poll; for a feature `per_pr` fan-out the shared slot has already advanced once before fan-out (§8.7), so only that PR's run is skipped (at-most-once, slot stays spent). PR schedules otherwise skip merged/closed and fire draft/open (D23, §8.7). Archived entries fire nothing (§8.7/D19). Keybinding runs (D26) resolve selected-row vars (PR row G+F+P, feature/repo row G+F), are exempt from the global known-var load check, skip+log on unset var, and show a transient TUI status-bar `unset var: <key>` (first missing) — the skip writes only to `actions.log`.
+
+### 8.7 Schedules (v2 normative, stage d)
+
+Promoted from SPEC-HOOKS-V2 §6 (D6/D14/D19/D21/D23/D27), pinned by `internal/cronparse` tests:
+
+
+- Evaluated each poll cycle after events. Identity/state per entry+name:
+  `{last_fired_slot, cron, timezone}` — cron/tz **change resets baseline to now** (no
+  retroactive flood, review H9). Unarchive also resets (D19).
+- **No misfire policies** (cut): due slots are those with `last_fired_slot < slot_time ≤ now`
+  — the stored `last_fired_slot` is the only watermark (suppressed polls do not move it, so
+  their slots stay due; there is no second evaluated-at watermark). Evaluation:
+  (1) drop due slots older than `expiry` (counted `expired`); (2) fire the **latest** remaining
+  due slot once, if any; (3) every older remaining due slot is **superseded** (counted
+  `superseded`, never fires). A slot counts in exactly one bucket. `last_fired_slot` then
+  advances to the latest due slot overall (fired, superseded, and expired all consumed).
+- Expiry (per schedule, duration like `1h`; unset **or `0` = no expiry**; negative/bad =
+  validation error per §8.6): evaluated against `now - slot_time` at evaluation time, uniformly
+  — no exemption for the latest slot, so `expiry` shorter than the real poll gap (interval +
+  hook runtime + backoff) can drop an on-time slot (accepted, owner's config; this replaces
+  the wrong "fresh ≤ poll interval" rule — no interval arithmetic anywhere in §8.7). No run cap
+  exists to bound anything now: at most **one** run per schedule per poll by construction.
+  Enumeration cost: iterating `Next()` over a year of every-minute slots is ~525k steps;
+  implementation iterates slot-by-slot from `last_fired_slot` bounded by elapsed time.
+- Dropped/superseded logging: **one summary record per schedule per poll** iff
+  `expired + superseded > 0` — `{event: schedule_due, outcome: dropped, expired: E,
+  superseded: S, schedule: name, scope, feature/pr identity}`, not a run, no rendered
+  command (D27). Examples: (1) daemon wakes after **two missed daily slots, no expiry** →
+  `superseded: 1`, and the latest slot fires. (2) daemon wakes **one slot late, `expiry: 1h`**
+  (slot age >1h) → `expired: 1`, and nothing fires.
+- Suppressed polls (repo-failure below, archived D19) do not move `last_fired_slot`:
+  their slots stay due and are reconsidered next evaluated poll, subject to expiry above.
+- Changing `command` or `expiry` does **not** reset baseline (next evaluation uses new
+  values — intended). Changing `cron`/`timezone` resets (above).
+- Slot marked spent in the single state write *before* running (at-most-once; crash between
+  write and fan-out loses the run — stated plainly, same as events).
+- Partial poll: schedules for entries whose repo failed this poll are **suppressed** that
+  poll (no stale-env fires); others run.
+- Cron = robfig/cron v3.0.1, **pinned by D1 spike tests** (`internal/cronparse`,
+  test names below; reality recorded, not expected): parse via the 5-field standard
+  parser with descriptors (the `cron.New()` parser options, via `cronparse.Parse`).
+  **Timezone via `CRON_TZ=<zone>` prefix**:
+  parse string is `"CRON_TZ=" + tz + " " + expr` fed to the parser — **not**
+  `SpecSchedule{Location}` (which cannot represent `@every` anyway). **Default timezone
+  (when `timezone:` unset or blank): omit the prefix entirely** — pinned nuance
+  (`TestNoTZ_FollowsInputTimeLocation`): a no-prefix schedule's `Location` is the
+  `time.Local` sentinel, which `Next(t)` treats as "use `t.Location()`"; production
+  passes `time.Now()`, so the daemon process local zone (under launchd, the system
+  zone) applies. A **set** `timezone:` is trimmed and validated with
+  `time.LoadLocation` in `cronparse.Parse` before the prefix is built (unknown zone =
+  validation error per §8.6 — `TestCronTZ_InvalidZone_Rejected`; blank =
+  unset — `TestCronTZ_BlankIsUnset`); a valid name is used verbatim in the prefix.
+  An embedded `CRON_TZ=`/`TZ=` prefix inside `cron:` itself is **rejected** by
+  `cronparse.Parse` (`TestEmbeddedTZPrefix_Rejected`) — the `timezone:` field is the
+  only way to set a zone.
+  **`@every` rejected** by `cronparse.Parse` before parse — pinned split
+  (`TestEvery_LibraryAccepts_HelperRejects`): the library parser **accepts** `@every`
+  as a `ConstantDelaySchedule`, so the rejection must stay in our pre-check (a duration
+  schedule conflicts with poll-cadence evaluation). Seconds field (6 fields) **rejected**
+  by the 5-field parser (`TestSixFieldSeconds_Rejected`).
+  `L`, `W`, `#` are **not** in v3's standard parser — confirmed:
+  `0 0 L * *`, `0 9 * * 1#2`, `0 9 15W * *` all parse-error
+  (`TestL_Rejected`, `TestHashAndW_Rejected`).
+  `JAN`/`MON` names, lists, `*/15` steps, and range-steps (`2/5` = 2-max step 5)
+  accepted (`TestNamesStepsLists`); descriptors `@daily`/`@midnight`/`@weekly`
+  accepted (`TestDescriptors_Accepted`). **dom/dow: OR when both restricted** —
+  confirmed (`TestDomDow_OR`: `0 0 13 * 5` fires Fridays and on the 13th).
+  DST behaviour **pinned**: spring-forward nonexistent slot is **skipped**
+  (`TestDST_SpringForward_SlotSkipped`: `30 2` on 2026-03-08 NY → next is Mar 9
+  02:30 EDT, not shifted); fall-back repeated hour fires **twice** —
+  `TestDST_FallBack_SlotRepeats` (D1 correction of the v2 draft's "once" claim):
+  `30 1` on 2026-11-01 NY yields both 01:30 EDT and 01:30 EST, two distinct
+  instants, hence two distinct slot identities under the instant rule below.
+  Effective minimum cadence = poll gap (interval + hook runtime). Slot identity = scheduled
+  instant in its zone (RFC3339 with offset).
+- Order: tracking order of entries, then schedule **name sorted** (deterministic; §3 decode
+  loses file order in maps — no order promise beyond this).
+- PR schedules skip merged/closed and fire draft/open (D23), but **never fire with a degraded env in the poll**: a fetched PR with no derived result this poll (`derivedByURL` missing) is skip+recorded for that schedule/fan-out run (PR-schedule slot not spent; fan-out shared slot already spent, §8.6 degraded-context guards). Degraded-context rendering (empty GitHub fields listed) exists only in `hooks test schedule`/`hooks test` (§8.4).
+  Feature `per_pr` schedules fan out over the §7.2 universe-A set **as of evaluation time** (PRs
+  added after the slot instant are included if in universe now). One schedule = one slot
+  (`last_fired_slot` shared across fan-out; crash mid-fan-out loses remaining PR runs,
+  at-most-once). Archived skipped (D19).
+  Snooze does **not** suppress schedules.
+- First evaluation of a schedule baselines from now (no retroactive slots).
+
+Morning-digest example (feature mode): env has counts + `{{prs}}`; per-PR status lines are
+the script's job via `pr-manager pr list --json` (documented escape hatch, D-round-9).
+
+
 
 ## 9. TUI
 
@@ -443,12 +791,15 @@ pr-manager feature create <name> [--add <url> ...] [--var k=v ...] [--as-list k=
 pr-manager feature show <name> [--json]
 pr-manager feature archive <name> [--yes] [--json]
 pr-manager feature unarchive <name> [--json]
-pr-manager feature set-var <name> <key> <value> [--as-list] [--json]   # stage (a), §8.6
+pr-manager feature set-var <name> <key> <value> [--as-list] [--json]   # v2, §8.6
 pr-manager feature unset-var <name> <key> [--json]
 pr-manager feature list-vars <name> [--json]
 pr-manager feature add-hook <name> <event> --command "<shell>" [--mode per_pr|feature] [--timeout <s>] [--json]
 pr-manager feature remove-hook <name> <event> [--index N] [--json]
 pr-manager feature list-hooks <name> [--json]
+pr-manager feature add-schedule <name> <sname> --cron "<expr>" [--mode feature|per_pr] [--tz <zone>] [--expiry <dur>] [--timeout <s>] --command "<shell>" [--json]   # v2 (§8.7); existing name = exit 2; --mode feature default (stored without mode field)
+pr-manager feature remove-schedule <name> <sname> [--json]   # v2; absent name = exit 2
+pr-manager feature list-schedules <name> [--json]   # v2; next-due + last fired slot (effective mode shown)
 
 pr-manager pr list [--feature <name>] [--repo <owner/repo>] [--status <s>] [--open-only] [--json]
 pr-manager pr show <PRREF> [--json]
@@ -468,19 +819,23 @@ pr-manager pr comment <PRREF> (--body <text> | --body-file <path>) [--json]
 pr-manager pr comments <PRREF> [--json]     # live conversation, oldest first (drawer read parity)
 pr-manager pr reply <PRREF> --thread <id> (--body <text> | --body-file <path>) [--json]
 pr-manager pr merge <PRREF> [--method merge|squash|rebase] [--delete-branch] [--yes] [--override-stack] [--json]
-pr-manager pr set-var <PRREF> <key> <value> [--as-list] [--repo <owner/repo>] [--json]   # stage (a), §8.6
+pr-manager pr set-var <PRREF> <key> <value> [--as-list] [--repo <owner/repo>] [--json]   # v2, §8.6
 pr-manager pr unset-var <PRREF> <key> [--repo <owner/repo>] [--json]
 pr-manager pr list-vars <PRREF> [--repo <owner/repo>] [--json]
 pr-manager pr add-hook <PRREF> <event> --command "<shell>" [--timeout <s>] [--repo <owner/repo>] [--json]
 pr-manager pr remove-hook <PRREF> <event> [--index N] [--repo <owner/repo>] [--json]
 pr-manager pr list-hooks <PRREF> [--repo <owner/repo>] [--json]
+pr-manager pr add-schedule <PRREF> <name> --cron "<expr>" [--tz <zone>] [--expiry <dur>] [--timeout <s>] --command "<shell>" [--repo <owner/repo>] [--json]   # v2 (§8.7); existing name = exit 2; PR schedules have no --mode
+pr-manager pr remove-schedule <PRREF> <name> [--repo <owner/repo>] [--json]   # v2; absent name = exit 2
+pr-manager pr list-schedules <PRREF> [--repo <owner/repo>] [--json]   # v2; next-due + last fired slot; bad stored cron/tz = per-entry error field, non-fatal
 
-pr-manager config set-var <key> <value> [--as-list] [--json]   # stage (a): global vars (§8.6)
+pr-manager config set-var <key> <value> [--as-list] [--json]   # v2: global vars (§8.6)
 pr-manager config unset-var <key> [--json]
 pr-manager config list-vars [--json]
 
-pr-manager hooks list [--json]                   # configured events + their commands (owner's own config, shown in full)
-pr-manager hooks test <event> (--pr <PRREF> | --feature <name>) [--scope global|feature|pr|all] [--execute] [--json]
+pr-manager hooks list [--json]                   # GLOBAL scope only (v2 clarification): configured events + their commands (owner's own config, shown in full); per-entry hooks via pr|feature list-hooks
+pr-manager hooks test <event> (--pr <PRREF> | --feature <name>) [--repo <owner/repo>] [--scope global|feature|pr|all] [--execute] [--json]
+pr-manager hooks test schedule <name> (--pr <PRREF> | --feature <name>) [--repo <owner/repo>] [--execute] [--json]   # v2 (§8.4): 'schedule' special-cased before the known-event gate; --scope rejected; missing name = exit 2 listing the entry's schedule names; no --schedule flag form
 pr-manager hooks log [--pr <PRREF>] [--scope <scope>] [--feature <name>] [--tail N] [--json]
 
 pr-manager completion <bash|zsh|fish>            # static shell completion script (Task 15 rename amendment); unknown shell exits 2
@@ -492,6 +847,7 @@ Notes:
 - `feature create --add` applies the same atomic rule per URL set.
 - `pr list` default output is the same tree as the TUI in plain text (respecting archived filtering, no colours when piped). `--json` returns the machine structure (§10.5).
 - `pr diff --json` emits the patch as a JSON string (callers must expect large output; no pagination in v1).
+- **v2 vars/hooks/schedules notes:** all `pr` commands above accept `--repo` (existing PRREF rule, §10.3). No confirm gates on the new removes (`requires_yes: false`, catalogued explicitly — confirm-gated ops are still exactly §10.6's list). `pr add --var/--as-list` vars land on **every** added PR; on the same-feature already-tracked noop-URL path they **apply** to that PR (set-var semantics) and output reports `vars_applied` per URL — never silently ignored; a different-feature duplicate stays exit 2 atomic (no vars applied anywhere). `hooks log` gains `--scope`/`--feature` (missing scope = global). `pr show`/`feature show` JSON gains additive `vars` (per scope), `hooks`, and `schedules` views. `daemon status` JSON gains `next_schedule` (§6). `list-schedules` next-due = `Next` after `max(now, last fired slot)`.
 
 ### 10.3 PRREF resolution
 
@@ -499,7 +855,7 @@ Accepted, in order: full PR URL; `<number>` with `--repo <owner/repo>`; `<owner/
 
 ### 10.4 Parity matrix (normative)
 
-`open→pr open`, `diff→pr diff`, `re-request→pr re-request`, `approve→pr approve`, `comment→pr comment`, `merge→pr merge`, `S→pr mark self-reviewed`, `T→pr mark team-asked`, `z→pr snooze/unsnooze`, `n→feature create (+pr add)`, `p→pr add`, `f→pr move-feature`, `x→pr untrack`, `A→feature archive/unarchive`, `[/]→pr stack`, `D→daemon *`, `L→hooks log`, `?→--help`. (§9.4 owner keybindings have no CLI parity requirement — they are arbitrary shell.) **CLI-only in v1: vars/hooks management (no TUI editor)** — `pr|feature|config set-var/unset-var/list-vars` and `pr|feature add-hook/remove-hook/list-hooks` (§8.6, stage a) have no TUI equivalent; the TUI shows the resulting state (unset-var notice, §8.6) but editing these blocks is CLI/hand-edit only. This is a named exception category, not a parity gap.
+`open→pr open`, `diff→pr diff`, `re-request→pr re-request`, `approve→pr approve`, `comment→pr comment`, `merge→pr merge`, `S→pr mark self-reviewed`, `T→pr mark team-asked`, `z→pr snooze/unsnooze`, `n→feature create (+pr add)`, `p→pr add`, `f→pr move-feature`, `x→pr untrack`, `A→feature archive/unarchive`, `[/]→pr stack`, `D→daemon *`, `L→hooks log`, `?→--help`. (§9.4 owner keybindings have no CLI parity requirement — they are arbitrary shell.) **CLI-only in v1: vars/hooks/schedules management (no TUI editor)** — `pr|feature|config set-var/unset-var/list-vars`, `pr|feature add-hook/remove-hook/list-hooks`, and **v2 `pr|feature add-schedule/remove-schedule/list-schedules` + `hooks test schedule`** (§8.6–§8.7, §8.4) have no TUI equivalent; the TUI shows the resulting state (unset-var notice, §8.6) but editing these blocks is CLI/hand-edit only. This is a named exception category, not a parity gap (parity rule is TUI→CLI; new core ops called CLI-only are declared here, not silent). `daemon status.next_schedule` is output-only (no TUI row required). Verified still accurate at v2 promotion: no TUI key or pane exists for vars/hooks/schedules editing.
 
 ### 10.5 Output and exit codes
 
@@ -565,7 +921,7 @@ Hard requirements, verified in acceptance testing (§17) with `/usr/bin/time -l`
 
 ## 14. Security and trust boundaries
 
-- `config.yaml` hook commands and keybindings execute with the owner's privileges, unattended, from the daemon. This is the tool's defining feature and its main risk surface; it is mitigated only by: placeholder shell-escaping (§8.2), bodies-never-interpolated (§11), `0600` temp files, a complete append-only action log (§8.5), and the fact that the config can be written only by someone who already has local file access as the owner. **Since stage (a) (§8.6), `tracking.yaml` is trusted-code-equivalent too:** per-entry `hooks:` there are daemon-executed shell commands and per-entry/global `vars:` feed them, so anyone who can write `tracking.yaml` (or run `add-hook`/`set-var`) controls code the daemon runs unattended — same trust class as `config.yaml` and shell rc files.
+- `config.yaml` hook commands and keybindings execute with the owner's privileges, unattended, from the daemon. This is the tool's defining feature and its main risk surface; it is mitigated only by: placeholder shell-escaping (§8.2), bodies-never-interpolated (§11), `0600` temp files, a complete append-only action log (§8.5), and the fact that the config can be written only by someone who already has local file access as the owner. **Since stage (a) (§8.6), `tracking.yaml` is trusted-code-equivalent too:** per-entry `hooks:` there are daemon-executed shell commands and per-entry/global `vars:` feed them, so anyone who can write `tracking.yaml` (or run `add-hook`/`set-var`) controls code the daemon runs unattended — same trust class as `config.yaml` and shell rc files. **v2 schedules extend this:** per-entry `schedules:` commands in `tracking.yaml` are likewise daemon-executed unattended (anyone who can write `tracking.yaml` or run `add-schedule` plants them), and rendered var values land in `actions.log`, `daemon.log` command dumps, `hooks test` stdout, and `pr show` JSON (§8.6 secrets warning: var keys matching `token|password|secret|api_key|apikey|auth|session|webhook|bearer|credential|private` warn at validate — vars are **not** secrets, D10). Keybindings remain owner code in `config.yaml` (same class).
 - Shipped defaults execute **nothing** external (hooks empty/commented). `pr-manager config init` prints this explicitly.
 - The tool never accepts PR URLs, titles, or any GitHub-sourced string as a command, path, or shell fragment except through the escaped-placeholder/env channels (§8.2).
 - No telemetry, no crash reporting, no network destination other than `gh`'s own GitHub API traffic and the owner's hook commands.
@@ -580,7 +936,7 @@ Hard requirements, verified in acceptance testing (§17) with `/usr/bin/time -l`
 | Malformed YAML (hand edit) | Precise parse error, exit 2 (CLI) / daemon logs and keeps polling with last-good in-memory config, banner in TUI; files never auto-reset |
 | `gh` missing / unauthenticated | `doctor` diagnoses; daemon records `poll_error`, backs off (§5); writes fail exit 3 |
 | Daemon down | TUI/CLI keep working on last snapshot with staleness labelling (§9.3, §10.5) |
-| Hook command fails/times out | Logged (§8.5), dedup key still advances (§7.2), other hooks/events unaffected |
+| Hook command fails/times out | Logged (§8.5), dedup state still advances (§7.2 D17), other hooks/events unaffected. Schedule slot is spent in the same state write before running (at-most-once, §8.7); dropped slots log one summary record/poll/schedule (D27) |
 | Hand-edit races a TUI save | Reload-and-reapply or clean failure (§4) |
 | Lockfile held by a live PID (incl. across sleep/wake) | Wait up to 30 s, then clean error; broken only if PID is dead (§4) |
 | Duplicate/unknown feature or PRREF | Exit 2 with candidates (§10.3) |

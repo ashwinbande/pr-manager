@@ -137,7 +137,7 @@ var completionSpec = []completionNode{
 	{path: "daemon restart", flags: withGlobals(),
 		desc: "Restart the loaded daemon with launchctl kickstart -k", effect: "local-action"},
 	{path: "daemon status", flags: withGlobals(),
-		desc: "Report loaded state, PID, plist PATH, last poll/error, and next-poll estimate", effect: "read"},
+		desc: "Report loaded state, PID, plist PATH, last poll/error, next-poll estimate, and soonest next_schedule (absent when no schedule can fire)", effect: "read"},
 	{path: "config", words: []string{"init", "validate", "path", "set-var", "unset-var", "list-vars"}, flags: withGlobals(),
 		desc: "Manage config.yaml", effect: "group"},
 	{path: "config set-var", flags: withGlobals("--as-list"),

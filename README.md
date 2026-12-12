@@ -10,7 +10,7 @@ parts GitHub cannot know.
 
 Local files only. No server, no database, no stored tokens: all GitHub
 access goes through your existing `gh` auth, and the only other network
-activity is whatever your own hook commands do. Spec: `SPEC.md` (v1.2);
+activity is whatever your own hook commands do. Spec: `SPEC.md` (v2.0);
 build history and acceptance checklist: `tasks/todo.md`.
 
 ## Build
@@ -142,10 +142,21 @@ Orca/Slack ping on a long-waiting review (commented — set your channel):
 #     - command: "orca slack post '#team' --message \"Friendly ping: $PR_MANAGER_PR_URL waiting on $PR_MANAGER_REVIEWERS for $PR_MANAGER_WAITING_HOURS hours\""
 ```
 
-Events: `review_approved`, `review_changes_requested`,
-`new_unresolved_comment`, `ci_passed`, `ci_failed`, `pr_conflicted`,
-`pr_merged`, `pr_closed`, `ready_to_merge`, `stack_unblocked`,
-`reminder_due`. With no hooks configured the daemon still records
+PR events (28 incl. `reminder_due`; 27 D17 dimensions — full catalog,
+poll order, and dedup rules in SPEC §7.2): `pr_added`, `pr_merged`,
+`pr_closed`, `draft_entered`, `ready_for_review`, `new_commits`,
+`pr_conflicted`, `conflict_resolved`, `ci_failed`, `ci_pending`,
+`ci_passed`, `review_approved`, `review_changes_requested`,
+`review_commented`, `review_dismissed`, `reviewer_requested`,
+`reviewer_removed`, `new_unresolved_comment`, `threads_resolved`,
+`became_stack_blocked`, `stack_unblocked`, `ready_to_merge`,
+`title_changed`, `base_retargeted`, `self_reviewed`, `team_asked`,
+`reminder_due`, `status_changed`. Feature events (SPEC §7.2):
+`all_ci_passed`, `all_approved`, `all_ready_to_merge`,
+`all_self_reviewed`, `all_team_asked`, `feature_completed`,
+`any_ci_failed`, `any_changes_requested`, `any_conflict`.
+`schedule_due` is a schedule pseudo-event, bindable nowhere.
+With no hooks configured the daemon still records
 `event-detected (no hooks configured)` lines in `actions.log`
 (`pr-manager hooks log`).
 
@@ -159,13 +170,24 @@ CLI — `pr|feature add-hook|remove-hook|list-hooks`,
 `pr|feature|config set-var|unset-var|list-vars`, plus `--var` on
 `pr add` / `feature create` — or by hand-editing `tracking.yaml`
 (trusted code: its hooks run unattended). `hooks test` gained
-`--feature` and `--scope`. Full design: `SPEC-HOOKS-V2.md`.
+`--feature` and `--scope`. Full design: `SPEC.md` v2.0 (design record:
+`SPEC-HOOKS-V2.md`).
+
+Schedules (stage d): a feature or PR may carry named cron `schedules:`
+in `tracking.yaml` (five-field cron, optional `timezone:`/`expiry:`).
+Manage them with `pr|feature add-schedule|remove-schedule|list-schedules`
+(existing name = exit 2; `list-schedules` shows next-due + last fired
+slot), render one with `pr-manager hooks test schedule <name> --pr <PRREF>`
+(or `--feature <name>`), and see the soonest upcoming slot as
+`next_schedule` in `daemon status --json`. At most one slot fires per
+schedule per poll (latest due; older are dropped as `superseded`,
+slots older than `expiry:` as `expired` — see SPEC §8.7).
 
 ## CLI cheat-sheet
 
 `pr-manager --help`, plus `--help` on every subcommand, is the full surface:
-`config init|validate|path|set-var|unset-var|list-vars`, `doctor`, `feature create|list|show|archive|unarchive|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks`,
-`pr list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|open|diff|re-request|approve|comment|comments|reply|merge`,
+`config init|validate|path|set-var|unset-var|list-vars`, `doctor`, `feature create|list|show|archive|unarchive|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|remove-schedule|list-schedules`,
+`pr list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|remove-schedule|list-schedules|open|diff|re-request|approve|comment|comments|reply|merge`,
 `hooks list|test|log`, `daemon run|install|uninstall|restart|status`,
 `completion bash|zsh|fish`, `commands`, `skills list|search|read|add`,
 `agent setup`.
@@ -224,7 +246,7 @@ Safety rules (in the snippet and the pr-manager skill): never run the
 github-write commands (`pr approve`, `pr comment`, `pr merge`,
 `pr re-request`) or `hooks test --execute` unless the owner explicitly asked
 for that specific action on that specific PR in the current conversation,
-and never run `add-hook`/`set-var`/`unset-var`/`--var` (they plant daemon-executed commands /
+and never run `add-hook`/`add-schedule`/`set-var`/`unset-var`/`--var` (they plant daemon-executed commands /
 change hook inputs) without an explicit owner ask for that action;
 `--yes`/`--override-stack` only on explicit owner confirmation; explore/read
 freely, ask before outside changes. Errors carry a `hint` naming the next

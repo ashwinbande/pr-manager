@@ -280,7 +280,7 @@ func (c *cli) cmdDaemonRestart(args []string) int {
 
 func (c *cli) cmdDaemonStatus(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager daemon status [--config-dir <path>] [--json]\n\nReport launchd loaded state, daemon PID (daemon.pid liveness), plist PATH, last poll/error/failures, and the next-poll estimate when the daemon is provably running (explicit unknown otherwise).\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager daemon status [--config-dir <path>] [--json]\n\nReport launchd loaded state, daemon PID (daemon.pid liveness), plist PATH, last poll/error/failures, the next-poll estimate when the daemon is provably running (explicit unknown otherwise), and next_schedule (soonest upcoming schedule slot; omitted when no schedule can fire).\n")
 		return 0
 	}
 	positional, err := parseBoolFlags(args, map[string]*bool{})

@@ -1,5 +1,7 @@
 # TASKS: SPEC-HOOKS-V2 implementation
 
+> **COMPLETE (2026-12-12, ticket D6 closeout).** Commits `df5876e` (spec) … `c4d5019` (D5) on `feat/hook-variables-schedules`, plus the D6 docs/catalog closeout (uncommitted at time of writing): catalog/completion audit for D5 commands, SPEC promotion (`SPEC-HOOKS-V2.md` → `SPEC.md` v2.0; design record preserved), starter-template schedule examples, skill/README schedule lines, full suite + race run. All tickets A1–A10, B1–B7, C1–C4, D1–D6 done. This file is kept as the implementation record.
+>
 > Source spec: `SPEC-HOOKS-V2.md` (committed `df5876e`, branch `feat/hook-variables-schedules`).
 > Order: stages (a)→(d) per spec §10. Each ticket: spec refs, done criteria, tests.
 > Global rules per ticket: `go vet ./...` clean, `gofmt -l` clean,
