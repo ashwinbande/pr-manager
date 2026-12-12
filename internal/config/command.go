@@ -37,6 +37,8 @@ var KnownEnvVars = []string{
 var KnownEvents = []string{
 	"review_approved", "review_changes_requested", "new_unresolved_comment",
 	"ci_passed", "ci_failed", "pr_conflicted", "pr_merged", "pr_closed",
+	"review_commented", "review_dismissed", "reviewer_requested",
+	"reviewer_removed", "threads_resolved", "ci_pending",
 	"ready_to_merge", "stack_unblocked", "reminder_due",
 	"pr_added", "draft_entered", "ready_for_review", "new_commits",
 	"conflict_resolved", "became_stack_blocked", "title_changed",

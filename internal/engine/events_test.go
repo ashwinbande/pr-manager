@@ -263,7 +263,8 @@ func TestDetectUnresolvedEpochRefires(t *testing.T) {
 	wantEvents(t, res)
 	curr.UnresolvedThreadCount = 0
 	res = h.run(evNow.Add(5*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res)
+	// B5: 2 -> 0 resolves all threads, so threads_resolved fires.
+	wantEvents(t, res, "threads_resolved")
 	if res.UnresolvedEpoch != 2 {
 		t.Fatalf("epoch after decrease to 0 = %d, want 2", res.UnresolvedEpoch)
 	}
@@ -466,11 +467,12 @@ func TestDetectCIPendingBlipDoesNotRestartClock(t *testing.T) {
 	h.waiting = timePtr(waitingSince)
 
 	// ci_pending blip (e.g. trivial rebase): clock origin unchanged.
+	// B5: entering pending fires ci_pending.
 	curr := evPR()
 	curr.Checks = []github.Check{pendingCheck("ci")}
 	curr.ReviewRequests = []github.ReviewRequest{userRequest("alice")}
 	res := h.run(evNow, curr, tracked, evStepOpts{})
-	wantEvents(t, res)
+	wantEvents(t, res, "ci_pending")
 	wantTimePtr(t, "waiting_since after ci_pending blip", res.WaitingSince, &waitingSince)
 
 	// ci_failed primary status also preserves the clock.
@@ -775,7 +777,9 @@ func TestDetectEffectiveCRClearsAndBypassStartsClock(t *testing.T) {
 	curr.ReviewRequests = []github.ReviewRequest{userRequest("alice")}
 	now2 := evNow.Add(time.Hour)
 	res = h.run(now2, curr, tracked, evStepOpts{})
-	wantEvents(t, res)
+	// B5: alice's new COMMENTED latest review gains a commented
+	// member and her re-request gains a request identity.
+	wantEvents(t, res, "review_commented", "reviewer_requested")
 	if res.After.EffectiveChangesRequested || !res.After.ChangesRequestedBypassed {
 		t.Fatalf("after = %+v, want bypassed (not effective) CR", res.After)
 	}
@@ -865,8 +869,8 @@ func TestDetectBaselineTerminalSilent(t *testing.T) {
 			// B2: baseline still fires nothing, but the D17
 			// dimensions seed (both = current) instead of the v1
 			// empty Fired map; reminder_due stays excluded.
-			if len(res.EventValues) != 18 {
-				t.Fatalf("state %s baseline=%v: event_values = %v, want 18 seeded dimensions", state, baseline, res.EventValues)
+			if len(res.EventValues) != 24 {
+				t.Fatalf("state %s baseline=%v: event_values = %v, want 24 seeded dimensions", state, baseline, res.EventValues)
 			}
 			if _, ok := res.EventValues["reminder_due"]; ok {
 				t.Fatalf("state %s baseline=%v: reminder_due in event_values, want excluded from D17", state, baseline)
@@ -929,7 +933,8 @@ func TestDetectReviewEventKeys(t *testing.T) {
 		Previous: &prev, Current: pr, Tracked: baseTracked(), RequireCI: true,
 		EventValues: seededValuesFor(prev),
 	}, evNow)
-	wantEvents(t, res, "review_approved")
+	// B5: carol's new request also fires reviewer_requested.
+	wantEvents(t, res, "review_approved", "reviewer_requested")
 	ev := res.Events[0]
 	if ev.DedupKey != "alice,bob:2026-12-11T11:00:00Z" {
 		t.Fatalf("approved key = %q, want alice,bob + latest submittedAt", ev.DedupKey)
@@ -986,8 +991,10 @@ func TestDetectReadyAndStackUnblocked(t *testing.T) {
 		beforeSiblings: lowerOpen,
 		afterSiblings:  lowerMerged,
 	})
-	wantEvents(t, res, "stack_unblocked")
-	ev := res.Events[0]
+	// B5: alice's request was absent from prev, so
+	// reviewer_requested fires ahead of the unblock.
+	wantEvents(t, res, "reviewer_requested", "stack_unblocked")
+	ev := res.Events[1]
 	if ev.DedupKey != "head1:7001" {
 		t.Fatalf("stack_unblocked key = %q, want head1:7001", ev.DedupKey)
 	}
@@ -1040,7 +1047,8 @@ func TestDetectReadyAndStackUnblocked(t *testing.T) {
 	pr4 := evPR()
 	pr4.ReviewDecision = "APPROVED"
 	res = h4.run(evNow, pr4, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ready_to_merge")
+	// B5: clearing the last thread fires threads_resolved too.
+	wantEvents(t, res, "threads_resolved", "ready_to_merge")
 }
 
 func TestDetectDedupSuppressesRefires(t *testing.T) {
@@ -1255,8 +1263,8 @@ func TestDetectFirstSeenOpenSeedsSilently(t *testing.T) {
 	if got := res.Events[0].DedupKey; got != evURL {
 		t.Fatalf("pr_added key = %q, want tracked URL %q", got, evURL)
 	}
-	if len(res.EventValues) != 18 {
-		t.Fatalf("event_values = %v, want 18 seeded dimensions", res.EventValues)
+	if len(res.EventValues) != 24 {
+		t.Fatalf("event_values = %v, want 24 seeded dimensions", res.EventValues)
 	}
 	wantSeeded := map[string]string{
 		"pr_added":                 evURL,

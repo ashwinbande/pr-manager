@@ -33,8 +33,8 @@ func TestDetectD17SeedThenIdenticalThenTransition(t *testing.T) {
 		Previous: nil, Current: curr, Tracked: baseTracked(), RequireCI: true,
 	}, evNow)
 	wantEvents(t, res, "pr_added")
-	if len(res.EventValues) != 18 {
-		t.Fatalf("event_values = %v, want 18 seeded dimensions", res.EventValues)
+	if len(res.EventValues) != 24 {
+		t.Fatalf("event_values = %v, want 24 seeded dimensions", res.EventValues)
 	}
 	wantSeeded := map[string]string{
 		"review_approved":          "alice:2026-12-11T11:00:00Z",
@@ -62,7 +62,8 @@ func TestDetectD17SeedThenIdenticalThenTransition(t *testing.T) {
 
 	// Transition poll (conflict clears, threads resolve): the PR
 	// becomes ready; the conflict clear also fires
-	// conflict_resolved (B4), ahead of ready_to_merge in poll order.
+	// conflict_resolved (B4), ahead of ready_to_merge in poll order,
+	// and B5's threads_resolved fires as count goes 2 -> 0.
 	curr.Mergeable = "MERGEABLE"
 	curr.UnresolvedThreadCount = 0
 	res = Detect(DetectInput{
@@ -70,7 +71,7 @@ func TestDetectD17SeedThenIdenticalThenTransition(t *testing.T) {
 		Previous: &prev, Current: curr, Tracked: baseTracked(), RequireCI: true,
 		EventValues: res.EventValues,
 	}, evNow.Add(2*time.Hour))
-	wantEvents(t, res, "conflict_resolved", "ready_to_merge")
+	wantEvents(t, res, "threads_resolved", "conflict_resolved", "ready_to_merge")
 }
 
 func TestDetectD17ReadyAndStackOscillationRefiresSameHead(t *testing.T) {
@@ -238,14 +239,16 @@ func TestDetectD17ReapprovalAfterInterruptionRefires(t *testing.T) {
 	res = h.run(evNow.Add(time.Hour), curr, baseTracked(), evStepOpts{})
 	wantEvents(t, res)
 
-	// Interruption (decision leaves APPROVED): silent reset.
+	// Interruption (decision leaves APPROVED): silent reset for
+	// review_approved; the new COMMENTED latest review gains a
+	// review_commented member, which fires (B5).
 	curr.ReviewDecision = "REVIEW_REQUIRED"
 	curr.LatestReviews = []github.Review{{
 		AuthorLogin: "alice", State: "COMMENTED",
 		SubmittedAt: mustTime("2026-12-11T12:00:00Z"), CommitOid: "head1",
 	}}
 	res = h.run(evNow.Add(2*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res)
+	wantEvents(t, res, "review_commented")
 	if ev := res.EventValues["review_approved"]; ev != (store.EventValue{}) {
 		t.Fatalf("review_approved after interruption = %+v, want silent-reset zero", ev)
 	}
@@ -316,7 +319,7 @@ func TestDetectD17ReminderExcludedFromSeeding(t *testing.T) {
 	if _, ok := res.EventValues["reminder_due"]; ok {
 		t.Fatalf("reminder_due stored in event_values = %v, want excluded from D17", res.EventValues)
 	}
-	if len(res.EventValues) != 18 {
-		t.Fatalf("event_values = %v, want the other 18 dimensions seeded", res.EventValues)
+	if len(res.EventValues) != 24 {
+		t.Fatalf("event_values = %v, want the other 24 dimensions seeded", res.EventValues)
 	}
 }

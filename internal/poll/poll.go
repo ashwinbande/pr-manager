@@ -405,7 +405,7 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 				BeforeSiblings:       stackSiblings(feature, repo, prior.PRs, priorEntry.StackBlockedBy),
 				AfterSiblings:        stackSiblings(feature, repo, next.PRs, 0),
 				Baseline:             info.baseline,
-				LastPollAt:           prior.GeneratedAt,
+				LastPollAt:           priorEntry.LastPollAt,
 			}, now)
 			entry := next.PRs[tracked.URL]
 			entry.WaitingSince = detected.WaitingSince

@@ -132,7 +132,13 @@ type EventName string
 const (
 	EventReviewApproved         EventName = "review_approved"
 	EventReviewChangesRequested EventName = "review_changes_requested"
+	EventReviewCommented        EventName = "review_commented"
+	EventReviewDismissed        EventName = "review_dismissed"
+	EventReviewerRequested      EventName = "reviewer_requested"
+	EventReviewerRemoved        EventName = "reviewer_removed"
 	EventNewUnresolvedComment   EventName = "new_unresolved_comment"
+	EventThreadsResolved        EventName = "threads_resolved"
+	EventCIPending              EventName = "ci_pending"
 	EventCIPassed               EventName = "ci_passed"
 	EventCIFailed               EventName = "ci_failed"
 	EventPRConflicted           EventName = "pr_conflicted"
@@ -295,9 +301,11 @@ type DetectInput struct {
 	// with a terminal Current as a baseline even without the flag.
 	Baseline bool
 
-	// LastPollAt is the last *successful* poll time (prior
-	// state.yaml generated_at), nil if no poll has ever fully
-	// succeeded. Used only to recognise a fresh team_asked_at mark.
+	// LastPollAt is this PR's last successful fetch time
+	// (StatePR.LastPollAt, B1), nil if this PR has never been
+	// fetched successfully. Used to recognise a fresh
+	// team_asked_at mark and, since B5, to suppress
+	// reviewer_removed when the removed login reviewed after it.
 	LastPollAt *time.Time
 }
 
@@ -449,7 +457,7 @@ type eventDimension struct {
 	crReviewers []string
 }
 
-// eventDimensions computes the eighteen D17 dimensions in poll
+// eventDimensions computes the twenty-four D17 dimensions in poll
 // order (SPEC-HOOKS-V2 section 3 placements for the B4 events fit
 // into the existing relative order; reminder_due is excluded from
 // D17 and handled separately in Detect). The ten original
@@ -582,6 +590,107 @@ type eventDimension struct {
 //		                           != curr baseRefName. cur: always
 //		                           curr baseRefName (same always-value
 //		                           argument as title_changed).
+//		review_commented (B5)    cond: Previous && current COMMENTED
+//		                           set gains a member (identity+
+//		                           submittedAt of the per-author
+//		                           latest review) vs Previous's set.
+//		                           cur: always the current sorted
+//		                           COMMENTED set joined ",". Gain A
+//		                           fires; A leaving (cond false,
+//		                           cur = set without A) silently
+//		                           resets fired, so A returning with
+//		                           a new submittedAt gains again and
+//		                           differs from fired. Reviewer =
+//		                           pickLatestReview(gained reviews)
+//		                           login. Coalescing (D16): several
+//		                           reviewers gaining in one poll are
+//		                           one event whose value is the full
+//		                           current set.
+//		review_dismissed (B5)    curr dismissed set = identities
+//		                           whose Previous latest review was
+//		                           APPROVED/CHANGES_REQUESTED and who
+//		                           are now absent from curr latest
+//		                           reviews or latest DISMISSED;
+//		                           member = identity + ":" + the
+//		                           PREVIOUS review's submittedAt.
+//		                           cond: Previous && curr dismissed
+//		                           set gains a member vs the previous
+//		                           dismissed set stored in Observed
+//		                           (priorValues). cur: always the
+//		                           current dismissed set joined ",".
+//		                           A re-review makes curr dismissed
+//		                           shrink (cond false, fired = cur
+//		                           silently), so a later dismissal
+//		                           gains again and refires — with the
+//		                           re-review's submittedAt in the
+//		                           value. Reviewer = pickLatestReview
+//		                           over gained members' previous
+//		                           reviews, login.
+//		reviewer_requested (B5)  cond: Previous && curr review
+//		                           request identity set gains a
+//		                           member vs Previous's set. cur:
+//		                           always the current sorted
+//		                           identity set joined "," (same
+//		                           always-value argument as
+//		                           review_commented). Reviewer =
+//		                           the first gained identity's
+//		                           login/slug part (kind prefix
+//		                           stripped).
+//		reviewer_removed (B5)    removed-this-poll = identities in
+//		                           Previous's request set, absent
+//		                           curr, with NO review in curr by
+//		                           that login (lowercased, identity
+//		                           name part) submitted after
+//		                           in.LastPollAt (this PR's per-PR
+//		                           last_poll_at; zero time when nil,
+//	                          so any submitted review suppresses).
+//		                           cond: removed set non-empty.
+//		                           cur: always the removed set
+//		                           joined "," ("" when none — the
+//		                           silent exit reset). Reviewer =
+//		                           first removed identity's name
+//		                           part. Invisibility windows
+//		                           (documented, SPEC 5.2):
+//		                           request+remove inside one poll
+//		                           interval is invisible (identity in
+//		                           neither snapshot); request->
+//		                           review->remove between polls is
+//		                           indistinguishable from a plain
+//		                           removal, so the review-after-
+//		                           last_poll_at check suppresses it
+//		                           (no false reviewer_removed; the
+//		                           review itself may coalesce into
+//		                           review_commented/approved/etc).
+//		                           Team-request limitation: for a
+//		                           team identity the suppression
+//		                           compares the team slug to review
+//		                           author logins, so it never
+//		                           suppresses (the snapshot carries
+//		                           no team membership).
+//		threads_resolved (B5)    cond: Previous && prev count > 0
+//		                           && curr count == 0. cur: always
+//		                           headOid:count:epoch (mirror of
+//		                           new_unresolved_comment; epoch was
+//		                           already incremented in Detect on
+//		                           the decrease, so the qualifying
+//		                           cur is headOid:0:epoch and a later
+//		                           resolve->new-thread->resolve cycle
+//		                           refires via the new epoch).
+//		ci_pending (B5)          cond: Previous && after CI
+//		                           pending && prev CI not pending
+//		                           (MED-1 owner ruling: entering
+//		                           pending only; pending->pending
+//		                           on a new head or with restarted
+//		                           checks does not fire —
+//		                           new_commits covers pushes).
+//		                           cur: pending ?
+//		                           headOid + ":" + max StartedAt
+//		                           among pending checks (RFC3339;
+//	                          latest completedAt fallback when no
+//		                           pending check carries a startedAt)
+//		                           : "" (sentinel). Any
+//		                           pending->pending poll: cond
+//		                           false, no fire.
 //
 // priorValues is the pre-poll stored EventValues; only
 // conflict_resolved reads it (stored-memory across UNKNOWN gaps,
@@ -738,11 +847,96 @@ func eventDimensions(in DetectInput, curr github.PR, after Derived, before *Deri
 		becameBlockedBy = becameBlocker
 	}
 
+	// B5 dimensions (review activity; see the table comment above).
+	commentedCurrMembers, commentedCurrByMember := commentedSet(curr)
+	commentedCond := false
+	commentedReviewer := ""
+	if in.Previous != nil {
+		commentedPrevMembers, _ := commentedSet(*in.Previous)
+		if gainsMember(commentedCurrMembers, commentedPrevMembers) {
+			commentedCond = true
+			prevSet := make(map[string]bool, len(commentedPrevMembers))
+			for _, m := range commentedPrevMembers {
+				prevSet[m] = true
+			}
+			gained := []github.Review{}
+			for _, m := range commentedCurrMembers {
+				if !prevSet[m] {
+					gained = append(gained, commentedCurrByMember[m])
+				}
+			}
+			if rev, ok := pickLatestReview(gained); ok {
+				commentedReviewer = rev.AuthorLogin
+			}
+		}
+	}
+	dismissedMembers, dismissedByMember := dismissedSet(curr, in.Previous)
+	prevDismissedMembers := []string{}
+	if stored, ok := priorValues[string(EventReviewDismissed)]; ok {
+		for _, m := range strings.Split(stored.Observed, ",") {
+			if m = strings.TrimSpace(m); m != "" {
+				prevDismissedMembers = append(prevDismissedMembers, m)
+			}
+		}
+	}
+	dismissedCond := in.Previous != nil && gainsMember(dismissedMembers, prevDismissedMembers)
+	dismissedReviewer := ""
+	if dismissedCond {
+		// LOW-2: pick from gained members only, mirroring
+		// review_commented above.
+		prevSet := make(map[string]bool, len(prevDismissedMembers))
+		for _, m := range prevDismissedMembers {
+			prevSet[m] = true
+		}
+		gained := []github.Review{}
+		for _, m := range dismissedMembers {
+			if !prevSet[m] {
+				gained = append(gained, dismissedByMember[m])
+			}
+		}
+		if rev, ok := pickLatestReview(gained); ok {
+			dismissedReviewer = rev.AuthorLogin
+		}
+	}
+	requestedCurr := reviewRequestIdentities(curr.ReviewRequests)
+	requestedCond := false
+	requestedReviewer := ""
+	if in.Previous != nil {
+		gained := identityDiff(requestedCurr, reviewRequestIdentities(in.Previous.ReviewRequests))
+		if len(gained) > 0 {
+			requestedCond = true
+			requestedReviewer = identityNamePart(gained[0])
+		}
+	}
+	removedCurr := []string{}
+	removedReviewer := ""
+	if in.Previous != nil {
+		removedCurr = removedRequestIdentities(in.Previous.ReviewRequests, curr, in.LastPollAt)
+		if len(removedCurr) > 0 {
+			removedReviewer = identityNamePart(removedCurr[0])
+		}
+	}
+	threadsResolvedCond := in.Previous != nil && prevCount > 0 && curr.UnresolvedThreadCount == 0
+	ciPendingCur := ""
+	if after.CI == CIPending {
+		ciPendingCur = pendingCIValue(curr)
+	}
+	// MED-1 (owner ruling): ci_pending fires only on entering
+	// pending; pending->pending (new head, restarted checks) does
+	// not fire — new_commits covers pushes.
+	ciPendingCond := in.Previous != nil && after.CI == CIPending && prevCI != CIPending
+
 	return []eventDimension{
 		{name: EventPRAdded, cond: in.Previous == nil && !in.Baseline && curr.State == "OPEN", cur: prAddedCur, seedExempt: true, blockedBy: after.BlockedBy},
 		{name: EventReviewApproved, cond: prevDecision != "APPROVED" && curr.ReviewDecision == "APPROVED", cur: approvedCur, reviewer: approvedReviewer, blockedBy: after.BlockedBy, approvers: approvers},
 		{name: EventReviewChangesRequested, cond: crCond, cur: crCur, reviewer: crReviewer, blockedBy: after.BlockedBy, crReviewers: crReviewers},
+		{name: EventReviewCommented, cond: commentedCond, cur: strings.Join(commentedCurrMembers, ","), reviewer: commentedReviewer, blockedBy: after.BlockedBy},
+		{name: EventReviewDismissed, cond: dismissedCond, cur: strings.Join(dismissedMembers, ","), reviewer: dismissedReviewer, blockedBy: after.BlockedBy},
+		{name: EventReviewerRequested, cond: requestedCond, cur: strings.Join(requestedCurr, ","), reviewer: requestedReviewer, blockedBy: after.BlockedBy},
+		{name: EventReviewerRemoved, cond: len(removedCurr) > 0, cur: strings.Join(removedCurr, ","), reviewer: removedReviewer, blockedBy: after.BlockedBy},
 		{name: EventNewUnresolvedComment, cond: curr.UnresolvedThreadCount > prevCount, cur: fmt.Sprintf("%s:%d:%d", curr.HeadRefOid, curr.UnresolvedThreadCount, epoch), blockedBy: after.BlockedBy},
+		{name: EventThreadsResolved, cond: threadsResolvedCond, cur: fmt.Sprintf("%s:%d:%d", curr.HeadRefOid, curr.UnresolvedThreadCount, epoch), blockedBy: after.BlockedBy},
+		{name: EventCIPending, cond: ciPendingCond, cur: ciPendingCur, blockedBy: after.BlockedBy},
 		{name: EventCIPassed, cond: after.CI == CIGreen && prevCI != CIGreen, cur: ciPassedCur, blockedBy: after.BlockedBy},
 		{name: EventCIFailed, cond: ciFailedCond, cur: ciFailedCur, blockedBy: after.BlockedBy},
 		{name: EventPRConflicted, cond: curr.Mergeable == "CONFLICTING" && prevMergeable != "CONFLICTING", cur: conflictCur, blockedBy: after.BlockedBy},
@@ -957,6 +1151,131 @@ func latestCompletedAt(checks []github.Check) time.Time {
 		}
 	}
 	return latest
+}
+
+// commentedSet returns the sorted (identity,submittedAt) members
+// of pr's per-author latest reviews in state COMMENTED, plus the
+// member -> winning review map. Member encoding is
+// identity + ":" + submittedAt (RFC3339Nano, "" when zero).
+func commentedSet(pr github.PR) ([]string, map[string]github.Review) {
+	byMember := map[string]github.Review{}
+	members := []string{}
+	latest := latestReviewsByAuthor(pr)
+	for _, id := range sortedReviewIdentities(latest) {
+		rev := latest[id]
+		if rev.State != "COMMENTED" {
+			continue
+		}
+		member := id + ":" + formatKeyTime(rev.SubmittedAt)
+		byMember[member] = rev
+		members = append(members, member)
+	}
+	return sortedIdentities(members), byMember
+}
+
+// dismissedSet returns the sorted (identity,submittedAt) members
+// for reviewers whose Previous latest review was APPROVED or
+// CHANGES_REQUESTED and who are now absent from curr's latest
+// reviews or latest DISMISSED, plus the member -> previous review
+// map (for Reviewer selection over gained members). The
+// submittedAt in each member is the PREVIOUS review's. A nil
+// previous yields no members.
+func dismissedSet(curr github.PR, previous *github.PR) ([]string, map[string]github.Review) {
+	if previous == nil {
+		return []string{}, nil
+	}
+	currLatest := latestReviewsByAuthor(curr)
+	prevLatest := latestReviewsByAuthor(*previous)
+	members := []string{}
+	byMember := map[string]github.Review{}
+	for _, id := range sortedReviewIdentities(prevLatest) {
+		prevRev := prevLatest[id]
+		if prevRev.State != "APPROVED" && prevRev.State != "CHANGES_REQUESTED" {
+			continue
+		}
+		currRev, ok := currLatest[id]
+		if ok && currRev.State != "DISMISSED" {
+			continue
+		}
+		member := id + ":" + formatKeyTime(prevRev.SubmittedAt)
+		byMember[member] = prevRev
+		members = append(members, member)
+	}
+	return sortedIdentities(members), byMember
+}
+
+// identityNamePart returns the login-or-slug part of an identity
+// (everything after the kind prefix's first colon), or the whole
+// string when it carries no colon.
+func identityNamePart(identity string) string {
+	if i := strings.Index(identity, ":"); i >= 0 {
+		return identity[i+1:]
+	}
+	return identity
+}
+
+// identityDiff returns the sorted members of current absent from
+// previous.
+func identityDiff(current, previous []string) []string {
+	prev := make(map[string]bool, len(previous))
+	for _, id := range previous {
+		prev[id] = true
+	}
+	out := []string{}
+	for _, id := range current {
+		if !prev[id] {
+			out = append(out, id)
+		}
+	}
+	return sortedIdentities(out)
+}
+
+// removedRequestIdentities returns the sorted request identities
+// present in previousRequests, absent from curr's requests, and
+// with no review in curr by that login (lowercased name part)
+// submitted after lastPollAt (zero time compares as "any submitted
+// review suppresses"). Invisibility windows are documented on the
+// reviewer_removed row in eventDimensions.
+func removedRequestIdentities(previousRequests []github.ReviewRequest, curr github.PR, lastPollAt *time.Time) []string {
+	threshold := time.Time{}
+	if lastPollAt != nil {
+		threshold = *lastPollAt
+	}
+	currIDs := reviewRequestIdentities(curr.ReviewRequests)
+	removed := identityDiff(reviewRequestIdentities(previousRequests), currIDs)
+	out := []string{}
+	for _, id := range removed {
+		login := strings.ToLower(identityNamePart(id))
+		suppressed := false
+		for _, rev := range curr.LatestReviews {
+			if strings.ToLower(strings.TrimSpace(rev.AuthorLogin)) == login && rev.SubmittedAt.After(threshold) {
+				suppressed = true
+				break
+			}
+		}
+		if !suppressed {
+			out = append(out, id)
+		}
+	}
+	return sortedIdentities(out)
+}
+
+// pendingCIValue is the ci_pending cur value for one snapshot:
+// headOid + ":" + the latest StartedAt among pending checks,
+// falling back to the latest completedAt when no pending check
+// carries a startedAt (StatusContexts and pre-B3 snapshots).
+func pendingCIValue(pr github.PR) string {
+	var latestStarted time.Time
+	for _, check := range pr.Checks {
+		if CategorizeCheck(check) == CheckPending && check.StartedAt.After(latestStarted) {
+			latestStarted = check.StartedAt
+		}
+	}
+	ts := latestStarted
+	if ts.IsZero() {
+		ts = latestCompletedAt(pr.Checks)
+	}
+	return pr.HeadRefOid + ":" + formatKeyTime(ts)
 }
 
 func gainsMember(current, previous []string) bool {

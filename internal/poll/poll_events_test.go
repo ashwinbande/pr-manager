@@ -144,7 +144,10 @@ func TestPollReminderLifecycleAndApprovalPersisted(t *testing.T) {
 	// persisted alongside the snapshot.
 	*now = now.Add(30 * time.Minute)
 	res = mustPoll(t, &poller)
-	wantPollEvents(t, res, "review_approved", "ci_passed", "ready_to_merge")
+	// B5: alice's request disappears with her approval; her
+	// submittedAt (15:00) predates the prior poll (15:30), so
+	// reviewer_removed is not suppressed.
+	wantPollEvents(t, res, "review_approved", "reviewer_removed", "ci_passed", "ready_to_merge")
 	entry, _ = snapshotOf(t, st, backend7002)
 	if entry.WaitingSince != nil || entry.LastRemindedAt != nil {
 		t.Fatalf("poll5 clock = %v/%v, want cleared on approval", entry.WaitingSince, entry.LastRemindedAt)

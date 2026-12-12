@@ -39,8 +39,8 @@ func TestPollD17NewlyTrackedApprovedGreenSeedsSilently(t *testing.T) {
 	res := mustPoll(t, &poller)
 	wantPollEvents(t, res, "pr_added")
 	entry, _ := snapshotOf(t, st, backend7002)
-	if len(entry.EventValues) != 18 {
-		t.Fatalf("poll1 event_values = %v, want 18 seeded dimensions", entry.EventValues)
+	if len(entry.EventValues) != 24 {
+		t.Fatalf("poll1 event_values = %v, want 24 seeded dimensions", entry.EventValues)
 	}
 	wantSeeded := map[string]string{
 		"review_approved": "alice:2026-12-11T11:00:00Z",
@@ -117,8 +117,8 @@ func TestPollD17LegacyStateSeedsSilentlyOnUpgrade(t *testing.T) {
 	res = mustPoll(t, &poller)
 	wantPollEvents(t, res)
 	entry, _ = snapshotOf(t, st, backend7002)
-	if len(entry.EventValues) != 18 {
-		t.Fatalf("upgrade poll event_values = %v, want 18 seeded dimensions", entry.EventValues)
+	if len(entry.EventValues) != 24 {
+		t.Fatalf("upgrade poll event_values = %v, want 24 seeded dimensions", entry.EventValues)
 	}
 	wantSeeded := map[string]string{
 		"review_approved": "alice:2026-12-11T11:00:00Z",
@@ -169,8 +169,8 @@ func TestPollB4LifecycleEvents(t *testing.T) {
 		t.Fatalf("pr_added key = %q, want tracked URL %q", got, backend7002)
 	}
 	entry, _ := snapshotOf(t, st, backend7002)
-	if len(entry.EventValues) != 18 {
-		t.Fatalf("poll1 event_values = %d entries, want 18 seeded dimensions", len(entry.EventValues))
+	if len(entry.EventValues) != 24 {
+		t.Fatalf("poll1 event_values = %d entries, want 24 seeded dimensions", len(entry.EventValues))
 	}
 
 	// Identical second poll: pr_added does not refire.
@@ -179,6 +179,9 @@ func TestPollB4LifecycleEvents(t *testing.T) {
 	wantPollEvents(t, res)
 
 	// Draft entry + new head + retitle in one poll, in poll order.
+	// B5/MED-1: CI was already pending, so the new head does NOT
+	// fire ci_pending (entering pending only); new_commits covers
+	// the push.
 	*now = now.Add(time.Hour)
 	res = mustPoll(t, &poller)
 	wantPollEvents(t, res, "draft_entered", "new_commits", "title_changed")
