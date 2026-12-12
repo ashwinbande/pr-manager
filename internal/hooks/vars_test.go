@@ -489,7 +489,7 @@ func TestCyclicVarViaPlaceholderFailsSafeNoExecution(t *testing.T) {
 		t.Errorf("log = %+v, want only the sibling record", entries)
 	}
 	// The renderer itself refuses the cycle with the sentinel error.
-	if _, err := RenderVarValue(cyclicVars(t)["self"]); !errors.Is(err, ErrVarRenderCycle) {
+	if _, err := store.RenderVarValue(cyclicVars(t)["self"]); !errors.Is(err, ErrVarRenderCycle) {
 		t.Errorf("RenderVarValue(cyclic) err = %v, want ErrVarRenderCycle", err)
 	}
 }
@@ -573,7 +573,7 @@ func TestDoublingAnchorsHitSizeCapFast(t *testing.T) {
 	sb.WriteString("top: *a18\n")
 	vars := mustVars(t, sb.String())
 	start := time.Now()
-	_, err := RenderVarValue(vars["top"])
+	_, err := store.RenderVarValue(vars["top"])
 	elapsed := time.Since(start)
 	if !errors.Is(err, ErrVarRenderTooLarge) {
 		t.Fatalf("RenderVarValue(doubling) err = %v, want ErrVarRenderTooLarge", err)
@@ -590,7 +590,7 @@ func TestDoublingAnchorsHitSizeCapFast(t *testing.T) {
 func TestVarDepthCap(t *testing.T) {
 	deep := strings.Repeat("[", 120) + "x" + strings.Repeat("]", 120)
 	vars := mustVars(t, "deep: "+deep+"\n")
-	if _, err := RenderVarValue(vars["deep"]); !errors.Is(err, ErrVarRenderTooDeep) {
+	if _, err := store.RenderVarValue(vars["deep"]); !errors.Is(err, ErrVarRenderTooDeep) {
 		t.Fatalf("RenderVarValue(deep) err = %v, want ErrVarRenderTooDeep", err)
 	}
 }
@@ -599,11 +599,11 @@ func TestNormalAnchorReuseStillRenders(t *testing.T) {
 	// Same anchor twice in NON-cyclic positions: path-set membership
 	// ends when the first subtree returns, so the second renders.
 	vars := mustVars(t, "shared: &s hello\npair: [*s, *s]\nm: &m {k: v}\nboth: [*m, *m]\n")
-	got, err := RenderVarValue(vars["pair"])
+	got, err := store.RenderVarValue(vars["pair"])
 	if err != nil || got != "hello,hello" {
 		t.Errorf("pair = %q err=%v, want hello,hello", got, err)
 	}
-	got, err = RenderVarValue(vars["both"])
+	got, err = store.RenderVarValue(vars["both"])
 	if err != nil || got != `{"k":"v"},{"k":"v"}` {
 		t.Errorf("both = %q err=%v, want the mapping rendered twice", got, err)
 	}

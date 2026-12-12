@@ -11,7 +11,7 @@ parts GitHub cannot know.
 Local files only. No server, no database, no stored tokens: all GitHub
 access goes through your existing `gh` auth, and the only other network
 activity is whatever your own hook commands do. Spec: `SPEC.md` (v2.0);
-build history and acceptance checklist: `tasks/todo.md`.
+build history and acceptance checklist: `docs/history/todo.md`.
 
 ## Build
 
@@ -194,7 +194,7 @@ CLI — `pr|feature add-hook|remove-hook|list-hooks`,
 `pr add` / `feature create` — or by hand-editing `tracking.yaml`
 (trusted code: its hooks run unattended). `hooks test` gained
 `--feature` and `--scope`. Full design: `SPEC.md` v2.0 (design record:
-`SPEC-HOOKS-V2.md`).
+`docs/history/SPEC-HOOKS-V2.md`).
 
 Schedules (stage d): a feature or PR may carry named cron `schedules:`
 in `tracking.yaml` (five-field cron, optional `timezone:`/`expiry:`).

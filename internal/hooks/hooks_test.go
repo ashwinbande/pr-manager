@@ -345,7 +345,7 @@ func TestEffectiveTimeoutResolution(t *testing.T) {
 		{store.HookConfig{TimeoutSeconds: intPtr(0)}, cfg, 12},
 	}
 	for i, tc := range cases {
-		if got := EffectiveTimeoutSeconds(tc.hook, tc.cfg); got != tc.want {
+		if got := store.EffectiveTimeoutSeconds(tc.hook, tc.cfg); got != tc.want {
 			t.Errorf("case %d: got %d, want %d", i, got, tc.want)
 		}
 	}

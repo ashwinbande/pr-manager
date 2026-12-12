@@ -165,9 +165,9 @@ func FeatureCountsFor(prs []FeaturePRSnapshot) FeatureCounts {
 	return out
 }
 
-// FeatureCountsForInputs is FeatureCountsFor over DetectFeatures
+// featureCountsForInputs is FeatureCountsFor over DetectFeatures
 // inputs (nil snapshot => empty state).
-func FeatureCountsForInputs(prs []FeaturePRInput) FeatureCounts {
+func featureCountsForInputs(prs []FeaturePRInput) FeatureCounts {
 	snaps := make([]FeaturePRSnapshot, 0, len(prs))
 	for _, pr := range prs {
 		snap := FeaturePRSnapshot{URL: pr.URL}
@@ -283,7 +283,7 @@ func DetectFeatures(in FeatureInput) FeatureDetection {
 		if present && cur && !prior {
 			events = append(events, Event{
 				Name: name,
-				Context: FeatureCountsForInputs(in.PRs).Stamp(EventContext{
+				Context: featureCountsForInputs(in.PRs).Stamp(EventContext{
 					Event:   name,
 					Feature: in.Name,
 				}),

@@ -2,7 +2,7 @@
 
 ## Overview
 
-Build `pr-manager` — a single Go binary with TUI, CLI, and launchd daemon modes — exactly as specified in `../SPEC.md` v1.2. Owner chose **plan-only, no spike**: GraphQL-schema and YAML-node risks (below) are retired inside the earliest tasks that touch them, with the fake-`gh` harness as the safety net, instead of a separate spike phase. Sequencing follows the spec's capability map, sliced into vertical, testable increments: after Phase 3 the tool is already usable from the CLI; the daemon (Phase 4) makes it autonomous; the TUI (Phase 6) is the last layer because it is pure view over an already-complete core (SPEC §3, §10.1).
+Build `pr-manager` — a single Go binary with TUI, CLI, and launchd daemon modes — exactly as specified in `../../SPEC.md` v1.2. Owner chose **plan-only, no spike**: GraphQL-schema and YAML-node risks (below) are retired inside the earliest tasks that touch them, with the fake-`gh` harness as the safety net, instead of a separate spike phase. Sequencing follows the spec's capability map, sliced into vertical, testable increments: after Phase 3 the tool is already usable from the CLI; the daemon (Phase 4) makes it autonomous; the TUI (Phase 6) is the last layer because it is pure view over an already-complete core (SPEC §3, §10.1).
 
 Task list (normative, with acceptance + verification per task): `todo.md` in this directory.
 

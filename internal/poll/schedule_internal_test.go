@@ -15,7 +15,7 @@ import (
 // section 6): baseline/reset rules, due-slot selection with
 // expiry/superseded accounting, enumeration termination, and the
 // DST fall-back double slot. Poll-level behaviour (suppression,
-// state writes, event order) is covered in poll_d3_test.go.
+// state writes, event order) is covered in poll_schedule_test.go.
 
 func mustCronD3(t *testing.T, expr, tz string) interface{ Next(time.Time) time.Time } {
 	t.Helper()

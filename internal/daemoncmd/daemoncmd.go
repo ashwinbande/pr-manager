@@ -188,15 +188,15 @@ func VersionString(ldVersion string) string {
 	if ldVersion != "" && ldVersion != "dev" {
 		return ldVersion
 	}
-	if rev := VCSRevision(); rev != "" {
+	if rev := vcsRevision(); rev != "" {
 		return "dev (" + rev + ")"
 	}
 	return "dev"
 }
 
-// VCSRevision returns the short VCS revision stamped into the
+// vcsRevision returns the short VCS revision stamped into the
 // binary at build time ("" when built outside a checkout).
-func VCSRevision() string {
+func vcsRevision() string {
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return ""

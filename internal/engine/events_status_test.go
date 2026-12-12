@@ -1,11 +1,10 @@
 package engine
 
 import (
-	"testing"
-	"time"
-
 	"pr-manager/internal/github"
 	"pr-manager/internal/store"
+	"testing"
+	"time"
 )
 
 // B6 (SPEC-HOOKS-V2 section 5.2 manual-flag + status events, D23):

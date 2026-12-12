@@ -1,10 +1,9 @@
 package engine
 
 import (
+	"pr-manager/internal/store"
 	"testing"
 	"time"
-
-	"pr-manager/internal/store"
 )
 
 // B4 (SPEC-HOOKS-V2 section 5.2 batch 1, lifecycle): the eight new

@@ -1,11 +1,10 @@
 package engine
 
 import (
-	"testing"
-	"time"
-
 	"pr-manager/internal/github"
 	"pr-manager/internal/store"
+	"testing"
+	"time"
 )
 
 // B2 (SPEC-HOOKS-V2 D15/D16/D17): first observation seeds every

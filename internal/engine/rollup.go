@@ -29,8 +29,8 @@ type FeatureRollup struct {
 	Done bool
 }
 
-// ComputeRollup aggregates derived PRs into a Rollup.
-func ComputeRollup(derived []Derived) Rollup {
+// computeRollup aggregates derived PRs into a Rollup.
+func computeRollup(derived []Derived) Rollup {
 	statuses := make([]Status, 0, len(derived))
 	for _, d := range derived {
 		statuses = append(statuses, d.Status)
@@ -40,12 +40,12 @@ func ComputeRollup(derived []Derived) Rollup {
 
 // ComputeRepoRollup aggregates one repo group's PRs.
 func ComputeRepoRollup(derived []Derived) Rollup {
-	return ComputeRollup(derived)
+	return computeRollup(derived)
 }
 
 // ComputeFeatureRollup aggregates one feature's PRs across repos.
 func ComputeFeatureRollup(derived []Derived) FeatureRollup {
-	roll := ComputeRollup(derived)
+	roll := computeRollup(derived)
 	return FeatureRollup{
 		Rollup: roll,
 		Done:   roll.Total >= 1 && roll.Open == 0,

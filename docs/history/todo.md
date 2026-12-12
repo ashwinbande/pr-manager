@@ -1,6 +1,6 @@
 # Task List: prtui — plan only, spike skipped (owner decision 2026-12-11)
 
-Source of truth for behaviour: `../SPEC.md` v1.2. Every acceptance criterion below cites the governing SPEC section. Build commands per task: `go test ./...` and `go build -o prtui .` (finalised in Task 1).
+Source of truth for behaviour: `../../SPEC.md` v1.2. Every acceptance criterion below cites the governing SPEC section. Build commands per task: `go test ./...` and `go build -o prtui .` (finalised in Task 1).
 
 ## Task 0: Owner decision — repo home, name, module path
 

@@ -1,12 +1,11 @@
 package engine
 
 import (
+	"pr-manager/internal/github"
+	"pr-manager/internal/store"
 	"strings"
 	"testing"
 	"time"
-
-	"pr-manager/internal/github"
-	"pr-manager/internal/store"
 )
 
 // B5 (SPEC-HOOKS-V2 section 5.2 batch 2, review activity): the six

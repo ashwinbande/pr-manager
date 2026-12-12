@@ -151,17 +151,11 @@ func FirstReferencedVarRenderError(command string, vars store.VarMap) (string, e
 			continue
 		}
 		checked[actualKey] = true
-		if _, err := RenderVarValue(node); err != nil {
+		if _, err := store.RenderVarValue(node); err != nil {
 			return ref.Key, err
 		}
 	}
 	return "", nil
-}
-
-// VarEnvName returns the PR_MANAGER_VAR_<KEY> env var name for a var
-// key (upper-cased, '-'→'_').
-func VarEnvName(key string) string {
-	return config.VarEnvName(key)
 }
 
 // varEnvEntries returns the PR_MANAGER_VAR_* env entries for vars
@@ -181,7 +175,7 @@ func varEnvEntries(vars store.VarMap) []string {
 	type pair struct{ envName, key, entry string }
 	pairs := make([]pair, 0, len(vars))
 	for key, node := range vars {
-		rendered, err := RenderVarValue(node)
+		rendered, err := store.RenderVarValue(node)
 		if err != nil {
 			continue
 		}
@@ -209,10 +203,4 @@ func varsFromArg(vars []store.VarMap) store.VarMap {
 		return nil
 	}
 	return vars[0]
-}
-
-// RenderVarValue renders one var value node verbatim (see
-// store.RenderVarValue for the full contract).
-func RenderVarValue(node *yaml.Node) (string, error) {
-	return store.RenderVarValue(node)
 }

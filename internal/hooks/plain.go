@@ -80,7 +80,7 @@ func renderPlainText(text string, ctx engine.EventContext, vars store.VarMap) (s
 		if !ok {
 			return "", &UnsetVarError{Var: ref.Key}
 		}
-		if _, err := RenderVarValue(node); err != nil {
+		if _, err := store.RenderVarValue(node); err != nil {
 			return "", fmt.Errorf("cannot render notify text %q: var %q: %w", text, ref.Key, err)
 		}
 	}
@@ -99,7 +99,7 @@ func renderPlainText(text string, ctx engine.EventContext, vars store.VarMap) (s
 		end := i + 2 + closeIdx + 2
 		inner := strings.TrimSpace(text[i+2 : i+2+closeIdx])
 		if key, isVar := config.VarPlaceholderKey(inner); isVar {
-			v, err := RenderVarValue(vars[key])
+			v, err := store.RenderVarValue(vars[key])
 			if err != nil {
 				return "", fmt.Errorf("cannot render notify text %q: var %q: %w", text, key, err)
 			}

@@ -1,9 +1,8 @@
 package engine
 
 import (
-	"testing"
-
 	"pr-manager/internal/github"
+	"testing"
 )
 
 // D4: PRContextForSchedule takes its snapshot by value, so there

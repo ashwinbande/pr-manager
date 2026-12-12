@@ -44,7 +44,6 @@ import (
 	"io/fs"
 	"math"
 	"os"
-	"path/filepath"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -260,12 +259,12 @@ func AcquirePIDFile(s *store.Store, pid int) (func() error, error) {
 	if err := store.WriteFileAtomic(path, []byte(fmt.Sprintf("%d\n", pid))); err != nil {
 		return nil, fmt.Errorf("daemon: write pidfile %s: %w", path, err)
 	}
-	return func() error { return RemovePIDFileIfOurs(s, pid) }, nil
+	return func() error { return removePIDFileIfOurs(s, pid) }, nil
 }
 
-// RemovePIDFileIfOurs removes daemon.pid only if it still records pid,
+// removePIDFileIfOurs removes daemon.pid only if it still records pid,
 // so a shutting-down daemon never deletes a successor's pidfile.
-func RemovePIDFileIfOurs(s *store.Store, pid int) error {
+func removePIDFileIfOurs(s *store.Store, pid int) error {
 	if s == nil {
 		return errors.New("daemon: nil store")
 	}
@@ -286,11 +285,11 @@ func RemovePIDFileIfOurs(s *store.Store, pid int) error {
 // RotateDaemonLog rotates path to path.1 (shifting .1->.2->.3, oldest
 // deleted) when it exceeds MaxDaemonLogBytes. SPEC 6.
 func RotateDaemonLog(path string) error {
-	return RotateLogFile(path, MaxDaemonLogBytes)
+	return rotateLogFile(path, MaxDaemonLogBytes)
 }
 
-// RotateLogFile is RotateDaemonLog with an explicit threshold.
-func RotateLogFile(path string, maxBytes int64) error {
+// rotateLogFile is RotateDaemonLog with an explicit threshold.
+func rotateLogFile(path string, maxBytes int64) error {
 	st, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -550,6 +549,3 @@ func (l *Loop) wait(ctx context.Context, wake <-chan struct{}, delay time.Durati
 		}
 	}
 }
-
-// DaemonLogPathFor is a small convenience for callers holding only a dir.
-func DaemonLogPathFor(dir string) string { return filepath.Join(dir, "daemon.log") }

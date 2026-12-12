@@ -1,20 +1,20 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"pr-manager/internal/engine"
+	"pr-manager/internal/poll"
+	"pr-manager/internal/store"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"pr-manager/internal/engine"
-	"pr-manager/internal/poll"
-	"pr-manager/internal/store"
 )
 
 // Task 10 loop tests: stub-gh foreground loop (immediate poll fires
@@ -490,4 +490,74 @@ func minInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// A6 daemon-start bar (SPEC-HOOKS-V2 D24, section 7): ValidateConfig
+// stays config-only. A bad tracking entry never refuses the daemon;
+// a bad config global var does.
+func TestValidateConfigIgnoresBadTracking(t *testing.T) {
+	s, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+	writeTestFile(t, s.ConfigPath(), "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\n")
+	writeTestFile(t, s.TrackingPath(), "tracking_version: 1\nfeatures:\n  - name: Feature\n"+
+		"    vars:\n      \"bad key\": x\n"+
+		"    prs:\n      - url: https://github.com/delightiq/diq-backend/pull/7002\n"+
+		"        hooks:\n          bogus_event:\n            - command: 'echo \"{{title}}\"'\n")
+	if err := ValidateConfig(s); err != nil {
+		t.Fatalf("ValidateConfig with bad tracking = %v, want nil (tracking must never refuse the daemon)", err)
+	}
+}
+
+func TestValidateConfigRefusesBadGlobalVar(t *testing.T) {
+	s, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+	writeTestFile(t, s.ConfigPath(), "config_version: 1\nvars:\n  \"bad key\": x\n")
+	if err := ValidateConfig(s); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("ValidateConfig with bad global var = %v, want ErrInvalidConfig (config bar)", err)
+	}
+}
+
+// A3: every skipped decode unit in a poll Result gets exactly one
+// daemon.log line (on success and on the error path alike).
+
+func TestRunCycleLogsSkippedUnits(t *testing.T) {
+	st := newLoopStore(t, "config_version: 1\npoll_interval_seconds: 90\n")
+	unit := store.SkippedUnit{
+		Feature: "F", PRURL: "https://github.com/a/b/pull/1",
+		Block: "schedules", Item: "daily", Reason: "bad field type",
+	}
+
+	var log bytes.Buffer
+	loop := &Loop{Store: st, Log: &log}
+	loop.pollOnce = func(ctx context.Context) (poll.Result, error) {
+		return poll.Result{
+			Failures: map[string]string{},
+			Events:   []engine.Event{},
+			Skipped:  []store.SkippedUnit{unit},
+		}, nil
+	}
+	loop.runCycle(context.Background())
+	out := log.String()
+	if n := strings.Count(out, "skipped schedules"); n != 1 {
+		t.Fatalf("skip lines = %d, want exactly 1 in:\n%s", n, out)
+	}
+	if !strings.Contains(out, `"daily"`) || !strings.Contains(out, "https://github.com/a/b/pull/1") {
+		t.Fatalf("skip line missing item/entry:\n%s", out)
+	}
+
+	// Error path: skips collected before a structural abort are
+	// still logged (PollOnce returns them in Result).
+	log.Reset()
+	loop.pollOnce = func(ctx context.Context) (poll.Result, error) {
+		return poll.Result{Skipped: []store.SkippedUnit{unit}}, context.DeadlineExceeded
+	}
+	loop.runCycle(context.Background())
+	out = log.String()
+	if n := strings.Count(out, "skipped schedules"); n != 1 {
+		t.Fatalf("error-path skip lines = %d, want exactly 1 in:\n%s", n, out)
+	}
 }

@@ -64,9 +64,9 @@ func NewNodeFile(path string) *NodeFile {
 	}
 }
 
-// LoadNodeFile reads path and parses it as a yaml.Node tree. A malformed
+// loadNodeFile reads path and parses it as a yaml.Node tree. A malformed
 // file yields a *ParseError with file:line detail and modifies nothing.
-func LoadNodeFile(path string) (*NodeFile, error) {
+func loadNodeFile(path string) (*NodeFile, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
@@ -155,7 +155,7 @@ func (f *NodeFile) refreshAfterWrite(data []byte) {
 
 // LoadNode loads the YAML node file at path.
 func (s *Store) LoadNode(path string) (*NodeFile, error) {
-	return LoadNodeFile(path)
+	return loadNodeFile(path)
 }
 
 // SaveNode writes f's (already mutated) document tree back to its path,
@@ -226,7 +226,7 @@ func (s *Store) UpdateNode(loaded *NodeFile, mutate func(doc *yaml.Node) error) 
 
 	// Re-read under the lock. This is the fresh base for the mutation
 	// whether or not the hash changed (identical hash => same content).
-	fresh, err := LoadNodeFile(loaded.Path)
+	fresh, err := loadNodeFile(loaded.Path)
 	if err != nil {
 		return err
 	}

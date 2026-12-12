@@ -18,11 +18,11 @@ import (
 
 // CommandRunner runs an external command and returns its combined
 // output. Tests substitute a fake launchctl; production uses
-// ExecCommandRunner.
+// execCommandRunner.
 type CommandRunner func(name string, args ...string) (string, error)
 
-// ExecCommandRunner is the production CommandRunner (exec + combined output).
-func ExecCommandRunner(name string, args ...string) (string, error) {
+// execCommandRunner is the production CommandRunner (exec + combined output).
+func execCommandRunner(name string, args ...string) (string, error) {
 	out, err := exec.Command(name, args...).CombinedOutput()
 	return string(out), err
 }
@@ -50,7 +50,7 @@ type Manager struct {
 	// entry, when set, overrides CapturedPATH verbatim; other entries
 	// are carried into the plist verbatim.
 	Environment map[string]string
-	// Runner runs launchctl; nil means ExecCommandRunner.
+	// Runner runs launchctl; nil means execCommandRunner.
 	Runner CommandRunner
 	// PIDAliveFunc checks pidfile liveness; nil means store.PIDAlive.
 	PIDAliveFunc func(int) bool
@@ -102,7 +102,7 @@ func (m *Manager) runner() CommandRunner {
 	if m.Runner != nil {
 		return m.Runner
 	}
-	return ExecCommandRunner
+	return execCommandRunner
 }
 
 func (m *Manager) pidAlive(pid int) bool {

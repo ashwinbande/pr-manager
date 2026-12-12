@@ -187,10 +187,10 @@ func PlaceholderValues(ctx engine.EventContext) map[string]string {
 	}
 }
 
-// ShellEscape wraps value as a single shell token: 'value' with every
+// shellEscape wraps value as a single shell token: 'value' with every
 // embedded ' escaped as '\” (close, escaped quote, reopen). The
 // empty string becomes ”.
-func ShellEscape(value string) string {
+func shellEscape(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
@@ -211,8 +211,7 @@ func ShellEscape(value string) string {
 // is a hard refusal (an *UnsetVarError wrapping no partial output):
 // Render never renders an unset var empty, so no caller can execute
 // the D13 hazard (`rm -rf {{vars.repo_path}}/build` with no repo_path).
-// Set-but-empty ("" or null) vars render empty on purpose. Use
-// RenderWithVars for an explicit non-variadic call.
+// Set-but-empty ("" or null) vars render empty on purpose.
 func Render(command string, ctx engine.EventContext, vars ...store.VarMap) (string, error) {
 	varsMap := varsFromArg(vars)
 	if problems := config.ScanCommand(command); len(problems) > 0 {
@@ -259,7 +258,7 @@ func Render(command string, ctx engine.EventContext, vars ...store.VarMap) (stri
 				if !ok {
 					return "", fmt.Errorf("cannot render hook command %q: %w", command, &UnsetVarError{Var: key})
 				}
-				v, verr := RenderVarValue(node)
+				v, verr := store.RenderVarValue(node)
 				if verr != nil {
 					return "", fmt.Errorf("cannot render hook command %q: var %q: %w", command, key, verr)
 				}
@@ -269,7 +268,7 @@ func Render(command string, ctx engine.EventContext, vars ...store.VarMap) (stri
 			} else {
 				return "", fmt.Errorf("cannot render hook command %q: unknown placeholder %s", command, command[i:end])
 			}
-			b.WriteString(ShellEscape(value))
+			b.WriteString(shellEscape(value))
 			i = end
 			continue
 		}
@@ -277,12 +276,6 @@ func Render(command string, ctx engine.EventContext, vars ...store.VarMap) (stri
 		i++
 	}
 	return b.String(), nil
-}
-
-// RenderWithVars is Render with an explicit resolved-vars map (the
-// non-variadic form; see Render).
-func RenderWithVars(command string, ctx engine.EventContext, vars store.VarMap) (string, error) {
-	return Render(command, ctx, vars)
 }
 
 // EnvFor builds the child process environment for one event: the
@@ -299,12 +292,6 @@ func RenderWithVars(command string, ctx engine.EventContext, vars store.VarMap) 
 // no fixed placeholderEnvPairs entry carries the VAR_ prefix.
 func EnvFor(ctx engine.EventContext, vars ...store.VarMap) []string {
 	return envForScope(ctx, varsFromArg(vars), "")
-}
-
-// EnvForWithVars is EnvFor with an explicit resolved-vars map (the
-// non-variadic form; see EnvFor).
-func EnvForWithVars(ctx engine.EventContext, vars store.VarMap) []string {
-	return envForScope(ctx, vars, "")
 }
 
 // envForScope builds the child env plus the env-only PR_MANAGER_SCOPE mirror
@@ -336,15 +323,6 @@ func envForScope(ctx engine.EventContext, vars store.VarMap, scope string) []str
 	}
 	env = append(env, varEntries...)
 	return env
-}
-
-// EffectiveTimeoutSeconds resolves one hook's timeout: the hook's own
-// timeout_seconds, else hook_defaults.timeout_seconds, else 30s.
-// Thin wrapper over store.EffectiveTimeoutSeconds (the single
-// implementation, shared with poll-time snapshot resolution); kept
-// for existing callers.
-func EffectiveTimeoutSeconds(hook store.HookConfig, cfg store.Config) int {
-	return store.EffectiveTimeoutSeconds(hook, cfg)
 }
 
 // OrderedEvents lists the events present in cfg.Hooks in a
@@ -758,7 +736,7 @@ func (r *Runner) runOne(parent context.Context, ectx engine.EventContext, hook s
 	if hook.Notify != nil {
 		return r.runNotify(parent, ectx, hook.Notify.Title, hook.Notify.Body, via, scope, ectx.Feature, "", vars)
 	}
-	return r.runCmd(parent, ectx, hook.Command, EffectiveTimeoutSeconds(hook, r.Config), via, scope, ectx.Feature, "", vars)
+	return r.runCmd(parent, ectx, hook.Command, store.EffectiveTimeoutSeconds(hook, r.Config), via, scope, ectx.Feature, "", vars)
 }
 
 // runNotify renders and executes one notify action (SPEC-ACTIONS

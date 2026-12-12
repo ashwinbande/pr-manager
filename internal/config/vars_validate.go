@@ -14,8 +14,8 @@ import (
 // These are the reusable checks behind the validation bar table:
 // config validate (config bar and tracking bar), and — via
 // DropInvalidVars — the poll snapshot's runtime drop rule. A9's CLI
-// write path (set-var / add-hook) reuses ValidateVars and the matrix
-// predicates (IsFeatureEvent, IsKnownHookEvent) to reject bad writes.
+// write path (set-var / add-hook) reuses the matrix predicates
+// (IsFeatureEvent, IsKnownHookEvent) to reject bad writes.
 //
 // Size caps: one rendered var value ≤ 128 KiB (store.MaxVarRenderBytes,
 // enforced by the shared renderer) and the total of all rendered
@@ -37,9 +37,9 @@ var SecretLikeVarKeySubstrings = []string{
 	"session", "webhook", "bearer", "credential", "private",
 }
 
-// IsSecretLookingVarKey reports whether key looks secret-bearing per
+// isSecretLookingVarKey reports whether key looks secret-bearing per
 // SecretLikeVarKeySubstrings (substring, case-insensitive).
-func IsSecretLookingVarKey(key string) bool {
+func isSecretLookingVarKey(key string) bool {
 	lower := strings.ToLower(key)
 	for _, sub := range SecretLikeVarKeySubstrings {
 		if strings.Contains(lower, sub) {
@@ -96,7 +96,7 @@ func checkVarBasics(entries []varEntry, errs *[]Issue, warns *[]Issue) {
 		if !IsValidVarKey(e.key) {
 			*errs = append(*errs, Issue{Path: e.path, Line: e.line, Message: fmt.Sprintf("invalid var key %q (want [A-Za-z0-9_-]+)", e.key)})
 		}
-		if IsSecretLookingVarKey(e.key) {
+		if isSecretLookingVarKey(e.key) {
 			*warns = append(*warns, Issue{Path: e.path, Line: e.line, Message: fmt.Sprintf("var key %q looks secret-like: vars are not secrets and are recorded in plain text (SPEC-HOOKS-V2 D10)", e.key)})
 		}
 	}
@@ -153,22 +153,6 @@ func checkVarCollisionsAndTotal(entries []varEntry, sizes map[string]int, basePa
 	if total > MaxTotalVarRenderBytes {
 		*errs = append(*errs, Issue{Path: basePath, Message: fmt.Sprintf("total rendered var values %d bytes exceed the 256 KiB cap (%d bytes)", total, MaxTotalVarRenderBytes)})
 	}
-}
-
-// ValidateVars checks one complete var set at basePath: key charset,
-// secret-looking keys (warnings), per-var and total size caps, and
-// env-name collisions. It is the reusable check for the config bar
-// (global vars) and A9's set-var write path.
-func ValidateVars(vars store.VarMap, basePath string) (errs []Issue, warns []Issue) {
-	entries := make([]varEntry, 0, len(vars))
-	for key, node := range vars {
-		entries = append(entries, varEntry{key: key, node: node, path: basePath + "." + key})
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].key < entries[j].key })
-	checkVarBasics(entries, &errs, &warns)
-	sizes := checkVarSizes(entries, &errs)
-	checkVarCollisionsAndTotal(entries, sizes, basePath, &errs)
-	return errs, warns
 }
 
 // MergeVars merges var maps left-to-right, nearer (later) scopes

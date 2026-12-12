@@ -197,8 +197,8 @@ var completionSpec = []completionNode{
 // flagTakesValue is the single takes_value table for the `commands`
 // catalog (Task 16): every flag offered anywhere in completionSpec
 // appears here, accurate against the real parsers in cli.go
-// (splitGlobalFlags), tracking_cmd.go (parseCmdFlags), and each
-// command's parseBoolFlags call. A flag not listed takes no value.
+// (splitGlobalFlags, parseCmdFlags) and each command's
+// parseBoolFlags call. A flag not listed takes no value.
 var flagTakesValue = map[string]bool{
 	"--add":            true,
 	"--archived":       false,

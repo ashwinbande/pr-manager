@@ -1,0 +1,222 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	tea "github.com/charmbracelet/bubbletea"
+	"pr-manager/internal/core"
+	"strings"
+)
+
+// openComposer opens the approve/comment textarea overlay (SPEC 9.5).
+func (m *Model) openComposer(kind, url string) {
+	m.overlay = overlayComposer
+	m.composerKind = kind
+	m.composerURL = url
+	m.composerText.Reset()
+	m.composerErr = ""
+}
+
+// openPR runs core OpenPR (`gh pr view --web`) off-thread.
+func (m Model) openPR(pr *core.PRListEntry) (tea.Model, tea.Cmd) {
+	svc := m.svc
+	if svc == nil {
+		m.setNotice("open failed: no core service")
+		return m, nil
+	}
+	ref := core.PRRef{Raw: pr.URL}
+	label := prLabel(pr.URL)
+	return m, actionCmd("open", false, func() (string, error) {
+		if _, err := svc.OpenPR(context.Background(), ref); err != nil {
+			return "", err
+		}
+		return "opened " + label + " in browser", nil
+	})
+}
+
+// reRequest runs core ReRequestReview (tree/detail-focus `r`).
+func (m Model) reRequest(pr *core.PRListEntry) (tea.Model, tea.Cmd) {
+	svc := m.svc
+	if svc == nil {
+		m.setNotice("re-request failed: no core service")
+		return m, nil
+	}
+	ref := core.PRRef{Raw: pr.URL}
+	label := prLabel(pr.URL)
+	return m, actionCmd("re-request", true, func() (string, error) {
+		res, err := svc.ReRequestReview(context.Background(), ref)
+		if err != nil {
+			return "", err
+		}
+		// Name both reviewer kinds that were POSTed (users then
+		// teams, one gh POST per kind — SPEC 11).
+		parts := []string{}
+		if len(res.Users) > 0 {
+			parts = append(parts, "users "+strings.Join(res.Users, ", "))
+		}
+		if len(res.Teams) > 0 {
+			parts = append(parts, "teams "+strings.Join(res.Teams, ", "))
+		}
+		return fmt.Sprintf("re-requested review on %s (%s)", label, strings.Join(parts, ", ")), nil
+	})
+}
+
+// openMerge opens the merge modal and loads the LIVE core preflight
+// (SPEC 12) off-thread; the modal states render from mergePF.
+func (m Model) openMerge(pr *core.PRListEntry) (tea.Model, tea.Cmd) {
+	m.overlay = overlayMerge
+	m.mergeURL = pr.URL
+	m.mergePF = nil
+	m.mergeErr = ""
+	m.mergeLoading = true
+	m.mergeStage = 0
+	svc := m.svc
+	url := pr.URL
+	if svc == nil {
+		m.mergeLoading = false
+		m.mergeErr = "no core service"
+		return m, nil
+	}
+	ref := core.PRRef{Raw: url}
+	return m, func() tea.Msg {
+		pf, err := svc.MergePreflight(context.Background(), ref)
+		return mergePreflightMsg{url: url, pf: pf, err: err}
+	}
+}
+
+// markSelfReviewed sets (unset=false) or unsets (unset=true) the
+// self-reviewed flag via core.
+func (m Model) markSelfReviewed(pr *core.PRListEntry, unset bool) (tea.Model, tea.Cmd) {
+	svc := m.svc
+	if svc == nil {
+		m.setNotice("self-reviewed failed: no core service")
+		return m, nil
+	}
+	ref := core.PRRef{Raw: pr.URL}
+	label := prLabel(pr.URL)
+	return m.runSyncAction("self-reviewed", func() (string, error) {
+		res, err := svc.MarkSelfReviewed(ref, unset)
+		if err != nil {
+			return "", err
+		}
+		if unset {
+			return "self-reviewed unset " + label, nil
+		}
+		if res.Noop {
+			return "already self-reviewed " + label, nil
+		}
+		return "self-reviewed " + label, nil
+	})
+}
+
+// markTeamAsked stamps team_asked_at=now via core.
+func (m Model) markTeamAsked(pr *core.PRListEntry) (tea.Model, tea.Cmd) {
+	svc := m.svc
+	if svc == nil {
+		m.setNotice("team-asked failed: no core service")
+		return m, nil
+	}
+	ref := core.PRRef{Raw: pr.URL}
+	label := prLabel(pr.URL)
+	return m.runSyncAction("team-asked", func() (string, error) {
+		if _, err := svc.MarkTeamAsked(ref); err != nil {
+			return "", err
+		}
+		return "team-asked " + label + " now", nil
+	})
+}
+
+// moveStack moves the PR one stack position up (-1, `[`) or down
+// (+1, `]`) via core SetStack (which renumbers the group).
+func (m Model) moveStack(pr *core.PRListEntry, delta int) (tea.Model, tea.Cmd) {
+	target := pr.Stack + delta
+	if target < 1 {
+		m.setNotice("already at top of stack")
+		return m, nil
+	}
+	if pr.StackTotal > 0 && target > pr.StackTotal {
+		m.setNotice("already at bottom of stack")
+		return m, nil
+	}
+	svc := m.svc
+	if svc == nil {
+		m.setNotice("stack failed: no core service")
+		return m, nil
+	}
+	ref := core.PRRef{Raw: pr.URL}
+	label := prLabel(pr.URL)
+	return m.runSyncAction("stack", func() (string, error) {
+		res, err := svc.SetStack(ref, target)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("stack %s now %d/%d", label, res.PR.Stack, len(res.Stack)), nil
+	})
+}
+
+// openPicker loads the move-feature item list through core and opens
+// the picker overlay.
+func (m Model) openPicker(pr *core.PRListEntry) (tea.Model, tea.Cmd) {
+	if m.svc == nil {
+		m.setNotice("move failed: no core service")
+		return m, nil
+	}
+	features, err := m.svc.ListFeatures(false)
+	if err != nil {
+		m.setNotice("move failed: " + err.Error())
+		return m, nil
+	}
+	m.overlay = overlayPicker
+	m.pickerURL = pr.URL
+	m.pickerItems = nil
+	m.pickerCursor = 0
+	for i, f := range features {
+		m.pickerItems = append(m.pickerItems, f.Name)
+		if f.Name == pr.Feature {
+			m.pickerCursor = i
+		}
+	}
+	return m, nil
+}
+
+// openDaemon loads the file-based daemon status through core and
+// opens the D menu. Display + CLI hints only (SPEC 6): this never
+// installs, uninstalls or restarts launchd.
+func (m Model) openDaemon() (tea.Model, tea.Cmd) {
+	m.overlay = overlayDaemon
+	m.daemonStatus = nil
+	m.daemonErr = ""
+	if m.svc == nil {
+		m.daemonErr = "no core service"
+		return m, nil
+	}
+	status, err := m.svc.DaemonStatus()
+	if err != nil {
+		m.daemonErr = err.Error()
+		return m, nil
+	}
+	st := status
+	m.daemonStatus = &st
+	return m, nil
+}
+
+// openLog loads the actions.log tail for the selected PR through
+// core (hooks ReadTail) and opens the read-only L pane.
+func (m Model) openLog(pr *core.PRListEntry) (tea.Model, tea.Cmd) {
+	m.overlay = overlayLog
+	m.logURL = pr.URL
+	m.logEntries = nil
+	m.logErr = ""
+	m.logOffset = 0
+	if m.svc == nil {
+		m.logErr = "no core service"
+		return m, nil
+	}
+	entries, err := m.svc.ActionLogTail(pr.URL, 50)
+	if err != nil {
+		m.logErr = err.Error()
+		return m, nil
+	}
+	m.logEntries = entries
+	return m, nil
+}

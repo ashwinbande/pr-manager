@@ -202,83 +202,83 @@ func (c *cli) cmdPRMerge(args []string) int {
 	return c.printSuccess(result, nil, line)
 }
 
-// --- pr set-var / unset-var / list-vars (SPEC-HOOKS-V2 §9, A8) ---------------
+// `pr comments` (live conversation list) and `pr reply` (thread reply):
+// CLI parity for the TUI comments drawer.
 
-func (c *cli) cmdPRSetVar(args []string) int {
+func (c *cli) cmdPRComments(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager pr set-var <PRREF> <key> <value> [--as-list] [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nSet one PR var (scalar string; --as-list comma-splits into a string list, keeping empty segments). Setting the same value again is a noop (exit 0).\n")
-		return 0
-	}
-	asList := false
-	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{"as-list": &asList})
-	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("pr-manager pr set-var: %v", err), "Run 'pr-manager pr set-var --help' for usage")
-	}
-	if len(positional) != 3 {
-		return c.fail("usage_error", "pr-manager pr set-var: a PRREF, a key, and a value are required", "Run 'pr-manager pr set-var --help' for usage")
-	}
-	assignment, err := core.NewVarAssignment(positional[1], positional[2], asList)
-	if err != nil {
-		return c.failCore(err)
-	}
-	svc, ok := c.coreService()
-	if !ok {
-		return 2
-	}
-	result, err := svc.SetPRVar(core.PRRef{Raw: positional[0], Repo: singleValue(values, "repo")}, assignment)
-	if err != nil {
-		return c.failCore(err)
-	}
-	return c.printSuccess(result, nil, setVarLine(result))
-}
-
-func (c *cli) cmdPRUnsetVar(args []string) int {
-	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager pr unset-var <PRREF> <key> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nRemove one PR var. A missing key is a noop (exit 0).\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr comments <PRREF> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nList the live PR conversation (comments, reviews, review threads) oldest first.\n")
 		return 0
 	}
 	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{})
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("pr-manager pr unset-var: %v", err), "Run 'pr-manager pr unset-var --help' for usage")
-	}
-	if len(positional) != 2 {
-		return c.fail("usage_error", "pr-manager pr unset-var: a PRREF and a key are required", "Run 'pr-manager pr unset-var --help' for usage")
-	}
-	svc, ok := c.coreService()
-	if !ok {
-		return 2
-	}
-	result, err := svc.UnsetPRVar(core.PRRef{Raw: positional[0], Repo: singleValue(values, "repo")}, positional[1])
-	if err != nil {
-		return c.failCore(err)
-	}
-	return c.printSuccess(result, nil, unsetVarLine(result))
-}
-
-func (c *cli) cmdPRListVars(args []string) int {
-	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager pr list-vars <PRREF> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nList vars for one PR per scope: global/feature/pr maps, effective G, G+F and G+F+P columns, and the winning scope per key.\n")
-		return 0
-	}
-	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{})
-	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("pr-manager pr list-vars: %v", err), "Run 'pr-manager pr list-vars --help' for usage")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr comments: %v", err), "Run 'pr-manager pr comments --help' for usage")
 	}
 	if len(positional) != 1 {
-		return c.fail("usage_error", "pr-manager pr list-vars: exactly one PRREF is required", "Run 'pr-manager pr list-vars --help' for usage")
+		return c.fail("usage_error", "pr-manager pr comments: exactly one PRREF is required", "Run 'pr-manager pr comments --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {
 		return 2
 	}
-	view, err := svc.ListPRVars(core.PRRef{Raw: positional[0], Repo: singleValue(values, "repo")})
+	view, err := svc.ListPRComments(context.Background(), core.PRRef{Raw: positional[0], Repo: singleValue(values, "repo")})
 	if err != nil {
 		return c.failCore(err)
 	}
-	if c.opts.json {
-		c.printJSONSuccess(view)
+	lines := []string{}
+	for _, it := range view.Items {
+		switch it.Kind {
+		case "thread":
+			state := "unresolved"
+			if it.Resolved {
+				state = "resolved"
+			}
+			lines = append(lines, fmt.Sprintf("[thread %s %s]", it.ThreadID, state))
+			if it.Path != "" {
+				loc := it.Path
+				if it.Line > 0 {
+					loc = fmt.Sprintf("%s:%d", it.Path, it.Line)
+				}
+				lines = append(lines, "  "+loc)
+			}
+			for _, r := range it.Replies {
+				lines = append(lines, fmt.Sprintf("  @%s %s: %s", r.Author, r.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"), r.Body))
+			}
+		case "review":
+			lines = append(lines, fmt.Sprintf("[review %s] @%s %s: %s", it.State, it.Author, it.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"), it.Body))
+		default:
+			lines = append(lines, fmt.Sprintf("@%s %s: %s", it.Author, it.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"), it.Body))
+		}
+	}
+	if len(lines) == 0 {
+		lines = append(lines, "no comments")
+	}
+	return c.printSuccess(view, nil, lines...)
+}
+
+func (c *cli) cmdPRReply(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr reply <PRREF> --thread <id> (--body <text>|--body-file <path>) [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nReply inside a review thread (thread ids from 'pr comments --json').\n")
 		return 0
 	}
-	c.printVarsViewText(view)
-	return 0
+	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false, "thread": false, "body": false, "body-file": false}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr reply: %v", err), "Run 'pr-manager pr reply --help' for usage")
+	}
+	if len(positional) != 1 {
+		return c.fail("usage_error", "pr-manager pr reply: exactly one PRREF is required", "Run 'pr-manager pr reply --help' for usage")
+	}
+	threadID := singleValue(values, "thread")
+	if strings.TrimSpace(threadID) == "" {
+		return c.fail("usage_error", "pr-manager pr reply: --thread <id> is required", "Run 'pr-manager pr comments --json' for thread ids")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	result, err := svc.ReplyToThread(context.Background(), core.PRRef{Raw: positional[0], Repo: singleValue(values, "repo")}, threadID, bodyInputFromValues(values))
+	if err != nil {
+		return c.failCore(err)
+	}
+	return c.printSuccess(result, nil, fmt.Sprintf("Replied in thread %s on %s", result.ThreadID, result.PR.URL))
 }

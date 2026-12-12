@@ -217,19 +217,19 @@ func (w *LogWriter) rotateLocked() error {
 // O(file size).
 const readChunkSize = 32 * 1024
 
-// NormalizeScope resolves a decoded entry's effective scope (A9):
+// normalizeScope resolves a decoded entry's effective scope (A9):
 // a missing scope ("") reads as "keybinding" for pre-A7 keybinding
 // lines (via=keybinding, no scope field) and as "global" otherwise.
-// NormalizeKind resolves a decoded entry's effective action kind
+// normalizeKind resolves a decoded entry's effective action kind
 // (SPEC-ACTIONS A9): a missing kind ("") reads as "command".
-func NormalizeKind(e LogEntry) string {
+func normalizeKind(e LogEntry) string {
 	if e.Kind == "" {
 		return "command"
 	}
 	return e.Kind
 }
 
-func NormalizeScope(e LogEntry) string {
+func normalizeScope(e LogEntry) string {
 	if e.Scope != "" {
 		return e.Scope
 	}
@@ -260,7 +260,7 @@ func ReadTail(path, prURL string, n int) ([]LogEntry, error) {
 }
 
 // ReadTailFiltered is ReadTail with scope/feature filters (A9).
-// Every returned entry's Scope is normalized (see NormalizeScope),
+// Every returned entry's Scope is normalized (see normalizeScope),
 // so a legacy line with no scope field reads back as its effective
 // scope. The scan still stops after n matching entries, newest
 // first internally, chronological on return.
@@ -337,8 +337,8 @@ func ReadTailFiltered(path string, filter LogFilter, n int) ([]LogEntry, error) 
 			if err := json.Unmarshal(line, &entry); err != nil {
 				continue
 			}
-			entry.Scope = NormalizeScope(entry)
-			entry.Kind = NormalizeKind(entry)
+			entry.Scope = normalizeScope(entry)
+			entry.Kind = normalizeKind(entry)
 			if filter.PRURL != "" && entry.PRURL != filter.PRURL {
 				continue
 			}
