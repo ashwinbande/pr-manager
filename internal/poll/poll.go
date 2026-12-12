@@ -131,6 +131,11 @@ func (r Result) OK() bool { return len(r.Failures) == 0 }
 // FetchRepoPRs call per repo. A repo that fails keeps its prior
 // snapshots untouched, records a failure, and does not block other
 // repos' updates — a partial failure still writes the good repos.
+// Archived features' PRs are never fetched (C4, D19): they form no
+// fetch ref, a repo with only archived PRs is not called at all,
+// and their snapshots/EventValues/waiting clock carry over stale;
+// the first poll after unarchive treats each such PR as a first
+// observation (see the detection pass).
 //
 // Bookkeeping (additive state.yaml fields, schema v1): generated_at
 // advances only on a fully successful poll (it is the last *successful*
@@ -212,6 +217,12 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 	// Feature names currently in tracking (archived included: they
 	// stay in tracking.Features), for the feature-state GC below.
 	trackedFeatureNames := map[string]bool{}
+	// archivedByURL is this poll's per-PR archived flag (C4, D19):
+	// the fetch loop skips archived PRs entirely, and the stamp
+	// loop after GC rewrites StatePR.Archived from it. The
+	// unarchive signal is the prior poll's stamp on the loaded
+	// state (prior.PRs[u].Archived), compared against this map.
+	archivedByURL := map[string]bool{}
 	var orderedURLs []string
 	for _, feature := range tracking.Features {
 		trackedFeatureNames[feature.Name] = true
@@ -221,7 +232,25 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 				return result, fmt.Errorf("poll: tracking.yaml lists %s more than once (feature %q)", u, feature.Name)
 			}
 			trackedSet[u] = true
+			archivedByURL[u] = feature.Archived
 			orderedURLs = append(orderedURLs, u)
+		}
+	}
+	// unarchivingPRs / unarchivingFeatures (C4, D19): a PR (or its
+	// feature) whose prior-poll stamp was archived and whose
+	// current tracking is not archived. Computed from the loaded
+	// prior state before anything rewrites the stamps.
+	unarchivingPRs := map[string]bool{}
+	unarchivingFeatures := map[string]bool{}
+	for _, feature := range tracking.Features {
+		if feature.Archived {
+			continue
+		}
+		for _, tracked := range feature.PRs {
+			if priorEntry, ok := prior.PRs[tracked.URL]; ok && priorEntry.Archived {
+				unarchivingPRs[tracked.URL] = true
+				unarchivingFeatures[feature.Name] = true
+			}
 		}
 	}
 
@@ -238,6 +267,16 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 	var groups []*repoGroup
 	groupByRepo := map[string]*repoGroup{}
 	for _, u := range orderedURLs {
+		if archivedByURL[u] {
+			// C4 (D19): archived PRs are not fetched at all —
+			// no ref, no gh call, and a repo whose group would
+			// contain only archived PRs never forms, so it is
+			// not fetched. The prior snapshot carries over
+			// stale below (pr show may display pre-archive
+			// status while generated_at advances; documented
+			// D19 limitation).
+			continue
+		}
 		repo, number, err := ParsePRURL(u)
 		if err != nil {
 			// Per-URL failure isolation: keep any prior snapshot for
@@ -379,7 +418,7 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 	// Feature-state GC (SPEC-HOOKS-V2 section 8, C1): prune aggregates
 	// to names present in tracking. Archived features are still in
 	// tracking, so their state is retained (and goes stale while
-	// archived, D19; C4 owns unarchive reseeding). A rename (hand-edit
+	// archived, D19; C4 reseeds on unarchive). A rename (hand-edit
 	// of name in tracking.yaml) orphans the old name here; the new
 	// name seeds on that same poll (C2). Accepted limitation:
 	// delete+recreate with the same name within one poll interval
@@ -388,6 +427,65 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 	for name := range next.Features {
 		if !trackedFeatureNames[name] {
 			delete(next.Features, name)
+		}
+	}
+
+	// Archived stamp (C4, D19): rewrite StatePR.Archived on every
+	// tracked entry from this poll's tracking, after GC (untracked
+	// entries are already gone) and after the fetch loop (fetched
+	// entries were built from the prior entry, stamp included).
+	// Detection below reads the prior stamp from `prior`, so this
+	// rewrite cannot hide an unarchive transition from this poll,
+	// and the detection writeback preserves the new stamp. An
+	// archived PR with no prior entry (archived before its first
+	// fetch) gets a snapshot-less entry carrying only the stamp,
+	// so a later unarchive still sees prior Archived=true; a
+	// non-archived PR with no entry is left absent (first-fetch
+	// failure keeps today's no-entry shape). While archived the
+	// entry otherwise carries over untouched: snapshot stale (pr
+	// show may display pre-archive status even though
+	// generated_at advances — documented D19 limitation),
+	// EventValues untouched (not seeded, not updated), and the
+	// waiting clock untouched.
+	//
+	// Settle rule (HIGH-1): when the feature is no longer archived
+	// the stamp clears to false ONLY if the PR was fetched this
+	// poll (reseed ran), or the prior stamp was already false, or
+	// the prior entry has no snapshot, or the prior snapshot is
+	// terminal (MERGED/CLOSED — never refetched, so it must
+	// settle now or the stamp would re-trigger reseeds forever).
+	// Otherwise (prior stamp true, prior snapshot OPEN, not
+	// fetched — the unarchive poll's fetch failed) the stamp
+	// stays true, so the next successful poll re-derives the
+	// unarchive signal and interim changes still never fire.
+	// Re-clearing aggregates on that retry is harmless
+	// (absent-seed). Stamp-only entries (no snapshot) settle
+	// immediately by the no-snapshot arm.
+	for _, feature := range tracking.Features {
+		for _, tracked := range feature.PRs {
+			entry, ok := next.PRs[tracked.URL]
+			if !ok {
+				if feature.Archived {
+					next.PRs[tracked.URL] = store.StatePR{Archived: true}
+				}
+				continue
+			}
+			if feature.Archived {
+				entry.Archived = true
+			} else {
+				_, fetched := fetchedThisPoll[tracked.URL]
+				priorEntry, hadPrior := prior.PRs[tracked.URL]
+				priorState, hasSnapshot := "", false
+				if hadPrior {
+					priorState, hasSnapshot = priorSnapshotState(priorEntry.Snapshot)
+				}
+				if fetched || !hadPrior || !priorEntry.Archived || !hasSnapshot || isTerminalState(priorState) {
+					entry.Archived = false
+				} else {
+					entry.Archived = true
+				}
+			}
+			next.PRs[tracked.URL] = entry
 		}
 	}
 
@@ -433,6 +531,14 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 	// suppress their feature, never silently counted).
 	derivedByURL := map[string]engine.Derived{}
 	for _, feature := range tracking.Features {
+		if feature.Archived {
+			// C4 (D19): archived PRs get no Detect call at all.
+			// They were not fetched above, so this is also the
+			// !fetched case; the explicit skip keeps the
+			// guarantee local (no events, EventValues snapshot
+			// and waiting clock carried stale untouched).
+			continue
+		}
 		for _, tracked := range feature.PRs {
 			info, fetched := fetchedThisPoll[tracked.URL]
 			if !fetched {
@@ -448,6 +554,46 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 				copied := prevPR
 				previous = &copied
 			}
+			// Input lifecycle/prior state, normally the prior
+			// entry's. On an unarchive poll (C4, D19: prior
+			// stamp Archived=true, this poll not archived —
+			// unarchivingPRs was computed from `prior` before
+			// the stamp rewrite) the PR is treated as a first
+			// observation: Previous nil and EventValues nil, so
+			// D15 absent-seeding fires nothing for interim
+			// changes (the stored EventValues from before the
+			// archive are stale and must not be compared
+			// against), the waiting clock/last_reminded/epoch
+			// and the persisted CR set start fresh (epoch 0,
+			// clock starts at this poll's now when its
+			// conditions hold — LastPollAt=now keeps an old
+			// team_asked_at from looking "fresh" and backdating
+			// the clock into an immediate reminder_due), and
+			// StackBlockedBy is recomputed by Detect from the
+			// after-siblings. A terminal fresh snapshot seeds
+			// silently via Detect's Previous==nil baseline
+			// branch. LOW-1 (owner ruling, stage gate: the
+			// archive/unarchive cycle is silent): Unarchiving
+			// also excludes pr_added from its seed exemption,
+			// so an OPEN PR seeds every dimension and no event
+			// fires on the unarchive poll — OPEN or terminal.
+			// Schedule slots: stage (d) resets them on this
+			// same unarchive signal; no slots exist yet.
+			persistedCRReviewers := priorEntry.CRReviewers
+			waitingSince := priorEntry.WaitingSince
+			lastRemindedAt := priorEntry.LastRemindedAt
+			unresolvedEpoch := priorEntry.UnresolvedEpoch
+			eventValues := priorEntry.EventValues
+			lastPollAt := priorEntry.LastPollAt
+			if unarchivingPRs[tracked.URL] {
+				previous = nil
+				persistedCRReviewers = nil
+				waitingSince = nil
+				lastRemindedAt = nil
+				unresolvedEpoch = 0
+				eventValues = nil
+				lastPollAt = &now
+			}
 			detected := engine.Detect(engine.DetectInput{
 				URL:                  tracked.URL,
 				Feature:              feature.Name,
@@ -458,15 +604,16 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 				RequireCI:            repoRequireCI(cfg, repo),
 				FeatureReminder:      feature.Reminder,
 				ConfigReminder:       cfg.Reminder,
-				PersistedCRReviewers: priorEntry.CRReviewers,
-				WaitingSince:         priorEntry.WaitingSince,
-				LastRemindedAt:       priorEntry.LastRemindedAt,
-				UnresolvedEpoch:      priorEntry.UnresolvedEpoch,
-				EventValues:          priorEntry.EventValues,
+				PersistedCRReviewers: persistedCRReviewers,
+				WaitingSince:         waitingSince,
+				LastRemindedAt:       lastRemindedAt,
+				UnresolvedEpoch:      unresolvedEpoch,
+				EventValues:          eventValues,
 				BeforeSiblings:       stackSiblings(feature, repo, prior.PRs, priorEntry.StackBlockedBy),
 				AfterSiblings:        stackSiblings(feature, repo, next.PRs, 0),
 				Baseline:             info.baseline,
-				LastPollAt:           priorEntry.LastPollAt,
+				Unarchiving:          unarchivingPRs[tracked.URL],
+				LastPollAt:           lastPollAt,
 			}, now)
 			entry := next.PRs[tracked.URL]
 			entry.WaitingSince = detected.WaitingSince
@@ -497,12 +644,20 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 	// snapshots and this poll's fetch set (fetchedThisPoll, built in
 	// the fetch loop above) for the suppression rule. Fired feature
 	// events append after ALL PR events. A suppressed feature
-	// (partial fetch of a non-terminal PR, or archived per D19
-	// interim — C4 owns the archived fetch-stop) leaves its stored
+	// (partial fetch of a non-terminal PR, or archived per D19 —
+	// DetectFeatures' Archived check, fed stale snapshots for
+	// archived PRs which are no longer fetched) leaves its stored
 	// bools untouched and creates no state entry when none exists;
 	// an unsuppressed feature's new bools are persisted into
 	// next.Features in this same write, so a fired event is spent
-	// before the daemon runs hooks for it.
+	// before the daemon runs hooks for it. On an unarchive poll
+	// (C4) the feature's stored bools are cleared before
+	// DetectFeatures runs, so every bool reseeds silently (D15
+	// absent-seed) instead of flipping on aggregates computed
+	// from pre-archive values — no feature_completed/all_* fire
+	// for transitions that landed while archived. (Schedule
+	// slots reset on this same signal in stage (d); none exist
+	// yet.)
 	for _, feature := range tracking.Features {
 		inputs := make([]engine.FeaturePRInput, 0, len(feature.PRs))
 		for _, tracked := range feature.PRs {
@@ -528,6 +683,12 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 				Derived:         derivedByURL[tracked.URL],
 				FetchedThisPoll: fetched,
 			})
+		}
+		if unarchivingFeatures[feature.Name] {
+			if stateFeature, ok := next.Features[feature.Name]; ok {
+				stateFeature.Aggregates = nil
+				next.Features[feature.Name] = stateFeature
+			}
 		}
 		detection := engine.DetectFeatures(engine.FeatureInput{
 			Name:            feature.Name,

@@ -334,6 +334,15 @@ type DetectInput struct {
 	// with a terminal Current as a baseline even without the flag.
 	Baseline bool
 
+	// Unarchiving marks the first poll after a feature is
+	// unarchived (C4, D19; poll sets it from the prior poll's
+	// archived stamp). Detection runs as a first observation
+	// (Previous/EventValues cleared by the caller), except
+	// pr_added: the archive/unarchive cycle is silent, so
+	// pr_added does not refire — its dimension seeds normally
+	// like every other absent value.
+	Unarchiving bool
+
 	// LastPollAt is this PR's last successful fetch time
 	// (StatePR.LastPollAt, B1), nil if this PR has never been
 	// fetched successfully. Used to recognise a fresh
@@ -598,15 +607,18 @@ type eventDimension struct {
 //		                           or already unblocked), so a
 //		                           re-block -> unblock cycle refires.
 //		pr_added (B4)            cond: Previous == nil && !Baseline
-//		                           && curr OPEN. cur: tracked URL when
-//		                           OPEN, "" otherwise. seedExempt: an
-//		                           absent value fires (and seeds
-//		                           fired=URL) instead of seeding
-//		                           silently — D15's sole exemption, so
-//		                           the first OPEN poll fires it while
-//		                           every other dimension seeds; on
-//		                           upgrade Previous exists and cond
-//		                           can never hold again.
+//		                           && !Unarchiving && curr OPEN. cur:
+//		                           tracked URL when OPEN, "" otherwise.
+//		                           seedExempt: an absent value fires
+//		                           (and seeds fired=URL) instead of
+//		                           seeding silently — D15's sole
+//		                           exemption, so the first OPEN poll
+//		                           fires it while every other dimension
+//		                           seeds; on upgrade Previous exists and
+//		                           cond can never hold again. Unarchiving
+//		                           (C4/D19) also excludes it: the
+//		                           archive/unarchive cycle is silent, so
+//		                           the dimension just seeds.
 //		conflict_resolved (B4)   cond: curr MERGEABLE && (prev
 //		                           CONFLICTING || stored observed ==
 //		                           "conflicting"). cur: headOid:
@@ -1075,7 +1087,7 @@ func eventDimensions(in DetectInput, curr github.PR, after Derived, before *Deri
 	// team_asked and status_changed; status_changed's emission is
 	// deferred past that splice there).
 	return []eventDimension{
-		{name: EventPRAdded, cond: in.Previous == nil && !in.Baseline && curr.State == "OPEN", cur: prAddedCur, seedExempt: true, blockedBy: after.BlockedBy},
+		{name: EventPRAdded, cond: in.Previous == nil && !in.Baseline && !in.Unarchiving && curr.State == "OPEN", cur: prAddedCur, seedExempt: true, blockedBy: after.BlockedBy},
 		{name: EventPRMerged, cond: mergedCond, cur: mergedCur, blockedBy: after.BlockedBy},
 		{name: EventPRClosed, cond: closedCond, cur: closedCur, blockedBy: after.BlockedBy},
 		{name: EventDraftEntered, cond: in.Previous != nil && !prevIsDraft && curr.IsDraft, cur: draftCur, blockedBy: after.BlockedBy},

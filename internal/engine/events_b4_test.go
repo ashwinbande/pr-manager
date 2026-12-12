@@ -76,6 +76,24 @@ func TestDetectB4PRAddedNotOnBaselineTerminal(t *testing.T) {
 	wantEvents(t, res)
 }
 
+func TestDetectC4UnarchivingSuppressesPRAdded(t *testing.T) {
+	// LOW-1 (owner ruling): the archive/unarchive cycle is
+	// silent. With Unarchiving set (poll passes Previous=nil +
+	// nil EventValues as a first observation), an OPEN snapshot
+	// seeds pr_added like every other dimension instead of
+	// firing it via the seed exemption.
+	curr := evPR()
+	res := Detect(DetectInput{
+		URL: evURL, Feature: "Feature", Repo: "owner/repo",
+		Previous: nil, Current: curr, Tracked: baseTracked(), RequireCI: true,
+		Unarchiving: true,
+	}, evNow)
+	wantEvents(t, res)
+	if ev := res.EventValues["pr_added"]; ev != (store.EventValue{Observed: evURL, Fired: evURL}) {
+		t.Fatalf("unarchiving pr_added = %+v, want seeded {%q %q}", ev, evURL, evURL)
+	}
+}
+
 func TestDetectB4SeedPollFiresOnlyPRAdded(t *testing.T) {
 	// Rich first-seen OPEN snapshot that would satisfy every B4
 	// transition against a zero previous: draft, stack-blocked,

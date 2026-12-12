@@ -236,7 +236,9 @@ var StateSchema = fieldsSchema(map[string]*Schema{
 		Elem: fieldsSchema(map[string]*Schema{
 			"snapshot": {AllowAnyKeys: true},
 			// Task 5 baseline rule (additive, schema v1).
-			"baseline":         leafSchema(),
+			"baseline": leafSchema(),
+			// C4 per-poll archived stamp (additive, schema v1).
+			"archived":         leafSchema(),
 			"waiting_since":    leafSchema(),
 			"last_reminded_at": leafSchema(),
 			"unresolved_epoch": leafSchema(),

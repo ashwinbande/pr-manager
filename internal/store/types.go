@@ -240,7 +240,15 @@ type StatePR struct {
 	// MERGED/CLOSED (SPEC section 5 baseline rule, Task 5): the owner
 	// pasted a finished PR, so later tasks must never fire terminal
 	// events (pr_merged/pr_closed) for it.
-	Baseline        bool       `yaml:"baseline,omitempty"`
+	Baseline bool `yaml:"baseline,omitempty"`
+	// Archived is stamped by every poll with whether this PR's
+	// feature was archived in that poll's tracking.yaml (C4, D19).
+	// The poll reads the prior poll's stamp to detect an unarchive
+	// transition (prior true, now false) and reseeds detection
+	// state as a first observation on that poll. While archived
+	// the snapshot/EventValues below are retained untouched and go
+	// stale (pr show may display pre-archive status, D19).
+	Archived        bool       `yaml:"archived,omitempty"`
 	WaitingSince    *time.Time `yaml:"waiting_since,omitempty"`
 	LastRemindedAt  *time.Time `yaml:"last_reminded_at,omitempty"`
 	UnresolvedEpoch int        `yaml:"unresolved_epoch"`

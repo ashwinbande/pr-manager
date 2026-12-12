@@ -118,10 +118,9 @@ type FeatureDetection struct {
 // this poll, detection is skipped entirely for the feature — a
 // failed repo fetch must not flip aggregates on mixed fresh/stale
 // snapshots (the wider rule of section 5.3). Archived features are
-// skipped entirely too, bools untouched (D19 interim: C4 stops
-// fetching archived PRs and reseeds on unarchive; until then an
-// archived feature whose PRs keep being fetched still seeds
-// nothing and fires nothing here).
+// skipped entirely too, bools untouched (D19: the poll no longer
+// fetches archived PRs at all, and on unarchive it clears the
+// stored bools before calling, so they reseed silently).
 // FeaturePRSnapshot is one tracked PR's snapshot state for count
 // computation (SPEC-HOOKS-V2 section 7, FIX-A): URL plus the raw
 // GitHub state/draft flag. A PR with no usable snapshot is passed
