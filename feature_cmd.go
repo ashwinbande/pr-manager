@@ -11,7 +11,7 @@ import (
 // adapter over internal/core: parsing, confirm prompt for archive,
 // envelope/text rendering.
 
-const featureUsage = `Usage: pr-manager feature <create|list|show|archive|unarchive|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks> [options]
+const featureUsage = `Usage: pr-manager feature <create|list|show|archive|unarchive|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|remove-schedule|list-schedules> [options]
 
 Commands:
   create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...]
@@ -28,13 +28,17 @@ Commands:
   remove-hook <name> <event> [--index N]
                                       Remove one feature hook (index required when >1)
   list-hooks <name>                 List effective hooks per scope (global/feature)
+  add-schedule <name> <sname> --cron "<expr>" [--mode feature|per_pr] [--tz <zone>] [--expiry <dur>] [--timeout <s>] --command "<shell>"
+                                       Add a named feature schedule (existing name = exit 2)
+  remove-schedule <name> <sname>    Remove one feature schedule (absent = exit 2)
+  list-schedules <name>             List feature schedules with next-due + last slot
 
 Global flags: --config-dir <path>, --json, --yes
 `
 
 func (c *cli) cmdFeature(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "pr-manager feature: missing subcommand (create, list, show, archive, unarchive, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks)", "Run 'pr-manager feature --help' for usage")
+		return c.fail("usage_error", "pr-manager feature: missing subcommand (create, list, show, archive, unarchive, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, remove-schedule, list-schedules)", "Run 'pr-manager feature --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -62,6 +66,12 @@ func (c *cli) cmdFeature(args []string) int {
 		return c.cmdFeatureRemoveHook(args[1:])
 	case "list-hooks":
 		return c.cmdFeatureListHooks(args[1:])
+	case "add-schedule":
+		return c.cmdFeatureAddSchedule(args[1:])
+	case "remove-schedule":
+		return c.cmdFeatureRemoveSchedule(args[1:])
+	case "list-schedules":
+		return c.cmdFeatureListSchedules(args[1:])
 	default:
 		return c.fail("usage_error", fmt.Sprintf("pr-manager feature: unknown subcommand %q", args[0]), "Run 'pr-manager feature --help' for usage")
 	}

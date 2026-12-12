@@ -269,3 +269,34 @@ func TestNoTZ_FollowsInputTimeLocation(t *testing.T) {
 		t.Errorf("Next(UTC input) = %s in %v, want 09:00 UTC (input location wins)", next, next.Location())
 	}
 }
+
+// D5 next-due definition: Next(max(now, lastSlot)); a future last
+// slot (clock skew) pushes from that slot; bad cron errors.
+func TestNextDue_MaxNowLastSlot(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	mustDue := func(last *time.Time) time.Time {
+		t.Helper()
+		next, err := cronparse.NextDue("0 9 * * *", "UTC", last, now)
+		if err != nil {
+			t.Fatalf("NextDue: %v", err)
+		}
+		return next
+	}
+	if got := mustDue(nil); !got.Equal(time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)) {
+		t.Errorf("nil last = %s, want 2026-12-12T09:00Z", got)
+	}
+	past := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	if got := mustDue(&past); !got.Equal(time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)) {
+		t.Errorf("past last = %s, want 2026-12-12T09:00Z (from now)", got)
+	}
+	future := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	if got := mustDue(&future); !got.Equal(time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)) {
+		t.Errorf("future last = %s, want 2026-12-14T09:00Z (from last slot)", got)
+	}
+	if _, err := cronparse.NextDue("bogus", "", nil, now); err == nil {
+		t.Error("NextDue bogus cron: want error, got nil")
+	}
+	if _, err := cronparse.NextDue("@every 1h", "", nil, now); err == nil {
+		t.Error("NextDue @every: want error, got nil")
+	}
+}

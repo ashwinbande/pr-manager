@@ -7,9 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
+	"pr-manager/internal/cronparse"
 	"pr-manager/internal/poll"
 	"pr-manager/internal/store"
 )
@@ -315,6 +317,90 @@ type Status struct {
 	NextPollUnknown         bool       `json:"next_poll_unknown"`
 	NextPollUnknownReason   string     `json:"next_poll_unknown_reason,omitempty"`
 	StateError              string     `json:"state_error,omitempty"`
+	// NextSchedule is the soonest upcoming schedule slot across all
+	// entries (D5); nil/absent when no parseable schedule exists.
+	// Unparseable hand-edited cron/timezone entries are skipped
+	// silently (no error count in v1).
+	NextSchedule *NextSchedule `json:"next_schedule,omitempty"`
+}
+
+// NextSchedule is one soonest upcoming schedule slot (D5).
+type NextSchedule struct {
+	Name    string    `json:"name"`
+	Scope   string    `json:"scope"` // feature|pr (owning entry)
+	Feature string    `json:"feature"`
+	PRURL   string    `json:"pr_url,omitempty"`
+	NextDue time.Time `json:"next_due"`
+}
+
+// soonestSchedule computes NextSchedule from tracking + state:
+// per schedule, cronparse.NextDue(cron, tz, lastSlot, now). Archived
+// features (and their PRs) are skipped — the poll never evaluates
+// them (D19). Ties keep the first in tracking order (feature
+// schedules before PR schedules within a feature, names sorted);
+// state may be nil (slots then absent). Tracking decodes tolerantly
+// (MED-1): a bad-shaped schedule unit (e.g. timeout_seconds: "abc")
+// is omitted like in poll, siblings still count; skips are ignored
+// because status is best-effort. Structural errors still yield nil.
+func (m *Manager) soonestSchedule(st *store.Store, state *store.State) *NextSchedule {
+	f, err := st.LoadTracking()
+	if err != nil {
+		return nil
+	}
+	tr, _, err := store.DecodeTrackingTolerant(f)
+	if err != nil {
+		return nil
+	}
+	now := m.now()
+	var best *NextSchedule
+	consider := func(scope, feature, prURL, name string, cfg store.ScheduleConfig, slots map[string]store.ScheduleState) {
+		var lastSlot *time.Time
+		if sst, present := slots[name]; present && sst.LastFiredSlot != nil {
+			lastSlot = sst.LastFiredSlot
+		}
+		next, nerr := cronparse.NextDue(cfg.Cron, cfg.Timezone, lastSlot, now)
+		if nerr != nil {
+			return
+		}
+		next = next.UTC().Truncate(time.Second)
+		if best == nil || next.Before(best.NextDue) {
+			best = &NextSchedule{Name: name, Scope: scope, Feature: feature, PRURL: prURL, NextDue: next}
+		}
+	}
+	sortedNames := func(m map[string]store.ScheduleConfig) []string {
+		names := make([]string, 0, len(m))
+		for n := range m {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		return names
+	}
+	for _, feat := range tr.Features {
+		if feat.Archived {
+			continue
+		}
+		var fSlots map[string]store.ScheduleState
+		if state != nil {
+			if fs, ok := state.Features[feat.Name]; ok {
+				fSlots = fs.Schedules
+			}
+		}
+		for _, name := range sortedNames(feat.Schedules) {
+			consider("feature", feat.Name, "", name, feat.Schedules[name], fSlots)
+		}
+		for _, pr := range feat.PRs {
+			var pSlots map[string]store.ScheduleState
+			if state != nil {
+				if entry, ok := state.PRs[pr.URL]; ok {
+					pSlots = entry.Schedules
+				}
+			}
+			for _, name := range sortedNames(pr.Schedules) {
+				consider("pr", feat.Name, pr.URL, name, pr.Schedules[name], pSlots)
+			}
+		}
+	}
+	return best
 }
 
 // Status reports installed/loaded/running/last-poll honestly. A
@@ -374,6 +460,11 @@ func (m *Manager) Status() (Status, error) {
 		out.PollErrorAt = state.PollErrorAt
 		out.ConsecutivePollFailures = state.ConsecutivePollFailures
 		out.NextPollDelaySeconds = state.NextPollDelaySeconds
+	}
+	if serr == nil {
+		out.NextSchedule = m.soonestSchedule(st, state)
+	} else {
+		out.NextSchedule = m.soonestSchedule(st, nil)
 	}
 
 	switch {

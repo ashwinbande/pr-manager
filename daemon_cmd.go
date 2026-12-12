@@ -57,7 +57,7 @@ func (c *cli) cmdDaemon(args []string) int {
 }
 
 func (c *cli) daemonManager(s *store.Store) *daemon.Manager {
-	return &daemon.Manager{
+	m := &daemon.Manager{
 		Store:        s,
 		ConfigDir:    s.Dir,
 		CapturedPATH: os.Getenv("PATH"),
@@ -65,6 +65,10 @@ func (c *cli) daemonManager(s *store.Store) *daemon.Manager {
 		UID:          c.daemonUID,
 		BinaryPath:   c.daemonBinary,
 	}
+	if c.now != nil {
+		m.Now = c.now
+	}
+	return m
 }
 
 // --- daemon run ---------------------------------------------------------------
@@ -355,6 +359,14 @@ func renderDaemonStatusText(st daemon.Status) string {
 		fmt.Fprintf(&b, "next poll: %s (estimate)\n", st.NextPollAt.UTC().Format("2006-01-02T15:04:05Z07:00"))
 	} else {
 		fmt.Fprintf(&b, "next poll: unknown (%s)\n", st.NextPollUnknownReason)
+	}
+	if st.NextSchedule != nil {
+		ns := st.NextSchedule
+		owner := fmt.Sprintf("feature %q", ns.Feature)
+		if ns.PRURL != "" {
+			owner = ns.PRURL
+		}
+		fmt.Fprintf(&b, "next schedule: %s (%s %s) at %s\n", ns.Name, ns.Scope, owner, ns.NextDue.UTC().Format("2006-01-02T15:04:05Z07:00"))
 	}
 	if st.StateError != "" {
 		fmt.Fprintf(&b, "state error: %s\n", st.StateError)

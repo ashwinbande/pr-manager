@@ -45,6 +45,29 @@ func Parse(expr, tz string) (cron.Schedule, error) {
 	return parser.Parse(trimmed)
 }
 
+// NextDue returns the next slot strictly after from, where from is
+// max(now, lastSlot) when lastSlot is set, else now (ticket D5
+// next-due definition): a last slot in the future (clock skew)
+// pushes the computation forward from that slot instead of
+// reporting a slot at or before it. A parse failure is returned as
+// the error; a schedule robfig gives up on (zero Next) is an error
+// too, so callers can surface one per-entry error string.
+func NextDue(expr, tz string, lastSlot *time.Time, now time.Time) (time.Time, error) {
+	sched, err := Parse(expr, tz)
+	if err != nil {
+		return time.Time{}, err
+	}
+	from := now
+	if lastSlot != nil && lastSlot.After(from) {
+		from = *lastSlot
+	}
+	next := sched.Next(from)
+	if next.IsZero() {
+		return time.Time{}, fmt.Errorf("cronparse: no next slot for %q within search window", expr)
+	}
+	return next, nil
+}
+
 func firstField(s string) string {
 	if i := strings.IndexAny(s, " \t"); i >= 0 {
 		return s[:i]

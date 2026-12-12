@@ -1,0 +1,274 @@
+package main
+
+import (
+	"fmt"
+	"strconv"
+	"time"
+
+	"pr-manager/internal/core"
+)
+
+// `pr-manager pr|feature add-schedule|remove-schedule|list-schedules`
+// (SPEC-HOOKS-V2 §9 schedules block, ticket D5). Thin CLI adapters
+// over internal/core schedule methods: flag parsing here, every
+// validation bar and node-tree write in core. PR add-schedule has
+// NO --mode flag (the parser rejects it as unknown); feature
+// add-schedule accepts --mode feature|per_pr.
+
+func (c *cli) scheduleInputFromValues(values map[string][]string, cmdName string) (core.ScheduleInput, bool, int) {
+	in := core.ScheduleInput{
+		Cron:     singleValue(values, "cron"),
+		Timezone: singleValue(values, "tz"),
+		Expiry:   singleValue(values, "expiry"),
+	}
+	if _, present := values["cron"]; !present {
+		// Missing --cron is required-ness checked by caller via Cron=="".
+	}
+	command, hasCommand := values["command"]
+	if hasCommand && len(command) > 0 {
+		in.Command = command[0]
+	}
+	if raw := singleValue(values, "timeout"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return in, hasCommand, c.fail("usage_error", fmt.Sprintf("pr-manager %s: invalid --timeout %q (want positive seconds)", cmdName, raw), "Run 'pr-manager "+cmdName+" --help' for usage")
+		}
+		in.Timeout = &n
+	} else if _, present := values["timeout"]; present {
+		return in, hasCommand, c.fail("usage_error", fmt.Sprintf("pr-manager %s: invalid --timeout \"\" (want positive seconds)", cmdName), "Run 'pr-manager "+cmdName+" --help' for usage")
+	}
+	if _, present := values["mode"]; present {
+		in.Mode = singleValue(values, "mode")
+		in.ModeSet = true
+	}
+	return in, hasCommand, 0
+}
+
+func scheduleMutationLine(result core.ScheduleMutationResult, verb string) string {
+	target := result.URL
+	if target == "" {
+		target = result.Feature
+	}
+	extra := ""
+	if result.TimeoutSeconds != nil {
+		extra += fmt.Sprintf(" (timeout %ds)", *result.TimeoutSeconds)
+	}
+	if result.Mode != "" {
+		extra += fmt.Sprintf(" (mode %s)", result.Mode)
+	}
+	return fmt.Sprintf("%s schedule %s (%s) [%s]%s on %s", verb, result.Name, result.Cron, result.Command, extra, target)
+}
+
+func printSchedulesViewText(c *cli, view core.SchedulesView) {
+	if view.URL != "" {
+		fmt.Fprintf(c.stdout, "url: %s\n", view.URL)
+	}
+	if view.Feature != "" {
+		fmt.Fprintf(c.stdout, "feature: %s\n", view.Feature)
+	}
+	if len(view.Schedules) == 0 {
+		fmt.Fprintln(c.stdout, "schedules: (none)")
+		return
+	}
+	for _, s := range view.Schedules {
+		fmt.Fprintf(c.stdout, "- %s: cron %q", s.Name, s.Cron)
+		if s.Timezone != "" {
+			fmt.Fprintf(c.stdout, " tz %s", s.Timezone)
+		}
+		if s.Mode != "" {
+			fmt.Fprintf(c.stdout, " (mode %s)", s.Mode)
+		}
+		fmt.Fprintln(c.stdout)
+		extra := ""
+		if s.TimeoutSeconds != nil {
+			extra += fmt.Sprintf(" (timeout %ds)", *s.TimeoutSeconds)
+		}
+		if s.Expiry != "" {
+			extra += fmt.Sprintf(" (expiry %s)", s.Expiry)
+		}
+		fmt.Fprintf(c.stdout, "    - %s%s\n", s.Command, extra)
+		last := "never"
+		if s.LastFiredSlot != nil {
+			last = s.LastFiredSlot.UTC().Format(time.RFC3339)
+		}
+		fmt.Fprintf(c.stdout, "    last_fired_slot: %s\n", last)
+		if s.Error != "" {
+			fmt.Fprintf(c.stdout, "    error: %s\n", s.Error)
+		} else if s.NextDue != nil {
+			fmt.Fprintf(c.stdout, "    next_due: %s\n", s.NextDue.UTC().Format(time.RFC3339))
+		}
+	}
+}
+
+// --- pr add-schedule / remove-schedule / list-schedules ------------------------
+
+func (c *cli) cmdPRAddSchedule(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr add-schedule <PRREF> <name> --cron \"<expr>\" [--tz <zone>] [--expiry <dur>] [--timeout <s>] --command \"<shell>\" [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nAdd a named cron schedule to this PR (existing name = exit 2, no overwrite). PR schedules have no --mode. Expiry 0/unset = no expiry (field omitted).\n")
+		return 0
+	}
+	// No "mode" value flag: unknown flag --mode is rejected by the parser.
+	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false, "cron": false, "tz": false, "expiry": false, "timeout": false, "command": false}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr add-schedule: %v", err), "Run 'pr-manager pr add-schedule --help' for usage")
+	}
+	if len(positional) != 2 {
+		return c.fail("usage_error", "pr-manager pr add-schedule: a PRREF and a schedule name are required", "Run 'pr-manager pr add-schedule --help' for usage")
+	}
+	in, hasCommand, bad := c.scheduleInputFromValues(values, "pr add-schedule")
+	if bad != 0 {
+		return bad
+	}
+	if !hasCommand {
+		return c.fail("usage_error", "pr-manager pr add-schedule: --command \"<shell>\" is required", "Run 'pr-manager pr add-schedule --help' for usage")
+	}
+	if _, present := values["cron"]; !present {
+		return c.fail("usage_error", "pr-manager pr add-schedule: --cron \"<expr>\" is required", "Run 'pr-manager pr add-schedule --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	result, err := svc.AddPRSchedule(core.PRRef{Raw: positional[0], Repo: singleValue(values, "repo")}, positional[1], in)
+	if err != nil {
+		return c.failCore(err)
+	}
+	return c.printSuccess(result, nil, scheduleMutationLine(result, "Added"))
+}
+
+func (c *cli) cmdPRRemoveSchedule(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr remove-schedule <PRREF> <name> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nRemove one named schedule from this PR (absent name = exit 2). Removing the last schedule deletes the schedules block.\n")
+		return 0
+	}
+	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr remove-schedule: %v", err), "Run 'pr-manager pr remove-schedule --help' for usage")
+	}
+	if len(positional) != 2 {
+		return c.fail("usage_error", "pr-manager pr remove-schedule: a PRREF and a schedule name are required", "Run 'pr-manager pr remove-schedule --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	result, err := svc.RemovePRSchedule(core.PRRef{Raw: positional[0], Repo: singleValue(values, "repo")}, positional[1])
+	if err != nil {
+		return c.failCore(err)
+	}
+	return c.printSuccess(result, nil, scheduleMutationLine(result, "Removed"))
+}
+
+func (c *cli) cmdPRListSchedules(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr list-schedules <PRREF> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nList this PR's schedules with next-due (Next after max(now, last fired slot)) and last fired slot. A hand-edited bad cron/timezone reports a per-entry error, non-fatal.\n")
+		return 0
+	}
+	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr list-schedules: %v", err), "Run 'pr-manager pr list-schedules --help' for usage")
+	}
+	if len(positional) != 1 {
+		return c.fail("usage_error", "pr-manager pr list-schedules: exactly one PRREF is required", "Run 'pr-manager pr list-schedules --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	view, err := svc.ListPRSchedules(core.PRRef{Raw: positional[0], Repo: singleValue(values, "repo")})
+	if err != nil {
+		return c.failCore(err)
+	}
+	if c.opts.json {
+		c.printJSONSuccess(view)
+		return 0
+	}
+	printSchedulesViewText(c, view)
+	return 0
+}
+
+// --- feature add-schedule / remove-schedule / list-schedules ---------------------
+
+func (c *cli) cmdFeatureAddSchedule(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: pr-manager feature add-schedule <name> <sname> --cron \"<expr>\" [--mode feature|per_pr] [--tz <zone>] [--expiry <dur>] [--timeout <s>] --command \"<shell>\" [--config-dir <path>] [--json]\n\nAdd a named cron schedule to this feature (existing name = exit 2). --mode defaults to feature (stored without a mode field); mode: per_pr fans out per PR and is stored.\n")
+		return 0
+	}
+	positional, values, err := parseCmdFlags(args, map[string]bool{"cron": false, "tz": false, "expiry": false, "timeout": false, "command": false, "mode": false}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager feature add-schedule: %v", err), "Run 'pr-manager feature add-schedule --help' for usage")
+	}
+	if len(positional) != 2 {
+		return c.fail("usage_error", "pr-manager feature add-schedule: a feature name and a schedule name are required", "Run 'pr-manager feature add-schedule --help' for usage")
+	}
+	in, hasCommand, bad := c.scheduleInputFromValues(values, "feature add-schedule")
+	if bad != 0 {
+		return bad
+	}
+	if !hasCommand {
+		return c.fail("usage_error", "pr-manager feature add-schedule: --command \"<shell>\" is required", "Run 'pr-manager feature add-schedule --help' for usage")
+	}
+	if _, present := values["cron"]; !present {
+		return c.fail("usage_error", "pr-manager feature add-schedule: --cron \"<expr>\" is required", "Run 'pr-manager feature add-schedule --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	result, err := svc.AddFeatureSchedule(positional[0], positional[1], in)
+	if err != nil {
+		return c.failCore(err)
+	}
+	return c.printSuccess(result, nil, scheduleMutationLine(result, "Added"))
+}
+
+func (c *cli) cmdFeatureRemoveSchedule(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: pr-manager feature remove-schedule <name> <sname> [--config-dir <path>] [--json]\n\nRemove one named schedule from this feature (absent name = exit 2). Removing the last schedule deletes the schedules block.\n")
+		return 0
+	}
+	positional, _, err := parseCmdFlags(args, map[string]bool{}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager feature remove-schedule: %v", err), "Run 'pr-manager feature remove-schedule --help' for usage")
+	}
+	if len(positional) != 2 {
+		return c.fail("usage_error", "pr-manager feature remove-schedule: a feature name and a schedule name are required", "Run 'pr-manager feature remove-schedule --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	result, err := svc.RemoveFeatureSchedule(positional[0], positional[1])
+	if err != nil {
+		return c.failCore(err)
+	}
+	return c.printSuccess(result, nil, scheduleMutationLine(result, "Removed"))
+}
+
+func (c *cli) cmdFeatureListSchedules(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: pr-manager feature list-schedules <name> [--config-dir <path>] [--json]\n\nList this feature's schedules (effective mode shown; feature is the default) with next-due and last fired slot.\n")
+		return 0
+	}
+	positional, _, err := parseCmdFlags(args, map[string]bool{}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager feature list-schedules: %v", err), "Run 'pr-manager feature list-schedules --help' for usage")
+	}
+	if len(positional) != 1 {
+		return c.fail("usage_error", "pr-manager feature list-schedules: exactly one feature name is required", "Run 'pr-manager feature list-schedules --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	view, err := svc.ListFeatureSchedules(positional[0])
+	if err != nil {
+		return c.failCore(err)
+	}
+	if c.opts.json {
+		c.printJSONSuccess(view)
+		return 0
+	}
+	printSchedulesViewText(c, view)
+	return 0
+}
