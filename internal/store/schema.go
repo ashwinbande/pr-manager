@@ -197,6 +197,9 @@ var ConfigSchema = fieldsSchema(map[string]*Schema{
 	"hook_defaults": fieldsSchema(map[string]*Schema{
 		"timeout_seconds": leafSchema(),
 	}),
+	// Global vars (SPEC-HOOKS-V2 section 2.1): same opaque dynamic-map
+	// schema as per-entry vars (AllowAnyKeys, values not walked).
+	"vars": dynamicVarsSchema,
 	// Event names are dynamic keys here; event-name validation is Task 2's
 	// config validation, not unknown-key detection.
 	"hooks": {

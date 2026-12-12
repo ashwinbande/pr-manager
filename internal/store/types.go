@@ -21,6 +21,7 @@ type Config struct {
 	Reminder            ReminderConfig          `yaml:"reminder,omitempty"`
 	Merge               MergeConfig             `yaml:"merge,omitempty"`
 	HookDefaults        HookDefaultsConfig      `yaml:"hook_defaults,omitempty"`
+	Vars                VarMap                  `yaml:"vars,omitempty"`
 	Hooks               map[string][]HookConfig `yaml:"hooks,omitempty"`
 	Keybindings         map[string]string       `yaml:"keybindings,omitempty"`
 	Environment         map[string]string       `yaml:"environment,omitempty"`

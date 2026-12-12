@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -232,6 +233,142 @@ func TestFindUnknownKeysWithCustomSchema(t *testing.T) {
 	}
 	if _, ok := got["outer.known"]; ok {
 		t.Errorf("known key wrongly reported: %v", got)
+	}
+}
+
+// A2: config vars decode verbatim through DecodeConfig (doc.Decode
+// into Config), scalars/list/nested map kept as nodes, 007 preserved,
+// and a config without vars decodes Vars as nil.
+func TestDecodeConfigVars(t *testing.T) {
+	s := newTestStore(t)
+	writeTestFile(t, s.ConfigPath(), `config_version: 1
+poll_interval_seconds: 90
+vars:
+  team_slack_channel: "#team-alerts"
+  leading_zero: 007
+  ratio: 1.0
+  emails: [abc@x.com, pqr@x.com]
+  nested: {b: 2, a: 1}
+`)
+	cfgFile, err := s.LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	cfg, err := DecodeConfig(cfgFile)
+	if err != nil {
+		t.Fatalf("DecodeConfig: %v", err)
+	}
+	for key, want := range map[string]string{
+		"team_slack_channel": "#team-alerts",
+		"leading_zero":       "007",
+		"ratio":              "1.0",
+	} {
+		n := cfg.Vars[key]
+		if n == nil || n.Value != want {
+			t.Errorf("vars[%q] = %+v want verbatim %q", key, n, want)
+		}
+	}
+	if n := cfg.Vars["emails"]; n == nil || n.Kind != yaml.SequenceNode || len(n.Content) != 2 || n.Content[1].Value != "pqr@x.com" {
+		t.Errorf("vars[emails] = %+v", n)
+	}
+	if n := cfg.Vars["nested"]; n == nil || n.Kind != yaml.MappingNode || len(n.Content) != 4 {
+		t.Errorf("vars[nested] = %+v", n)
+	}
+	// Round-trip: marshaling the decoded map keeps the verbatim scalar.
+	out, err := yaml.Marshal(cfg.Vars)
+	if err != nil {
+		t.Fatalf("marshal vars: %v", err)
+	}
+	if !strings.Contains(string(out), "007") {
+		t.Errorf("marshaled vars lost 007\n%s", out)
+	}
+
+	writeTestFile(t, s.ConfigPath(), "config_version: 1\npoll_interval_seconds: 90\n")
+	cfgFile, err = s.LoadConfig()
+	if err != nil {
+		t.Fatalf("LoadConfig (no vars): %v", err)
+	}
+	cfg, err = DecodeConfig(cfgFile)
+	if err != nil {
+		t.Fatalf("DecodeConfig (no vars): %v", err)
+	}
+	if cfg.Vars != nil {
+		t.Errorf("vars without vars block = %+v want nil", cfg.Vars)
+	}
+}
+
+// A2: `vars` is a known config key and its values are opaque — nested
+// keys of any shape are not reported unknown, while a genuinely
+// unknown top-level key still is.
+func TestUnknownConfigKeysVarsOpaque(t *testing.T) {
+	doc := parseDoc(t, `config_version: 1
+vars:
+  team_slack_channel: "#team-alerts"
+  leading_zero: 007
+  emails: [abc@x.com, pqr@x.com]
+  nested:
+    any_key: {deep: [1, 2]}
+    other-key: true
+bogus_top: 1
+`)
+	got := unknownPaths(UnknownConfigKeys(doc))
+	for _, unwanted := range []string{
+		"vars", "vars.team_slack_channel", "vars.leading_zero",
+		"vars.emails", "vars.nested", "vars.nested.any_key",
+		"vars.nested.any_key.deep", "vars.nested.other-key",
+	} {
+		if _, ok := got[unwanted]; ok {
+			t.Errorf("vars key %q wrongly reported unknown (%v)", unwanted, got)
+		}
+	}
+	if len(got) != 1 {
+		t.Errorf("unknown keys = %v want only bogus_top", got)
+	} else if _, ok := got["bogus_top"]; !ok {
+		t.Errorf("unknown keys = %v want bogus_top", got)
+	}
+}
+
+// A2 LOW-1: a Config with no Vars marshals without a `vars:` key
+// (omitempty pinned).
+func TestMarshalConfigWithoutVarsOmitsVarsKey(t *testing.T) {
+	out, err := yaml.Marshal(Config{ConfigVersion: 1})
+	if err != nil {
+		t.Fatalf("marshal config: %v", err)
+	}
+	if strings.Contains(string(out), "vars:") {
+		t.Errorf("config without vars marshaled a vars key\n%s", out)
+	}
+}
+
+// A2 LOW-3: a wrong-shaped global vars block fails DecodeConfig. This
+// pins the config bar (SPEC-HOOKS-V2 section 7: bad global var =
+// refuse start); A6 owns the full validation rows.
+func TestDecodeConfigVarsWrongShapeFails(t *testing.T) {
+	cases := map[string]struct {
+		text string
+		want string
+	}{
+		"scalar vars": {
+			text: "config_version: 1\nvars: hello\n",
+			want: "cannot unmarshal scalar into VarMap",
+		},
+		"duplicate key": {
+			text: "config_version: 1\nvars:\n  a: 1\n  a: 2\n",
+			want: `duplicate key "a"`,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := newTestStore(t)
+			writeTestFile(t, s.ConfigPath(), tc.text)
+			cfgFile, err := s.LoadConfig()
+			if err != nil {
+				t.Fatalf("LoadConfig: %v", err)
+			}
+			if _, err := DecodeConfig(cfgFile); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want %q error, got %v", tc.want, err)
+			}
+		})
 	}
 }
 
