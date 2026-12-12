@@ -81,6 +81,16 @@ current state: exit 5 means stale. On exit 5, check
 `pr-manager daemon status --json` and `pr-manager doctor --json` — never
 present stale state as current, and never merge on stale.
 
+## Stacks
+
+Numbered stacks are contiguous `1..N` per feature+repo; stack `0` is
+independent (never blocks, never blocked, shown as `—` in the TUI).
+`pr add` / `feature create --add` determine the stack from the base
+branch by default (stacked above a tracked sibling whose head branch is
+the new PR's base; otherwise `0`); `--stack 0` forces independent and
+`--stack <n>=1` inserts at a 1-based position (single URL only).
+`pr stack <PRREF> 0` unstacks an existing PR.
+
 ## Derived statuses (SPEC section 7.1, first match wins)
 
 `merged`, `closed`, `draft`, `conflict`, `ci_failed`, `changes_requested`,

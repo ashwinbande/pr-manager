@@ -81,9 +81,11 @@ func stackSiblings(feature store.TrackingFeature, repo string, states map[string
 		seen[number] = true
 	}
 	if syntheticBlocker != 0 && !seen[syntheticBlocker] {
+		// Position -1: below every real position (0 = independent
+		// and never blocks; see engine.AnalyzeStack).
 		siblings = append(siblings, engine.Sibling{
 			Number:   syntheticBlocker,
-			Position: 0,
+			Position: -1,
 			State:    "OPEN",
 		})
 	}

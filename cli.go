@@ -13,6 +13,7 @@ import (
 
 	"pr-manager/internal/core"
 	"pr-manager/internal/daemon"
+	"pr-manager/internal/github"
 	"pr-manager/internal/store"
 )
 
@@ -245,6 +246,11 @@ func (c *cli) coreService() (*core.Service, bool) {
 		return nil, false
 	}
 	svc := core.NewService(s)
+	// Wire the real gh client so add-time stack determination can
+	// live-fetch base/head branches (best-effort; core tests inject
+	// fakes or leave GitHub nil). CLI write tests put the fakegh
+	// stub on PATH, so no test touches real GitHub through this.
+	svc.GitHub = github.NewClient()
 	if c.now != nil {
 		svc.Now = c.now
 	}

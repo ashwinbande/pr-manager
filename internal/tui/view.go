@@ -597,7 +597,11 @@ func (m Model) detailLines(width int) []string {
 	} else {
 		lines = append(lines, kvLine("snapshot", warnStyle.Render("None yet — never polled")))
 	}
-	lines = append(lines, kvLine("stack", fmt.Sprintf("%d/%d", v.Stack, v.StackTotal)))
+	stackText := "—"
+	if v.Stack > 0 {
+		stackText = fmt.Sprintf("%d/%d", v.Stack, v.StackTotal)
+	}
+	lines = append(lines, kvLine("stack", stackText))
 
 	// Derivation: the inputs the engine consumed (SPEC 7.1 /
 	// ShowPR derivation view), empty collections omitted.

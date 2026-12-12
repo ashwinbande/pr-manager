@@ -62,6 +62,28 @@ func TestAnalyzeStack(t *testing.T) {
 			wantBlockers: []int{},
 		},
 		{
+			name:         "independent PR (position 0) is never blocked",
+			position:     0,
+			siblings:     []Sibling{{Number: 7001, Position: 1, State: "OPEN"}},
+			wantBlockers: []int{},
+		},
+		{
+			name:         "independent sibling (position 0) never blocks a numbered PR",
+			position:     2,
+			siblings:     []Sibling{{Number: 7001, Position: 0, State: "OPEN"}},
+			wantBlockers: []int{},
+		},
+		{
+			name:     "independent sibling does not hide a real lower blocker",
+			position: 3,
+			siblings: []Sibling{
+				{Number: 7001, Position: 0, State: "OPEN"},
+				{Number: 7002, Position: 1, State: "OPEN"},
+			},
+			wantBlocked: true, wantBy: 7002, wantLowest: 7002,
+			wantBlockers: []int{7002},
+		},
+		{
 			name:     "closed and merged lower mixed with open: only open blocks",
 			position: 4,
 			siblings: []Sibling{

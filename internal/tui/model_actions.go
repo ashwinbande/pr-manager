@@ -150,7 +150,16 @@ func (m Model) moveStack(pr *core.PRListEntry, delta int) (tea.Model, tea.Cmd) {
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("stack %s now %d/%d", label, res.PR.Stack, len(res.Stack)), nil
+		numbered := 0
+		for _, v := range res.Stack {
+			if v.Stack > 0 {
+				numbered++
+			}
+		}
+		if res.PR.Stack == 0 {
+			return fmt.Sprintf("stack %s now — (independent)", label), nil
+		}
+		return fmt.Sprintf("stack %s now %d/%d", label, res.PR.Stack, numbered), nil
 	})
 }
 

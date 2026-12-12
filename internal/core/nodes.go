@@ -109,15 +109,27 @@ func featurePRSeq(feature *yaml.Node, create bool) (*yaml.Node, error) {
 func prNodeURL(pr *yaml.Node) string { return scalarValue(pr, "url") }
 
 func prNodeStack(pr *yaml.Node) int {
+	stack, _, _ := prNodeStackInfo(pr)
+	return stack
+}
+
+// prNodeStackInfo decodes a PR node's stack key, distinguishing an
+// explicit stack: 0 (independent) from a missing/invalid stack.
+// valid reports a parseable non-negative value; independent is true
+// only for an explicit parseable 0.
+func prNodeStackInfo(pr *yaml.Node) (stack int, independent bool, valid bool) {
 	n := store.MappingGet(pr, "stack")
 	if n == nil {
-		return 0
+		return 0, false, false
 	}
 	v, err := strconv.Atoi(n.Value)
-	if err != nil {
-		return 0
+	if err != nil || v < 0 {
+		return 0, false, false
 	}
-	return v
+	if v == 0 {
+		return 0, true, true
+	}
+	return v, false, true
 }
 
 func setPRStack(pr *yaml.Node, stack int) {
@@ -154,7 +166,9 @@ func findPRNode(doc *yaml.Node, canonicalURL string) (feature *yaml.Node, pr *ya
 type groupEntry struct {
 	node        *yaml.Node
 	seqIndex    int // index within the feature's prs sequence
-	stack       int
+	stack       int // positive stack, or 0 when independent/missing/invalid
+	independent bool
+	stackValid  bool // parseable non-negative stack key present
 	originalURL string
 }
 
@@ -174,29 +188,52 @@ func groupEntries(feature *yaml.Node, repo string) ([]groupEntry, error) {
 		if perr != nil || r != repo {
 			continue
 		}
-		out = append(out, groupEntry{node: item, seqIndex: i, stack: prNodeStack(item), originalURL: prNodeURL(item)})
+		stack, independent, valid := prNodeStackInfo(item)
+		out = append(out, groupEntry{node: item, seqIndex: i, stack: stack, independent: independent, stackValid: valid, originalURL: prNodeURL(item)})
 	}
 	return out, nil
 }
 
-// sortedGroupEntries orders a group by current stack, breaking ties
-// (hand-edited duplicates/gaps) by sequence order.
-func sortedGroupEntries(entries []groupEntry) []groupEntry {
-	out := make([]groupEntry, len(entries))
-	copy(out, entries)
-	sort.SliceStable(out, func(i, j int) bool { return out[i].stack < out[j].stack })
+// numberedGroupEntries returns the group's non-independent entries
+// ordered for numbering: valid positive stacks ascending, then
+// missing/invalid stacks in sequence order (matching the store
+// completer's fixStacks).
+func numberedGroupEntries(entries []groupEntry) []groupEntry {
+	var out []groupEntry
+	for _, e := range entries {
+		if !e.independent {
+			out = append(out, e)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		aMissing := !a.stackValid || a.stack == 0
+		bMissing := !b.stackValid || b.stack == 0
+		switch {
+		case aMissing && bMissing:
+			return a.seqIndex < b.seqIndex
+		case aMissing:
+			return false
+		case bMissing:
+			return true
+		default:
+			return a.stack < b.stack
+		}
+	})
 	return out
 }
 
-// renumberGroup assigns contiguous stacks 1..N to repo's entries in
-// feature, ordered by their current stack (SPEC section 4.2). Sequence
-// order in the file is left alone.
+// renumberGroup assigns contiguous stacks 1..N to repo's numbered
+// (non-independent) entries in feature, ordered by their current
+// stack (SPEC section 4.2). Independent entries (explicit stack: 0)
+// are excluded and left at 0. Sequence order in the file is left
+// alone.
 func renumberGroup(feature *yaml.Node, repo string) error {
 	entries, err := groupEntries(feature, repo)
 	if err != nil {
 		return err
 	}
-	for i, e := range sortedGroupEntries(entries) {
+	for i, e := range numberedGroupEntries(entries) {
 		setPRStack(e.node, i+1)
 	}
 	return nil
@@ -247,25 +284,67 @@ func newPRNode(canonicalURL string, stack int) *yaml.Node {
 	})
 }
 
-// appendPRNode appends a fresh PR entry for canonicalURL to feature at
-// max+1 for its repo, returning the new node.
-func appendPRNode(feature *yaml.Node, canonicalURL string) (*yaml.Node, error) {
-	repo, _, _, err := ParsePRURL(canonicalURL)
-	if err != nil {
-		return nil, err
-	}
-	max, err := maxStackForRepo(feature, repo)
-	if err != nil {
-		return nil, err
-	}
+// appendPRNodeAt appends a fresh PR entry at an explicit stack
+// (0 = independent, or max+1 for the next numbered position).
+func appendPRNodeAt(feature *yaml.Node, canonicalURL string, stack int) (*yaml.Node, error) {
 	prs, err := featurePRSeq(feature, true)
 	if err != nil {
 		return nil, err
 	}
-	node := newPRNode(canonicalURL, max+1)
+	node := newPRNode(canonicalURL, stack)
 	unflow(prs)
 	prs.Content = append(prs.Content, node)
 	return node, nil
+}
+
+// appendPRNodeInOrder appends a fresh PR entry and renumbers it plus
+// base (the group's numbered entries, optionally with one extra
+// entry already appended by the caller semantics — e.g. a promoted
+// independent sibling) contiguously 1..N, with the new entry
+// inserted at insertIdx (0-based) in that order. Nodes are reordered
+// among the entries' existing sequence slots (the new entry takes
+// the append slot at the end); entries not in base keep their slots
+// and stacks (independent entries stay 0).
+func appendPRNodeInOrder(feature *yaml.Node, canonicalURL string, base []groupEntry, insertIdx int) (*yaml.Node, error) {
+	prs, err := featurePRSeq(feature, true)
+	if err != nil {
+		return nil, err
+	}
+	node := newPRNode(canonicalURL, 0)
+	unflow(prs)
+	prs.Content = append(prs.Content, node)
+	newEntry := groupEntry{node: node, seqIndex: len(prs.Content) - 1, originalURL: canonicalURL}
+	ordered := make([]groupEntry, 0, len(base)+1)
+	ordered = append(ordered, base[:insertIdx]...)
+	ordered = append(ordered, newEntry)
+	ordered = append(ordered, base[insertIdx:]...)
+	slots := make([]int, 0, len(ordered))
+	for _, e := range ordered {
+		slots = append(slots, e.seqIndex)
+	}
+	sort.Ints(slots)
+	for i, e := range ordered {
+		prs.Content[slots[i]] = e.node
+		setPRStack(e.node, i+1)
+	}
+	return node, nil
+}
+
+// insertPRNodeAtPosition appends a fresh PR entry at a 1-based
+// position among repo's numbered entries in feature, renumbering
+// the numbered group contiguously (independent entries untouched).
+func insertPRNodeAtPosition(feature *yaml.Node, canonicalURL string, repo string, position int) (*yaml.Node, error) {
+	entries, err := groupEntries(feature, repo)
+	if err != nil {
+		return nil, err
+	}
+	numbered := numberedGroupEntries(entries)
+	if position < 1 || position > len(numbered)+1 {
+		return nil, usageError("invalid_stack_position",
+			fmt.Sprintf("stack position %d out of range 1..%d for %s", position, len(numbered)+1, repo),
+			"Positions are 1-based among the numbered PRs in the feature+repo group")
+	}
+	return appendPRNodeInOrder(feature, canonicalURL, numbered, position-1)
 }
 
 // removePRNode splices node out of feature's prs sequence.

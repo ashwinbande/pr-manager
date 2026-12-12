@@ -31,12 +31,20 @@ type StackResult struct {
 // OPEN blocks (SPEC section 2). Merged and closed-unmerged
 // siblings never block, and neither do states other than OPEN
 // (e.g. an unknown state for a sibling with no snapshot yet).
+//
+// Position 0 means independent: a PR at position 0 is never blocked,
+// and a sibling at position 0 never blocks. (The poll's synthetic
+// untracked-blocker sibling uses position -1, below every real
+// position, so it still blocks positive positions.)
 func AnalyzeStack(position int, siblings []Sibling) StackResult {
 	res := StackResult{BlockingPRs: []int{}}
+	if position <= 0 {
+		return res
+	}
 	bestPos := 0
 	seenPos := false
 	for _, sib := range siblings {
-		if sib.Position >= position || sib.State != "OPEN" {
+		if sib.Position == 0 || sib.Position >= position || sib.State != "OPEN" {
 			continue
 		}
 		res.BlockingPRs = append(res.BlockingPRs, sib.Number)

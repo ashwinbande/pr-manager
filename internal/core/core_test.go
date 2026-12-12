@@ -56,20 +56,71 @@ func readFile(t *testing.T, path string) string {
 
 func mustCreate(t *testing.T, svc *Service, name string, urls ...string) FeatureResult {
 	t.Helper()
-	res, err := svc.CreateFeature(name, urls)
+	// Adds now default to determined/independent stacks; these
+	// helpers keep the historical fixture shape (stacks 1..N in
+	// URL order) by adding each PR at its explicit position.
+	res, err := svc.CreateFeature(name, nil)
 	if err != nil {
-		t.Fatalf("CreateFeature(%q, %v): %v", name, urls, err)
+		t.Fatalf("CreateFeature(%q): %v", name, err)
+	}
+	for _, u := range urls {
+		view, verr := svc.ShowFeature(name)
+		if verr != nil {
+			t.Fatalf("ShowFeature(%q): %v", name, verr)
+		}
+		repo, _, _, perr := ParsePRURL(u)
+		if perr != nil {
+			t.Fatalf("ParsePRURL(%q): %v", u, perr)
+		}
+		pos := 1
+		for _, pr := range view.PRs {
+			if pr.Repo == repo && pr.Stack > 0 {
+				pos++
+			}
+		}
+		if _, err := svc.AddPRsWithOptions(name, []string{u}, AddPRsOptions{Stack: &pos}); err != nil {
+			t.Fatalf("AddPRs(%q, %v @%d): %v", name, u, pos, err)
+		}
+	}
+	if len(urls) > 0 {
+		view, err := svc.ShowFeature(name)
+		if err != nil {
+			t.Fatalf("ShowFeature(%q): %v", name, err)
+		}
+		res.Feature = view
 	}
 	return res
 }
 
 func mustAdd(t *testing.T, svc *Service, feature string, urls ...string) AddPRResult {
 	t.Helper()
-	res, err := svc.AddPRs(feature, urls)
-	if err != nil {
-		t.Fatalf("AddPRs(%q, %v): %v", feature, urls, err)
+	// Historical fixture shape: each URL numbered at the end of its
+	// feature+repo group (adds default to determined/0 now).
+	var out AddPRResult
+	out.Feature = feature
+	for _, u := range urls {
+		view, err := svc.ShowFeature(feature)
+		if err != nil {
+			t.Fatalf("ShowFeature(%q): %v", feature, err)
+		}
+		repo, _, _, perr := ParsePRURL(u)
+		if perr != nil {
+			t.Fatalf("ParsePRURL(%q): %v", u, perr)
+		}
+		pos := 1
+		for _, pr := range view.PRs {
+			if pr.Repo == repo && pr.Stack > 0 {
+				pos++
+			}
+		}
+		res, err := svc.AddPRsWithOptions(feature, []string{u}, AddPRsOptions{Stack: &pos})
+		if err != nil {
+			t.Fatalf("AddPRs(%q, %v @%d): %v", feature, u, pos, err)
+		}
+		out.Added = append(out.Added, res.Added...)
+		out.Warnings = append(out.Warnings, res.Warnings...)
 	}
-	return res
+	return out
 }
 
 func stacksOf(t *testing.T, svc *Service, feature string) map[string]int {
@@ -486,8 +537,8 @@ func TestSetStackRenumbers(t *testing.T) {
 	if got := readFile(t, s.TrackingPath()); got != before {
 		t.Error("file changed on noop stack set")
 	}
-	// Out of range.
-	for _, pos := range []int{0, 4, -1} {
+	// Out of range. (0 is valid: unstack — see TestSetStackZeroIndependent.)
+	for _, pos := range []int{4, -1} {
 		if _, err := svc.SetStack(PRRef{Raw: backend7002}, pos); err == nil || errExit(t, err) != 2 {
 			t.Errorf("position %d err = %v, want exit 2", pos, err)
 		}

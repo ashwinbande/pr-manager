@@ -723,7 +723,10 @@ func (m Model) prLine(r row, width int, now time.Time, selected bool) string {
 		t := fmt.Sprintf("⚠%d threads", pr.UnresolvedCount)
 		segs = append(segs, mk(t, warnStyleFor(selected), 12))
 	}
-	stack := fmt.Sprintf("stack %d/%d", pr.Stack, pr.StackTotal)
+	stack := "stack —"
+	if pr.Stack > 0 {
+		stack = fmt.Sprintf("stack %d/%d", pr.Stack, pr.StackTotal)
+	}
 	segs = append(segs, mk(stack, styleForSelected(lipgloss.NewStyle(), selected), 12))
 	if pr.BlockedBy > 0 {
 		t := fmt.Sprintf("blocked-by #%d", pr.BlockedBy)
@@ -1296,7 +1299,11 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 		case "threads":
 			parts = append(parts, cell("threads", threads, warnStyleFor(selected)))
 		case "stack":
-			parts = append(parts, cell("stack", fmt.Sprintf("%d/%d", pr.Stack, pr.StackTotal), plainSt))
+			stackText := "—"
+			if pr.Stack > 0 {
+				stackText = fmt.Sprintf("%d/%d", pr.Stack, pr.StackTotal)
+			}
+			parts = append(parts, cell("stack", stackText, plainSt))
 		case "blocked":
 			parts = append(parts, cell("blocked", blocked, warnStyleFor(selected)))
 		case "reviewers":

@@ -6,6 +6,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"pr-manager/internal/github"
 	"pr-manager/internal/store"
 )
 
@@ -100,7 +101,26 @@ func (s *Service) CreateFeature(name string, addURLs []string) (FeatureResult, e
 // (SPEC-HOOKS-V2 §9, ticket A8): the assignments land on the new
 // feature entry, collision-checked against the global set before
 // anything is written. The URL add stays atomic as before.
+// CreateFeatureOptions carries CreateFeatureWithOptions inputs.
+// Stack is the explicit --stack value for --add URLs: nil =
+// determine from base branches within the batch (default), 0 =
+// force every added PR independent (stack 0), >=1 = insert the
+// single added PR at that 1-based position (single-URL adds only;
+// a new feature has no numbered PRs yet, so only 1 fits).
+type CreateFeatureOptions struct {
+	Vars  []VarAssignment
+	Stack *int
+}
+
+func (s *Service) CreateFeatureWithOptions(name string, addURLs []string, opts CreateFeatureOptions) (FeatureResult, error) {
+	return s.createFeature(name, addURLs, opts.Vars, opts.Stack)
+}
+
 func (s *Service) CreateFeatureWithVars(name string, addURLs []string, vars []VarAssignment) (FeatureResult, error) {
+	return s.createFeature(name, addURLs, vars, nil)
+}
+
+func (s *Service) createFeature(name string, addURLs []string, vars []VarAssignment, stack *int) (FeatureResult, error) {
 	if err := s.requireStore(); err != nil {
 		return FeatureResult{}, err
 	}
@@ -128,6 +148,29 @@ func (s *Service) CreateFeatureWithVars(name string, addURLs []string, vars []Va
 	canonicals, repos, err := validateAddURLsAllowEmpty(tr, addURLs)
 	if err != nil {
 		return FeatureResult{}, err
+	}
+	{
+		isNew := map[string]bool{}
+		for _, u := range canonicals {
+			isNew[u] = true
+		}
+		if err := validateExplicitStack(stack, canonicals, isNew, store.TrackingFeature{Name: name}); err != nil {
+			return FeatureResult{}, err
+		}
+	}
+	// Default determination within the create batch (URL order):
+	// fetch each added PR's branches; sibling heads are the fetched
+	// heads of PRs earlier in the batch.
+	var fetched map[string]github.PR
+	var heads map[string]string
+	if stack == nil && len(canonicals) > 0 {
+		fetched = s.fetchStackPRs(canonicals)
+		heads = map[string]string{}
+		for u, fp := range fetched {
+			if fp.HeadRefName != "" {
+				heads[u] = fp.HeadRefName
+			}
+		}
 	}
 	if len(vars) > 0 {
 		global, gerr := s.loadGlobalVars()
@@ -179,8 +222,23 @@ func (s *Service) CreateFeatureWithVars(name string, addURLs []string, vars []Va
 			}
 		}
 		for _, u := range canonicals {
-			if _, err := appendPRNode(node, u); err != nil {
-				return err
+			switch {
+			case stack != nil && *stack == 0:
+				if _, err := appendPRNodeAt(node, u, 0); err != nil {
+					return err
+				}
+			case stack != nil:
+				repo, _, _, rerr := ParsePRURL(u)
+				if rerr != nil {
+					return rerr
+				}
+				if _, err := insertPRNodeAtPosition(node, u, repo, *stack); err != nil {
+					return err
+				}
+			default:
+				if _, err := insertDeterminedPRNode(node, u, fetched, heads); err != nil {
+					return err
+				}
 			}
 		}
 		unflow(seq)

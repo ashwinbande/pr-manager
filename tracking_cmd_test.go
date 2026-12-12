@@ -408,8 +408,9 @@ func TestCLIMoveStackAndUsage(t *testing.T) {
 		t.Errorf("add to unknown feature exit=%d stderr=%q, want 2 with candidates", code, stderr)
 	}
 
-	// Move 7002 A->B, then stack-set 7003 to position 1 in A (already
-	// renumbered to 1 after the move-out; moving in B appends at 1).
+	// Move 7002 A->B, then stack-set 7003 to position 1 in A. Both
+	// PRs were added independent (stack 0, determined default), and
+	// the move preserves stack 0.
 	stdout, _ := mustRun(t, dir, "pr", "move-feature", cliBackend7002, "--feature", "B")
 	if !strings.Contains(stdout, "Moved") {
 		t.Errorf("move stdout = %q", stdout)
@@ -427,8 +428,8 @@ func TestCLIMoveStackAndUsage(t *testing.T) {
 	if len(prs) != 1 {
 		t.Fatalf("B prs = %v, want the moved PR only", dataMap(t, env)["prs"])
 	}
-	if prs[0].(map[string]any)["stack"].(float64) != 1 {
-		t.Errorf("moved PR stack = %v, want 1 (appended max+1 in empty group)", prs[0])
+	if prs[0].(map[string]any)["stack"].(float64) != 0 {
+		t.Errorf("moved PR stack = %v, want 0 (independent preserved on move)", prs[0])
 	}
 }
 

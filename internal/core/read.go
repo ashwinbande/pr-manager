@@ -845,10 +845,11 @@ func (s *Service) ShowPR(ref PRRef) (PRShowView, error) {
 	view.Derivation = der
 
 	// Stack neighbours: immediate predecessor/successor in stack
-	// order within the same feature+repo.
+	// order within the same feature+repo. Independent PRs (stack 0)
+	// have no stack neighbours and are never a neighbour.
 	group := []derivedPR{}
 	for _, d := range all {
-		if d.featureName == target.featureName && d.repo == target.repo {
+		if d.featureName == target.featureName && d.repo == target.repo && d.tracked.Stack > 0 {
 			group = append(group, d)
 		}
 	}

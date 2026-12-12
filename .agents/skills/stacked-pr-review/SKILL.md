@@ -34,10 +34,14 @@ anywhere) or none is added. An unknown repo is appended to `config.yaml`
 
 ## 2. Set stack order, lowest first
 
-Stack positions are contiguous `1..N` within one feature+repo; lower means
-closer to the base (merge first). Adding appends at `max+1`, so add the base
-PR first and each PR above it in intended merge order. Fix order explicitly
-when filing out of order:
+Numbered stack positions are contiguous `1..N` within one feature+repo;
+lower means closer to the base (merge first). Stack `0` means independent:
+the PR never blocks and is never blocked. On `pr add` / `feature create
+--add`, the stack is determined by base branch by default (a PR whose base
+branch is a tracked sibling's head branch lands directly above that
+sibling; otherwise stack `0`). Force it with `--stack 0` (independent) or
+`--stack <n>=1` (1-based position, single URL only). Fix order explicitly
+when filing out of order, or unstack with position `0`:
 
 ```sh
 pr-manager pr stack <PRREF> <position> --json

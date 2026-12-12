@@ -22,8 +22,8 @@ Commands:
   list [--feature <name>] [--repo <owner/repo>] [--status <s>] [--open-only] [--require-fresh]
                                        List tracked PRs as a Feature > Repo > PR tree
   show <PRREF> [--require-fresh]       Show one tracked PR in full detail
-  add <url>... --feature <name> [--var k=v ...] [--as-list k=a,b ...]
-                                       Add PR URL(s) to a feature (atomic; vars land on every PR)
+  add <url>... --feature <name> [--var k=v ...] [--as-list k=a,b ...] [--stack <n>]
+                                       Add PR URL(s) to a feature (atomic; vars land on every PR; default stack determined from base branch, else 0)
   set-var <PRREF> <key> <value> [--as-list]  Set one PR var (same value = noop)
   unset-var <PRREF> <key>              Remove one PR var (missing = noop)
   list-vars <PRREF>                    List PR vars per scope (G / G+F / G+F+P)
@@ -42,7 +42,7 @@ Commands:
   list-schedules <PRREF>               List PR schedules with next-due + last slot
   untrack <PRREF> [--yes]                Stop tracking a PR (confirm-gated)
   move-feature <PRREF> --feature <name>  Move a PR to another feature
-  stack <PRREF> <position>               Set stack position within feature+repo
+  stack <PRREF> <position>               Set stack position within feature+repo (0 = independent/unstacked)
   mark self-reviewed <PRREF> [--unset]   Mark/unmark self-reviewed
   mark team-asked <PRREF>                Mark team asked now
   snooze <PRREF> (--for <dur>|--until <RFC3339>)  Snooze reminders
@@ -132,25 +132,29 @@ func (c *cli) cmdPR(args []string) int {
 
 func (c *cli) cmdPRAdd(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager pr add <url>... --feature <name> [--var k=v ...] [--as-list k=a,b ...] [--config-dir <path>] [--json]\n\nAdd PR URL(s) to a feature atomically: all validate or none is added. --var/--as-list vars land on EVERY added PR; a URL already tracked in this feature is a noop-add that still receives the vars (reported as vars_applied per URL). Unknown repos are appended to config.yaml with a warning.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr add <url>... --feature <name> [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--config-dir <path>] [--json]\n\nAdd PR URL(s) to a feature atomically: all validate or none is added. --var/--as-list vars land on EVERY added PR; a URL already tracked in this feature is a noop-add that still receives the vars (reported as vars_applied per URL). Stack: by default determined from the PR's base branch (stacked above a tracked sibling whose head branch is its base, else stack 0 independent). --stack 0 forces independent; --stack <n>=1 inserts at that 1-based position (single URL only). Unknown repos are appended to config.yaml with a warning.\n")
 		return 0
 	}
 	rest, assignments, err := varAssignmentsFromArgs(args)
 	if err != nil {
 		return c.failVarParse(err, "pr add")
 	}
-	positional, values, err := parseCmdFlags(rest, map[string]bool{"feature": false}, map[string]*bool{})
+	positional, values, err := parseCmdFlags(rest, map[string]bool{"feature": false, "stack": false}, map[string]*bool{})
 	if err != nil {
 		return c.fail("usage_error", fmt.Sprintf("pr-manager pr add: %v", err), "Run 'pr-manager pr add --help' for usage")
 	}
 	if len(positional) == 0 {
 		return c.fail("usage_error", "pr-manager pr add: at least one PR URL is required", "Run 'pr-manager pr add --help' for usage")
 	}
+	stack, serr := stackFlagValue(values)
+	if serr != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr add: --stack %v", serr), "Use --stack 0 for independent, a positive 1-based position (single URL), or omit --stack")
+	}
 	svc, ok := c.coreService()
 	if !ok {
 		return 2
 	}
-	result, err := svc.AddPRsWithVars(singleValue(values, "feature"), positional, assignments)
+	result, err := svc.AddPRsWithOptions(singleValue(values, "feature"), positional, core.AddPRsOptions{Vars: assignments, Stack: stack})
 	if err != nil {
 		return c.failCore(err)
 	}
@@ -169,6 +173,21 @@ func (c *cli) cmdPRAdd(args []string) int {
 		}
 	}
 	return c.printSuccess(result, result.Warnings, lines...)
+}
+
+// stackFlagValue parses the optional --stack <n> flag shared by
+// pr add and feature create. Absent = nil (determine from base
+// branch); 0 = independent; >=1 = explicit 1-based position.
+func stackFlagValue(values map[string][]string) (*int, error) {
+	raw := singleValue(values, "stack")
+	if raw == "" {
+		return nil, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%q is not an integer", raw)
+	}
+	return &n, nil
 }
 
 func (c *cli) cmdPRUntrack(args []string) int {
@@ -234,7 +253,7 @@ func (c *cli) cmdPRMoveFeature(args []string) int {
 
 func (c *cli) cmdPRStack(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager pr stack <PRREF> <position> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nSet a PR's 1-based stack position within its feature+repo.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr stack <PRREF> <position> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nSet a PR's 1-based stack position within its feature+repo. Position 0 unstacks the PR (independent: stack 0, never blocks, never blocked); a positive position on an independent PR re-enters it into the numbering.\n")
 		return 0
 	}
 	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{})
@@ -246,7 +265,7 @@ func (c *cli) cmdPRStack(args []string) int {
 	}
 	position, err := strconv.Atoi(positional[1])
 	if err != nil {
-		return c.fail("usage_error", fmt.Sprintf("pr-manager pr stack: position %q is not an integer", positional[1]), "Positions are 1-based within the feature+repo group")
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr stack: position %q is not an integer", positional[1]), "Positions are 1-based within the feature+repo group; 0 unstacks the PR")
 	}
 	svc, ok := c.coreService()
 	if !ok {

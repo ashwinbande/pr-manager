@@ -14,8 +14,8 @@ import (
 const featureUsage = `Usage: pr-manager feature <create|list|show|archive|unarchive|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules> [options]
 
 Commands:
-  create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...]
-                                      Create a feature, optionally with PR URLs (atomic) and vars
+  create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--stack <n>]
+                                      Create a feature, optionally with PR URLs (atomic) and vars (default stack from base branches; --stack 0 = independent)
   list [--archived]                 List features (archived only with --archived)
   show <name>                       Show a feature and its PRs
   archive <name> [--yes]            Archive a feature (confirm-gated)
@@ -87,14 +87,14 @@ func (c *cli) cmdFeature(args []string) int {
 
 func (c *cli) cmdFeatureCreate(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager feature create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--config-dir <path>] [--json]\n\nCreate a feature. --add takes one or more PR URLs (repeatable) and is atomic: all validate or none is added. --var/--as-list vars land on the feature.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager feature create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--config-dir <path>] [--json]\n\nCreate a feature. --add takes one or more PR URLs (repeatable) and is atomic: all validate or none is added. --var/--as-list vars land on the feature. Stack for --add PRs: by default determined from base branches within the batch (URL order), else stack 0 independent. --stack 0 forces independent; --stack <n>=1 inserts the single added PR at that position (single --add only).\n")
 		return 0
 	}
 	rest, assignments, err := varAssignmentsFromArgs(args)
 	if err != nil {
 		return c.failVarParse(err, "feature create")
 	}
-	positional, values, err := parseCmdFlags(rest, map[string]bool{"add": true}, map[string]*bool{})
+	positional, values, err := parseCmdFlags(rest, map[string]bool{"add": true, "stack": false}, map[string]*bool{})
 	if err != nil {
 		return c.fail("usage_error", fmt.Sprintf("pr-manager feature create: %v", err), "Run 'pr-manager feature create --help' for usage")
 	}
@@ -105,7 +105,11 @@ func (c *cli) cmdFeatureCreate(args []string) int {
 	if !ok {
 		return 2
 	}
-	result, err := svc.CreateFeatureWithVars(positional[0], values["add"], assignments)
+	stack, serr := stackFlagValue(values)
+	if serr != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager feature create: --stack %v", serr), "Use --stack 0 for independent, a positive 1-based position (single --add), or omit --stack")
+	}
+	result, err := svc.CreateFeatureWithOptions(positional[0], values["add"], core.CreateFeatureOptions{Vars: assignments, Stack: stack})
 	if err != nil {
 		return c.failCore(err)
 	}

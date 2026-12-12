@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strconv"
@@ -9,6 +10,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"pr-manager/internal/github"
+	"pr-manager/internal/poll"
 	"pr-manager/internal/store"
 )
 
@@ -277,7 +280,25 @@ func (s *Service) AddPRs(featureName string, rawURLs []string) (AddPRResult, err
 // VarsApplied per URL; without vars the Task 6 duplicate rule is
 // unchanged. Env collisions are checked per target PR against its
 // merged G+F(+P) set before anything is written.
+// AddPRsOptions carries AddPRsWithOptions inputs. Stack is the
+// explicit --stack value: nil = determine from the base branch
+// (default; see insertDeterminedPRNode), 0 = force independent
+// (stack 0: never blocks, never blocked), >=1 = insert at that
+// 1-based position among the numbered PRs (single-URL adds only).
+type AddPRsOptions struct {
+	Vars  []VarAssignment
+	Stack *int
+}
+
+func (s *Service) AddPRsWithOptions(featureName string, rawURLs []string, opts AddPRsOptions) (AddPRResult, error) {
+	return s.addPRs(featureName, rawURLs, opts.Vars, opts.Stack)
+}
+
 func (s *Service) AddPRsWithVars(featureName string, rawURLs []string, vars []VarAssignment) (AddPRResult, error) {
+	return s.addPRs(featureName, rawURLs, vars, nil)
+}
+
+func (s *Service) addPRs(featureName string, rawURLs []string, vars []VarAssignment, stack *int) (AddPRResult, error) {
 	if err := s.requireStore(); err != nil {
 		return AddPRResult{}, err
 	}
@@ -305,6 +326,31 @@ func (s *Service) AddPRsWithVars(featureName string, rawURLs []string, vars []Va
 	canonicals, repos, isNew, err := classifyAddURLs(tr, featureName, rawURLs, allowSame)
 	if err != nil {
 		return AddPRResult{}, err
+	}
+	if err := validateExplicitStack(stack, canonicals, isNew, target); err != nil {
+		return AddPRResult{}, err
+	}
+	// Default stack determination needs each new PR's base/head
+	// branches: live-fetch them (best-effort) before the write. The
+	// fetch runs only when a GitHub client is wired (production CLI;
+	// tests inject fakes or leave it nil and every add is
+	// independent). Sibling heads come from state.yaml snapshots.
+	var fetched map[string]github.PR
+	var heads map[string]string
+	if stack == nil {
+		var newOnes []string
+		for _, u := range canonicals {
+			if isNew[u] {
+				newOnes = append(newOnes, u)
+			}
+		}
+		fetched = s.fetchStackPRs(newOnes)
+		heads = s.siblingHeads(target.PRs)
+		for u, fp := range fetched {
+			if fp.HeadRefName != "" {
+				heads[u] = fp.HeadRefName
+			}
+		}
 	}
 	// Collision bars run before any write (config repo auto-append
 	// included): a rejected add writes nothing anywhere.
@@ -363,7 +409,18 @@ func (s *Service) AddPRsWithVars(featureName string, rawURLs []string, vars []Va
 		for _, u := range canonicals {
 			var prNode *yaml.Node
 			if isNew[u] {
-				prNode, err = appendPRNode(node, u)
+				switch {
+				case stack != nil && *stack == 0:
+					prNode, err = appendPRNodeAt(node, u, 0)
+				case stack != nil:
+					repo, _, _, rerr := ParsePRURL(u)
+					if rerr != nil {
+						return rerr
+					}
+					prNode, err = insertPRNodeAtPosition(node, u, repo, *stack)
+				default:
+					prNode, err = insertDeterminedPRNode(node, u, fetched, heads)
+				}
 				if err != nil {
 					return err
 				}
@@ -406,6 +463,154 @@ func (s *Service) AddPRsWithVars(featureName string, rawURLs []string, vars []Va
 		}
 	}
 	return s.addPRResult(featureName, canonicals, isNew, varsApplied, warnings)
+}
+
+// validateExplicitStack checks an explicit --stack value against a
+// single new PR add: negative is invalid, a positive position
+// requires exactly one (new) URL, and the position must fit the
+// target feature+repo numbered group (1..numbered+1).
+func validateExplicitStack(stack *int, canonicals []string, isNew map[string]bool, target store.TrackingFeature) error {
+	if stack == nil {
+		return nil
+	}
+	if *stack < 0 {
+		return usageError("invalid_stack_position", fmt.Sprintf("stack position %d is invalid", *stack), "Use --stack 0 for independent, or a positive 1-based position")
+	}
+	if *stack == 0 {
+		return nil
+	}
+	if len(canonicals) != 1 {
+		return usageError("invalid_stack_position",
+			"--stack <n> with n >= 1 requires exactly one PR URL",
+			"Pass a single URL with --stack, use --stack 0 for independent, or omit --stack to determine stacks from base branches")
+	}
+	u := canonicals[0]
+	if isNew != nil && !isNew[u] {
+		return usageError("invalid_stack_position",
+			fmt.Sprintf("%s is already tracked in feature %q", u, target.Name),
+			"Use 'pr-manager pr stack <PRREF> <position>' to move an already-tracked PR")
+	}
+	repo, _, _, err := ParsePRURL(u)
+	if err != nil {
+		return err
+	}
+	numbered := 0
+	for _, tracked := range target.PRs {
+		if r, _, _, perr := ParsePRURL(tracked.URL); perr == nil && r == repo && tracked.Stack > 0 {
+			numbered++
+		}
+	}
+	if *stack > numbered+1 {
+		return usageError("invalid_stack_position",
+			fmt.Sprintf("stack position %d out of range 1..%d for %s in feature %q", *stack, numbered+1, repo, target.Name),
+			"Positions are 1-based among the numbered PRs; --stack 0 adds independent PRs")
+	}
+	return nil
+}
+
+// fetchStackPRs live-fetches base/head branch data for the given
+// canonical PR URLs through the wired GitHub client. Best-effort by
+// design: any error (no client wired, gh failure, PR not found)
+// simply omits that PR, and determination falls back to independent.
+func (s *Service) fetchStackPRs(canonicals []string) map[string]github.PR {
+	out := map[string]github.PR{}
+	if s == nil || s.GitHub == nil {
+		return out
+	}
+	for _, u := range canonicals {
+		repo, number, _, err := ParsePRURL(u)
+		if err != nil {
+			continue
+		}
+		prs, ferr := s.GitHub.FetchRepoPRs(context.Background(), repo, []int{number})
+		if ferr != nil {
+			continue
+		}
+		for _, pr := range prs {
+			if pr.Number == number {
+				out[u] = pr
+				break
+			}
+		}
+	}
+	return out
+}
+
+// siblingHeads maps canonical PR URL -> headRefName for tracked PRs
+// from their state.yaml snapshots ("" entries omitted). Snapshot
+// decode failure or a missing snapshot means no known head.
+func (s *Service) siblingHeads(tracked []store.TrackedPR) map[string]string {
+	heads := map[string]string{}
+	st, err := s.Store.LoadState()
+	if err != nil || st == nil {
+		return heads
+	}
+	for _, tp := range tracked {
+		entry, ok := st.PRs[tp.URL]
+		if !ok {
+			if _, _, canon, perr := ParsePRURL(tp.URL); perr == nil {
+				entry, ok = st.PRs[canon]
+			}
+		}
+		if !ok {
+			continue
+		}
+		if pr, decodable := poll.SnapshotPR(entry.Snapshot); decodable && pr.HeadRefName != "" {
+			heads[canonicalOf(tp.URL)] = pr.HeadRefName
+		}
+	}
+	return heads
+}
+
+func canonicalOf(raw string) string {
+	if _, _, canon, err := ParsePRURL(raw); err == nil {
+		return canon
+	}
+	return raw
+}
+
+// insertDeterminedPRNode adds a PR at the stack position determined
+// by its base branch: if the fetched PR's baseRefName equals the
+// headRefName of a tracked sibling in the same feature+repo, the PR
+// is stacked directly above that sibling (renumbering positives
+// contiguously, 0s otherwise untouched). An independent sibling
+// matched this way is promoted into the numbering directly below
+// the new PR (a base-branch chain is objective stack evidence).
+// No fetched data, no base, or no matching sibling head (including
+// the repo base branch, e.g. master/main) means independent (0).
+func insertDeterminedPRNode(feature *yaml.Node, canonicalURL string, fetched map[string]github.PR, heads map[string]string) (*yaml.Node, error) {
+	fp, ok := fetched[canonicalURL]
+	if !ok || fp.BaseRefName == "" {
+		return appendPRNodeAt(feature, canonicalURL, 0)
+	}
+	repo, _, _, err := ParsePRURL(canonicalURL)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := groupEntries(feature, repo)
+	if err != nil {
+		return nil, err
+	}
+	var sib *groupEntry
+	for i := range entries {
+		if heads[canonicalOf(entries[i].originalURL)] == fp.BaseRefName {
+			sib = &entries[i]
+			break
+		}
+	}
+	if sib == nil {
+		return appendPRNodeAt(feature, canonicalURL, 0)
+	}
+	numbered := numberedGroupEntries(entries)
+	if !sib.independent {
+		for i, e := range numbered {
+			if e.node == sib.node {
+				return appendPRNodeInOrder(feature, canonicalURL, numbered, i+1)
+			}
+		}
+	}
+	base := append(append([]groupEntry{}, numbered...), *sib)
+	return appendPRNodeInOrder(feature, canonicalURL, base, len(base))
 }
 
 func (s *Service) addPRResult(featureName string, canonicals []string, isNew map[string]bool, varsApplied map[string][]string, warnings []string) (AddPRResult, error) {
@@ -536,6 +741,10 @@ func (s *Service) MovePR(ref PRRef, destFeature string) (MovePRResult, error) {
 		}
 		// Remove first, renumber source, then append the very same
 		// node (flags/comments/reminder intact) to the destination.
+		// An independent PR (explicit stack: 0) stays independent in
+		// the destination; a numbered PR lands at max+1 among the
+		// destination's numbered entries.
+		_, independent, _ := prNodeStackInfo(prNode)
 		if err := removePRNode(sourceNode, prNode); err != nil {
 			return err
 		}
@@ -546,11 +755,15 @@ func (s *Service) MovePR(ref PRRef, destFeature string) (MovePRResult, error) {
 		if err != nil {
 			return err
 		}
-		max, err := maxStackForRepo(destNode, repo)
-		if err != nil {
-			return err
+		if independent {
+			setPRStack(prNode, 0)
+		} else {
+			max, err := maxStackForRepo(destNode, repo)
+			if err != nil {
+				return err
+			}
+			setPRStack(prNode, max+1)
 		}
-		setPRStack(prNode, max+1)
 		unflow(destPRs)
 		destPRs.Content = append(destPRs.Content, prNode)
 		return nil
@@ -572,9 +785,12 @@ func (s *Service) MovePR(ref PRRef, destFeature string) (MovePRResult, error) {
 }
 
 // SetStack moves a PR to a 1-based position within its feature+repo
-// (SPEC section 10.2), renumbering the group contiguously 1..N.
-// Targeting the position the PR already effectively occupies (with
-// contiguous stacks) is an idempotent no-op.
+// (SPEC section 10.2), renumbering the numbered group contiguously
+// 1..N. Position 0 unstacks the PR: it becomes independent (explicit
+// stack: 0, never blocks and never blocked) and leaves the numbering;
+// a positive position on an independent PR re-enters it into the
+// numbering. Targeting the position the PR already effectively
+// occupies (with contiguous numbered stacks) is an idempotent no-op.
 func (s *Service) SetStack(ref PRRef, position int) (StackResult, error) {
 	if err := s.requireStore(); err != nil {
 		return StackResult{}, err
@@ -589,14 +805,30 @@ func (s *Service) SetStack(ref PRRef, position int) (StackResult, error) {
 	}
 	feature, _, _ := findFeatureDecoded(tr, resolved.Feature)
 	group := groupViews(feature, resolved.PR.Repo)
-	if position < 1 || position > len(group) {
-		return StackResult{}, usageError("invalid_stack_position",
-			fmt.Sprintf("stack position %d out of range for %s in feature %q (positions 1..%d)", position, resolved.PR.Repo, resolved.Feature, len(group)),
-			"Positions are 1-based within the feature+repo group")
+	var numbered []PR
+	for _, v := range group {
+		if v.Stack > 0 {
+			numbered = append(numbered, v)
+		}
 	}
-	desired := desiredStackOrder(group, resolved.PR.URL, position)
-	if sameOrder(group, desired) && stacksContiguous(group) {
-		return StackResult{PR: resolved.PR, Feature: resolved.Feature, Repo: resolved.PR.Repo, Stack: group, Noop: true}, nil
+	maxPos := len(numbered)
+	if resolved.PR.Stack == 0 {
+		maxPos++
+	}
+	if position < 0 || position > maxPos {
+		return StackResult{}, usageError("invalid_stack_position",
+			fmt.Sprintf("stack position %d out of range for %s in feature %q (positions 0..%d; 0 = independent)", position, resolved.PR.Repo, resolved.Feature, maxPos),
+			"Positions are 1-based within the numbered feature+repo group; 0 unstacks the PR")
+	}
+	if position == 0 {
+		if resolved.PR.Stack == 0 {
+			return StackResult{PR: resolved.PR, Feature: resolved.Feature, Repo: resolved.PR.Repo, Stack: group, Noop: true}, nil
+		}
+	} else if resolved.PR.Stack > 0 {
+		desired := desiredStackOrder(numbered, resolved.PR.URL, position)
+		if sameOrder(numbered, desired) && stacksContiguous(numbered) {
+			return StackResult{PR: resolved.PR, Feature: resolved.Feature, Repo: resolved.PR.Repo, Stack: group, Noop: true}, nil
+		}
 	}
 	repo := resolved.PR.Repo
 	err = s.updateTracking(func(doc *yaml.Node) error {
@@ -614,31 +846,58 @@ func (s *Service) SetStack(ref PRRef, position int) (StackResult, error) {
 		if err != nil {
 			return err
 		}
-		if position < 1 || position > len(entries) {
-			return usageError("invalid_stack_position", fmt.Sprintf("stack position %d out of range 1..%d", position, len(entries)), "")
-		}
-		ordered := sortedGroupEntries(entries)
-		// Extract target, reinsert at position.
-		idx := -1
-		for i, e := range ordered {
-			if e.node == prNode {
-				idx = i
+		var targetEntry *groupEntry
+		for i := range entries {
+			if entries[i].node == prNode {
+				targetEntry = &entries[i]
 				break
 			}
 		}
-		if idx < 0 {
+		if targetEntry == nil {
 			return usageError("pr_not_found", fmt.Sprintf("no tracked PR matches %q", ref.Raw), "")
 		}
-		target := ordered[idx]
-		ordered = append(ordered[:idx], ordered[idx+1:]...)
-		ordered = append(ordered, groupEntry{})
-		copy(ordered[position:], ordered[position-1:len(ordered)-1])
-		ordered[position-1] = target
-		// Reorder the group's nodes among their existing sequence
-		// slots so the file reads in stack order; other repos'
-		// entries keep their slots.
-		slots := make([]int, 0, len(entries))
-		for _, e := range entries {
+		ordered := numberedGroupEntries(entries)
+		if position == 0 {
+			// Unstack: target leaves the numbering at explicit 0;
+			// the remaining numbered entries renumber 1..N.
+			setPRStack(prNode, 0)
+			n := 0
+			for _, e := range ordered {
+				if e.node == prNode {
+					continue
+				}
+				n++
+				setPRStack(e.node, n)
+			}
+			return nil
+		}
+		if position > len(ordered) && !targetEntry.independent {
+			return usageError("invalid_stack_position", fmt.Sprintf("stack position %d out of range 1..%d", position, len(ordered)), "")
+		}
+		if position > len(ordered)+1 {
+			return usageError("invalid_stack_position", fmt.Sprintf("stack position %d out of range 1..%d", position, len(ordered)+1), "")
+		}
+		// Extract target (when numbered), reinsert at position.
+		rest := make([]groupEntry, 0, len(ordered))
+		for _, e := range ordered {
+			if e.node != prNode {
+				rest = append(rest, e)
+			}
+		}
+		rest = append(rest, groupEntry{})
+		copy(rest[position:], rest[position-1:len(rest)-1])
+		rest[position-1] = *targetEntry
+		ordered = rest
+		// Reorder the numbered entries' nodes among their existing
+		// sequence slots so the file reads in stack order; other
+		// repos' and independent entries keep their slots. A target
+		// re-entering from independent brings its own slot along.
+		slotEntries := numberedGroupEntries(entries)
+		if targetEntry.independent {
+			slotEntries = append(slotEntries, *targetEntry)
+		}
+		slots := make([]int, 0, len(slotEntries))
+		for _, e := range slotEntries {
 			slots = append(slots, e.seqIndex)
 		}
 		sort.Ints(slots)

@@ -34,13 +34,18 @@ func trackingRepoGroup(url string) string {
 }
 
 // fixStacks renumbers one feature's prs sequence contiguous 1..N per
-// repo group. Entries with a valid stack keep stack order; entries with
-// a missing/invalid stack sort after them in sequence order.
+// repo group. Entries with a valid positive stack keep stack order;
+// entries with a missing/invalid stack sort after them in sequence
+// order. An explicit stack: 0 means independent: it is excluded from
+// renumbering (kept at 0, normalized) and never takes a position.
+// Missing/invalid still renumbers to 1..N, so pre-existing tracked
+// PRs do not silently become independent on upgrade.
 func fixStacks(prs *yaml.Node) {
 	type entry struct {
-		node  *yaml.Node
-		stack int // 0 = missing/invalid
-		seq   int
+		node        *yaml.Node
+		stack       int // positive stack; 0 when independent or missing/invalid
+		independent bool
+		seq         int
 	}
 	groups := map[string][]entry{}
 	var order []string
@@ -49,18 +54,30 @@ func fixStacks(prs *yaml.Node) {
 		if _, ok := groups[repo]; !ok {
 			order = append(order, repo)
 		}
-		stack := 0
+		e := entry{node: pr, seq: i}
 		if sn := MappingGet(pr, "stack"); sn != nil {
-			if v, err := strconv.Atoi(sn.Value); err == nil && v > 0 {
-				stack = v
+			if v, err := strconv.Atoi(sn.Value); err == nil {
+				switch {
+				case v == 0:
+					e.independent = true
+				case v > 0:
+					e.stack = v
+				}
 			}
 		}
-		groups[repo] = append(groups[repo], entry{node: pr, stack: stack, seq: i})
+		groups[repo] = append(groups[repo], e)
 	}
 	for _, repo := range order {
-		entries := groups[repo]
-		sort.SliceStable(entries, func(a, b int) bool {
-			ea, eb := entries[a], entries[b]
+		var numbered []entry
+		for _, e := range groups[repo] {
+			if e.independent {
+				MappingSet(e.node, "stack", IntNode(0))
+				continue
+			}
+			numbered = append(numbered, e)
+		}
+		sort.SliceStable(numbered, func(a, b int) bool {
+			ea, eb := numbered[a], numbered[b]
 			if ea.stack == 0 && eb.stack == 0 {
 				return ea.seq < eb.seq
 			}
@@ -72,7 +89,7 @@ func fixStacks(prs *yaml.Node) {
 			}
 			return ea.stack < eb.stack
 		})
-		for i, e := range entries {
+		for i, e := range numbered {
 			MappingSet(e.node, "stack", IntNode(int64(i+1)))
 		}
 	}
