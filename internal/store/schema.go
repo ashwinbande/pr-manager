@@ -244,6 +244,15 @@ var StateSchema = fieldsSchema(map[string]*Schema{
 			"fired":            {AllowAnyKeys: true},
 			// Task 8 stack_unblocked persistence (additive, schema v1).
 			"stack_blocked_by": leafSchema(),
+			// B1 D17 two-value dedup + per-PR last fetch (additive, schema v1).
+			"event_values": {
+				AllowAnyKeys: true,
+				Elem: fieldsSchema(map[string]*Schema{
+					"observed": leafSchema(),
+					"fired":    leafSchema(),
+				}),
+			},
+			"last_poll_at": leafSchema(),
 		}),
 	},
 })

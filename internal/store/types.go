@@ -224,12 +224,30 @@ type StatePR struct {
 	// MERGED/CLOSED (SPEC section 5 baseline rule, Task 5): the owner
 	// pasted a finished PR, so later tasks must never fire terminal
 	// events (pr_merged/pr_closed) for it.
-	Baseline        bool              `yaml:"baseline,omitempty"`
-	WaitingSince    *time.Time        `yaml:"waiting_since,omitempty"`
-	LastRemindedAt  *time.Time        `yaml:"last_reminded_at,omitempty"`
-	UnresolvedEpoch int               `yaml:"unresolved_epoch"`
-	CRReviewers     []string          `yaml:"cr_reviewers,omitempty"`
-	Fired           map[string]string `yaml:"fired,omitempty"`
+	Baseline        bool       `yaml:"baseline,omitempty"`
+	WaitingSince    *time.Time `yaml:"waiting_since,omitempty"`
+	LastRemindedAt  *time.Time `yaml:"last_reminded_at,omitempty"`
+	UnresolvedEpoch int        `yaml:"unresolved_epoch"`
+	CRReviewers     []string   `yaml:"cr_reviewers,omitempty"`
+	// Fired is the legacy v1 single-string dedup map (SPEC-HOOKS-V2
+	// section 8). B1 keeps it: engine.Detect still reads/writes it,
+	// so downgrade/new-binary behaviour is unchanged. B2 switches
+	// detection to EventValues (no longer writes Fired) and the v1
+	// strings are ignored (absent EventValues seed both values, D15).
+	// Kept for decode compat until B2 removes writes.
+	Fired map[string]string `yaml:"fired,omitempty"`
+
+	// EventValues is the D17 two-value dedup (B1, additive schema
+	// v1): per event {observed, fired} string values (see
+	// event_values.go). `reminder_due` is excluded from D17 — it
+	// keeps LastRemindedAt and must not be stored here.
+	EventValues map[string]EventValue `yaml:"event_values,omitempty"`
+
+	// LastPollAt is the last poll that successfully fetched this PR
+	// (SPEC-HOOKS-V2 section 8; used by reviewer_removed in B5).
+	// Nil = never fetched successfully. Advanced only on fetch
+	// success in PollOnce.
+	LastPollAt *time.Time `yaml:"last_poll_at,omitempty"`
 
 	// StackBlockedBy is the lowest-position blocking PR number as of
 	// the last poll that ran event detection for this PR (0/absent =

@@ -315,6 +315,13 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 			// is rewritten by the detection pass after GC.
 			entry := priorEntry
 			entry.Snapshot = pr
+			// B1: per-PR last successful fetch (SPEC section 8;
+			// reviewer_removed in B5). Only this fetch-success site
+			// sets it — failed/missing repos `continue` above and
+			// terminal PRs are never refetched, so both keep the
+			// prior value.
+			fetchedAt := now
+			entry.LastPollAt = &fetchedAt
 			entry.CRReviewers = engine.UpdateCRReviewers(priorEntry.CRReviewers, pr)
 			if isBaseline {
 				entry.Baseline = true
