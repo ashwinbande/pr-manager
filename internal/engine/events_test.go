@@ -316,11 +316,11 @@ func TestDetectCIFailedGainFiresEachTime(t *testing.T) {
 
 	// A failure on a NEW head is a fresh episode even with the same
 	// failing check name. The head change also fires new_commits
-	// (B4), after ci_failed in poll order.
+	// (B4), before ci_failed in section 3 poll order.
 	curr.HeadRefOid = "head2"
 	res = h.run(evNow.Add(4*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ci_failed", "new_commits")
-	if got := res.Events[0].DedupKey; got != "head2:B" {
+	wantEvents(t, res, "new_commits", "ci_failed")
+	if got := res.Events[1].DedupKey; got != "head2:B" {
 		t.Fatalf("new-head key = %q, want head2:B", got)
 	}
 }
@@ -1025,7 +1025,7 @@ func TestDetectReadyAndStackUnblocked(t *testing.T) {
 	}
 
 	// Approved + green: the unblock also transitions into ready, in
-	// table order (ready_to_merge before stack_unblocked).
+	// section 3 order (stack_unblocked before ready_to_merge).
 	prev3 := evPR()
 	prev3.ReviewDecision = "APPROVED"
 	h3 := newEvHarness(&prev3)
@@ -1035,9 +1035,9 @@ func TestDetectReadyAndStackUnblocked(t *testing.T) {
 		beforeSiblings: lowerOpen,
 		afterSiblings:  lowerMerged,
 	})
-	wantEvents(t, res, "ready_to_merge", "stack_unblocked", "status_changed")
-	if res.Events[0].DedupKey != "head1" {
-		t.Fatalf("ready key = %q, want headOid", res.Events[0].DedupKey)
+	wantEvents(t, res, "stack_unblocked", "ready_to_merge", "status_changed")
+	if res.Events[1].DedupKey != "head1" {
+		t.Fatalf("ready key = %q, want headOid", res.Events[1].DedupKey)
 	}
 	if res.After.Status != StatusReadyToMerge {
 		t.Fatalf("status = %q, want ready_to_merge", res.After.Status)
@@ -1309,10 +1309,10 @@ func TestDetectOrderingWithinPR(t *testing.T) {
 		EventValues: seededValuesFor(prev),
 	}, evNow)
 	wantEvents(t, res,
+		"pr_conflicted",
+		"ci_failed",
 		"review_approved",
 		"new_unresolved_comment",
-		"ci_failed",
-		"pr_conflicted",
 		"status_changed")
 }
 

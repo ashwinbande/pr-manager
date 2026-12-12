@@ -90,7 +90,7 @@ type Result struct {
 	// order within each repo fetch.
 	Transitions []Transition
 	// Events lists the events detection produced this poll, in
-	// tracking order (SPEC 7.2 table order within each PR;
+	// tracking order (SPEC-HOOKS-V2 section 3 order within each PR;
 	// stack_unblocked/ready_to_merge are evaluated against the
 	// fully recomputed post-fetch snapshots). Non-nil, possibly
 	// empty. Each event carries its poll-time hook snapshot

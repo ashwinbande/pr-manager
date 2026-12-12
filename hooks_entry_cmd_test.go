@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"pr-manager/internal/config"
 )
 
 // Ticket A9 CLI tests (SPEC-HOOKS-V2 §9 hooks block): add-hook
@@ -442,6 +444,60 @@ func TestHooksTestScopesDryRun(t *testing.T) {
 	cmds = testCommands(t, data)
 	if cmds[0]["rendered_command"] != "printf %s '7002' > feat.txt" {
 		t.Errorf("feature-scope first rendered = %v", cmds[0]["rendered_command"])
+	}
+}
+
+// B7: `hooks test` (dry-run) accepts every config.KnownEvents name
+// for a PR — rendering configured commands or reporting none — and
+// schedule_due stays rejected (stage (d) owns the schedule form).
+func TestHooksTestAcceptsEveryKnownEvent(t *testing.T) {
+	dir := t.TempDir()
+	writeScopedHooksFixture(t, dir)
+
+	for _, event := range config.KnownEvents {
+		data := hooksTestJSON(t, dir, "hooks", "test", event, "--pr", "delightiq/diq-backend#7002")
+		if data["event"] != event {
+			t.Errorf("event %s: data.event = %v", event, data["event"])
+		}
+		if data["executed"] != false {
+			t.Errorf("event %s: executed = %v, want dry-run false", event, data["executed"])
+		}
+	}
+	if code, _, _ := runCapture(argsFor(dir, "--json", "hooks", "test", "schedule_due", "--pr", "delightiq/diq-backend#7002")...); code != 2 {
+		t.Errorf("schedule_due hooks test exit = %d, want 2 (not bindable until stage d)", code)
+	}
+}
+
+// B6 LOW-1 / B7: `hooks test status_changed` dry-run renders
+// {{from_status}} from the stored EventValues observed value and
+// {{to_status}} from the current derived status.
+func TestHooksTestStatusChangedFromToDryRun(t *testing.T) {
+	dir := t.TempDir()
+	writeHooksFixture(t, dir, `config_version: 1
+repos:
+  - name: delightiq/diq-backend
+hooks:
+  status_changed:
+    - command: "echo {{from_status}}->{{to_status}}"
+`)
+	statePath := filepath.Join(dir, "state.yaml")
+	raw, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	// Stored observed under the 7002 entry (appending at file end lands
+	// inside that entry: it is the only PR in the fixture state).
+	writeTextFile(t, statePath, string(raw)+`    event_values:
+      status_changed: {observed: awaiting_review, fired: awaiting_review}
+`)
+	data := hooksTestJSON(t, dir, "hooks", "test", "status_changed", "--pr", "delightiq/diq-backend#7002")
+	cmds := testCommands(t, data)
+	if len(cmds) != 1 {
+		t.Fatalf("commands = %v, want 1", cmds)
+	}
+	rendered, _ := cmds[0]["rendered_command"].(string)
+	if want := "echo 'awaiting_review'->'ci_failed'"; rendered != want {
+		t.Errorf("rendered = %q, want %q (stored from_status, current derived to_status)", rendered, want)
 	}
 }
 

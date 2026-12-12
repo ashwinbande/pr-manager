@@ -37,16 +37,20 @@ var KnownEnvVars = []string{
 	"PR_MANAGER_SCOPE",
 }
 
-// KnownEvents are the daemon-detected PR events of SPEC section 7.2.
+// KnownEvents are the daemon-detected PR events, in SPEC-HOOKS-V2
+// section 3 normative poll order (B7; reminder_due second-last,
+// status_changed last). Kept in sync with the engine event constants
+// and eventDimensions by a sync test in internal/engine.
 var KnownEvents = []string{
-	"review_approved", "review_changes_requested", "new_unresolved_comment",
-	"ci_passed", "ci_failed", "pr_conflicted", "pr_merged", "pr_closed",
-	"review_commented", "review_dismissed", "reviewer_requested",
-	"reviewer_removed", "threads_resolved", "ci_pending",
-	"ready_to_merge", "stack_unblocked", "reminder_due",
-	"pr_added", "draft_entered", "ready_for_review", "new_commits",
-	"conflict_resolved", "became_stack_blocked", "title_changed",
-	"base_retargeted", "self_reviewed", "team_asked", "status_changed",
+	"pr_added", "pr_merged", "pr_closed", "draft_entered",
+	"ready_for_review", "new_commits", "pr_conflicted",
+	"conflict_resolved", "ci_failed", "ci_pending", "ci_passed",
+	"review_approved", "review_changes_requested", "review_commented",
+	"review_dismissed", "reviewer_requested", "reviewer_removed",
+	"new_unresolved_comment", "threads_resolved",
+	"became_stack_blocked", "stack_unblocked", "ready_to_merge",
+	"title_changed", "base_retargeted", "self_reviewed", "team_asked",
+	"reminder_due", "status_changed",
 }
 
 // FeatureEvents are the feature aggregate events of SPEC-HOOKS-V2

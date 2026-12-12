@@ -355,9 +355,8 @@ func TestDetectB4BecameStackBlockedOscillationRefires(t *testing.T) {
 func TestDetectB4PollOrderWithinTransition(t *testing.T) {
 	// One poll carrying several B4 transitions at once:
 	// conflict resolves, draft -> ready, new head, title and base
-	// change. Poll order (section 3 placements): conflict_resolved
-	// right after pr_conflicted's slot; ready_for_review after the
-	// terminal slots; new_commits after ready_for_review;
+	// change. Poll order (section 3 placements, B7): ready_for_review,
+	// new_commits, conflict_resolved (after pr_conflicted's slot),
 	// title_changed/base_retargeted after ready_to_merge's slot.
 	prev := evPR()
 	prev.IsDraft = true
@@ -374,9 +373,9 @@ func TestDetectB4PollOrderWithinTransition(t *testing.T) {
 	// Keep the CI fires out of this poll: same green checks as prev.
 	res := h.run(evNow, curr, baseTracked(), evStepOpts{})
 	wantEvents(t, res,
-		"conflict_resolved",
 		"ready_for_review",
 		"new_commits",
+		"conflict_resolved",
 		"title_changed",
 		"base_retargeted",
 		"status_changed")

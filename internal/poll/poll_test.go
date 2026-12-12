@@ -395,8 +395,8 @@ func TestOpenToMergedStoredOnceAndNotRefetched(t *testing.T) {
 	// Title also changed v1 -> "v1 merged", so title_changed fires
 	// after pr_merged in poll order (B4), and B6 status_changed
 	// (ci_pending -> merged) fires last for this PR.
-	if len(res.Events) != 4 || res.Events[0].Name != "review_approved" || res.Events[1].Name != "pr_merged" || res.Events[2].Name != "title_changed" || res.Events[3].Name != "status_changed" {
-		t.Fatalf("poll2 events = %+v, want [review_approved pr_merged title_changed status_changed] in poll order", res.Events)
+	if len(res.Events) != 4 || res.Events[0].Name != "pr_merged" || res.Events[1].Name != "review_approved" || res.Events[2].Name != "title_changed" || res.Events[3].Name != "status_changed" {
+		t.Fatalf("poll2 events = %+v, want [pr_merged review_approved title_changed status_changed] in poll order", res.Events)
 	}
 	entry, snap := snapshotOf(t, st, backend7002)
 	if snap.State != "MERGED" {

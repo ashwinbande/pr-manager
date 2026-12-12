@@ -71,7 +71,7 @@ func TestDetectD17SeedThenIdenticalThenTransition(t *testing.T) {
 		Previous: &prev, Current: curr, Tracked: baseTracked(), RequireCI: true,
 		EventValues: res.EventValues,
 	}, evNow.Add(2*time.Hour))
-	wantEvents(t, res, "threads_resolved", "conflict_resolved", "ready_to_merge", "status_changed")
+	wantEvents(t, res, "conflict_resolved", "threads_resolved", "ready_to_merge", "status_changed")
 }
 
 func TestDetectD17ReadyAndStackOscillationRefiresSameHead(t *testing.T) {
@@ -86,9 +86,9 @@ func TestDetectD17ReadyAndStackOscillationRefiresSameHead(t *testing.T) {
 	pr := evPR()
 	pr.ReviewDecision = "APPROVED"
 
-	// Unblock into ready: both fire (table order ready, stack).
+	// Unblock into ready: both fire (section 3 order: stack before ready).
 	res := h.run(evNow, pr, tracked, evStepOpts{beforeSiblings: lowerOpen, afterSiblings: lowerMerged})
-	wantEvents(t, res, "ready_to_merge", "stack_unblocked", "status_changed")
+	wantEvents(t, res, "stack_unblocked", "ready_to_merge", "status_changed")
 
 	// Re-blocked (lower reopens): became_stack_blocked fires (B4);
 	// the ready/stack_unblocked exits silently reset their fired
@@ -103,11 +103,11 @@ func TestDetectD17ReadyAndStackOscillationRefiresSameHead(t *testing.T) {
 	// refire. Under v1 the stored keys (head1 / head1:7001) would
 	// have suppressed both forever.
 	res = h.run(evNow.Add(2*time.Hour), pr, tracked, evStepOpts{beforeSiblings: lowerOpen, afterSiblings: lowerMerged})
-	wantEvents(t, res, "ready_to_merge", "stack_unblocked", "status_changed")
-	if got := res.Events[0].DedupKey; got != "head1" {
+	wantEvents(t, res, "stack_unblocked", "ready_to_merge", "status_changed")
+	if got := res.Events[1].DedupKey; got != "head1" {
 		t.Fatalf("second ready key = %q, want head1", got)
 	}
-	if got := res.Events[1].DedupKey; got != "head1:7001" {
+	if got := res.Events[0].DedupKey; got != "head1:7001" {
 		t.Fatalf("second stack_unblocked key = %q, want head1:7001", got)
 	}
 }

@@ -330,8 +330,8 @@ func EffectiveTimeoutSeconds(hook store.HookConfig, cfg store.Config) int {
 }
 
 // OrderedEvents lists the events present in cfg.Hooks in a
-// deterministic order: SPEC section 7.2 table order first (config's
-// KnownEvents), then any other keys alphabetically. Events with an
+// deterministic order: SPEC-HOOKS-V2 section 3 poll order first
+// (config's KnownEvents), then any other keys alphabetically. Events with an
 // empty command list are included (configured but no-op).
 func OrderedEvents(cfg store.Config) []string {
 	out := []string{}

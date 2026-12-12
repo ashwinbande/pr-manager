@@ -58,6 +58,31 @@ func (s *Service) HookContextForTest(ref PRRef, eventName string) (HookTestConte
 	if view.WaitingSince != nil && now.After(*view.WaitingSince) {
 		ctx.WaitingHours = int(now.Sub(*view.WaitingSince) / time.Hour)
 	}
+	// status_changed only (B6 LOW-1, B7): FromStatus is the stored
+	// status_changed observed value (the previous poll's derived
+	// status, persisted in state EventValues), ToStatus the current
+	// derived status from the snapshot/view. Absent stored value
+	// leaves FromStatus "" (the degraded listing below then lists
+	// from_status). Every other event keeps both empty, matching
+	// engine.Detect.
+	if eventName == string(engine.EventStatusChanged) {
+		ctx.ToStatus = ctx.Status
+		st, err := s.Store.LoadState()
+		if err != nil {
+			return HookTestContext{}, err
+		}
+		entry, ok := st.PRs[view.URL]
+		if !ok {
+			if _, _, canonical, perr := ParsePRURL(view.URL); perr == nil {
+				entry, ok = st.PRs[canonical]
+			}
+		}
+		if ok {
+			if ev, present := entry.EventValues[string(engine.EventStatusChanged)]; present {
+				ctx.FromStatus = engine.Status(ev.Observed)
+			}
+		}
+	}
 	res := HookTestContext{Context: ctx, EmptyFields: []string{}}
 	if !view.SnapshotPresent {
 		res.Degraded = true
@@ -76,6 +101,8 @@ func (s *Service) HookContextForTest(ref PRRef, eventName string) (HookTestConte
 			{"unresolved_count", ctx.UnresolvedCount == 0},
 			{"waiting", ctx.WaitingHours == 0},
 			{"blocked_by", ctx.BlockedBy == 0},
+			{"from_status", ctx.FromStatus == ""},
+			{"to_status", ctx.ToStatus == ""},
 		}
 		for _, c := range candidates {
 			if c.empty {

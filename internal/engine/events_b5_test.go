@@ -436,11 +436,10 @@ func TestDetectB5CIPendingValueFallsBackToCompletedAt(t *testing.T) {
 }
 
 func TestDetectB5PollOrderWithinReviewActivityPoll(t *testing.T) {
-	// One poll carrying the whole B5 batch: B5 placements after
-	// review_changes_requested, threads_resolved after
-	// new_unresolved_comment's slot, ci_pending ahead of
-	// ci_passed's slot (existing relative order kept; B7 owns the
-	// final section 3 reconciliation).
+	// One poll carrying the whole B5 batch, in section 3 order
+	// (B7): ci_pending first (CI slots before review slots), then
+	// the review-activity batch after review_changes_requested,
+	// threads_resolved after new_unresolved_comment's slot.
 	prev := evPR()
 	prev.ReviewDecision = "APPROVED"
 	prev.UnresolvedThreadCount = 1
@@ -454,20 +453,20 @@ func TestDetectB5PollOrderWithinReviewActivityPoll(t *testing.T) {
 	curr.Checks = []github.Check{b5PendingCheck("2026-12-11T13:05:00Z")}
 	res := h.run(evNow, curr, baseTracked(), evStepOpts{})
 	wantEvents(t, res,
+		"ci_pending",
 		"review_commented",
 		"review_dismissed",
 		"reviewer_requested",
 		"reviewer_removed",
 		"threads_resolved",
-		"ci_pending",
 		"status_changed")
-	reviewers := []string{"bob", "alice", "carol", "dave", "", "", ""}
+	reviewers := []string{"", "bob", "alice", "carol", "dave", "", ""}
 	for i, want := range reviewers {
 		if got := res.Events[i].Context.Reviewer; got != want {
 			t.Errorf("event %s reviewer = %q, want %q", res.Events[i].Name, got, want)
 		}
 	}
-	if !strings.Contains(res.Events[3].DedupKey, "user:dave") {
-		t.Fatalf("reviewer_removed key = %q, want user:dave", res.Events[3].DedupKey)
+	if !strings.Contains(res.Events[4].DedupKey, "user:dave") {
+		t.Fatalf("reviewer_removed key = %q, want user:dave", res.Events[4].DedupKey)
 	}
 }

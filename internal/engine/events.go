@@ -129,7 +129,25 @@ import (
 // EventName is a SPEC section 7.2 event name.
 type EventName string
 
+// Event constants in SPEC-HOOKS-V2 section 3 normative poll order
+// (B7). reminder_due sits second-last here (between team_asked and
+// status_changed) even though it is not a D17 dimension: Detect
+// splices its event between team_asked and status_changed, so the
+// emitted order matches this list exactly. A sync test
+// (events_b7_test.go) pins this order against config.KnownEvents
+// and a hard-coded section 3 list.
 const (
+	EventPRAdded                EventName = "pr_added"
+	EventPRMerged               EventName = "pr_merged"
+	EventPRClosed               EventName = "pr_closed"
+	EventDraftEntered           EventName = "draft_entered"
+	EventReadyForReview         EventName = "ready_for_review"
+	EventNewCommits             EventName = "new_commits"
+	EventPRConflicted           EventName = "pr_conflicted"
+	EventConflictResolved       EventName = "conflict_resolved"
+	EventCIFailed               EventName = "ci_failed"
+	EventCIPending              EventName = "ci_pending"
+	EventCIPassed               EventName = "ci_passed"
 	EventReviewApproved         EventName = "review_approved"
 	EventReviewChangesRequested EventName = "review_changes_requested"
 	EventReviewCommented        EventName = "review_commented"
@@ -138,25 +156,14 @@ const (
 	EventReviewerRemoved        EventName = "reviewer_removed"
 	EventNewUnresolvedComment   EventName = "new_unresolved_comment"
 	EventThreadsResolved        EventName = "threads_resolved"
-	EventCIPending              EventName = "ci_pending"
-	EventCIPassed               EventName = "ci_passed"
-	EventCIFailed               EventName = "ci_failed"
-	EventPRConflicted           EventName = "pr_conflicted"
-	EventPRMerged               EventName = "pr_merged"
-	EventPRClosed               EventName = "pr_closed"
-	EventReadyToMerge           EventName = "ready_to_merge"
-	EventStackUnblocked         EventName = "stack_unblocked"
-	EventReminderDue            EventName = "reminder_due"
-	EventPRAdded                EventName = "pr_added"
-	EventDraftEntered           EventName = "draft_entered"
-	EventReadyForReview         EventName = "ready_for_review"
-	EventNewCommits             EventName = "new_commits"
-	EventConflictResolved       EventName = "conflict_resolved"
 	EventBecameStackBlocked     EventName = "became_stack_blocked"
+	EventStackUnblocked         EventName = "stack_unblocked"
+	EventReadyToMerge           EventName = "ready_to_merge"
 	EventTitleChanged           EventName = "title_changed"
 	EventBaseRetargeted         EventName = "base_retargeted"
 	EventSelfReviewed           EventName = "self_reviewed"
 	EventTeamAsked              EventName = "team_asked"
+	EventReminderDue            EventName = "reminder_due"
 	EventStatusChanged          EventName = "status_changed"
 )
 
@@ -321,7 +328,9 @@ type DetectInput struct {
 }
 
 // DetectResult is the updated lifecycle state for one PR plus the
-// events this poll produced, in SPEC 7.2 table order. The caller
+// events this poll produced, in SPEC-HOOKS-V2 section 3 poll order
+// (B7: dimension order with reminder_due spliced between team_asked
+// and status_changed). The caller
 // persists EventValues/WaitingSince/LastRemindedAt/UnresolvedEpoch/
 // CRReviewers/StackBlockedBy together with the snapshot in one
 // state.yaml write (see the stamping handoff note above).
@@ -423,19 +432,25 @@ func Detect(in DetectInput, now time.Time) DetectResult {
 			ChangesRequestedReviewers: crReviewers,
 		}
 	}
-	// D17 events in poll order (SPEC-HOOKS-V2 section 3 placement
-	// for the B4 events within the existing relative order; see
+	// D17 events in SPEC-HOOKS-V2 section 3 poll order (see
 	// eventDimensions), each through the D17 two-value rule (see
 	// eventDimensions for the per-event condition sources and cur
 	// encodings). DedupKey is the cur value, exactly the v1 dedup
 	// key material for qualifying polls.
-	// status_changed runs through D17 in the dimension loop like
-	// every other dimension, but its emission is deferred until
-	// after reminder_due appended below: SPEC-HOOKS-V2 section 3
-	// puts status_changed LAST in poll order, and reminder_due is
-	// appended outside the dimension loop, so an in-loop append
-	// would emit status_changed before reminder_due. (B7 owns the
-	// global section 3 order reconciliation around this.)
+	//
+	// Order safety (B7): eventDimensions is evaluated once, before
+	// this loop, as a pure read of (before, after, priorValues) —
+	// the epoch increment and the reminder lifecycle update above
+	// also happen before the loop. applyD17 mutates only each
+	// dimension's own EventValues entry, so reordering the
+	// dimension slice cannot change any condition or cur.
+	//
+	// status_changed emission is deferred past the reminder_due
+	// append below: section 3 order is ... team_asked,
+	// reminder_due, status_changed, and reminder_due is not a
+	// dimension. Final order is therefore dimension events
+	// (without status_changed, in dimension order) + [reminder_due
+	// if due] + [status_changed if fired].
 	var deferredStatus *Event
 	for _, dim := range eventDimensions(in, curr, after, before, epoch, values) {
 		if !applyD17(&d17, dim) {
@@ -492,10 +507,10 @@ type eventDimension struct {
 	toStatus   Status
 }
 
-// eventDimensions computes the twenty-seven D17 dimensions in poll
-// order (SPEC-HOOKS-V2 section 3 placements for the B4 events fit
-// into the existing relative order; reminder_due is excluded from
-// D17 and handled separately in Detect). The ten original
+// eventDimensions computes the twenty-seven D17 dimensions in
+// SPEC-HOOKS-V2 section 3 normative poll order (B7; the return
+// slice below is that order minus reminder_due, which is excluded
+// from D17 and handled separately in Detect). The ten original
 // conditions are exactly the v1 conditions, evaluated against the
 // Previous snapshot (zero-value previous dimensions when
 // Previous == nil) and the derived before/after pair; only the
@@ -796,7 +811,7 @@ func eventDimensions(in DetectInput, curr github.PR, after Derived, before *Deri
 		prevCI = CIRollup(in.Previous.Checks, in.RequireCI)
 	}
 
-	// 1. review_approved.
+	// review_approved inputs.
 	approvers := approvingReviewers(curr)
 	approvedReviewer, approvedSubmitted := "", time.Time{}
 	if rev, ok := latestReviewWithState(curr, "APPROVED"); ok {
@@ -807,7 +822,7 @@ func eventDimensions(in DetectInput, curr github.PR, after Derived, before *Deri
 		approvedCur = strings.Join(approvers, ",") + ":" + formatKeyTime(approvedSubmitted)
 	}
 
-	// 2. review_changes_requested.
+	// review_changes_requested inputs.
 	crCur := ""
 	crCond := false
 	crReviewer := ""
@@ -830,7 +845,7 @@ func eventDimensions(in DetectInput, curr github.PR, after Derived, before *Deri
 		}
 	}
 
-	// 7/8 inputs, computed here for table order below.
+	// pr_merged / pr_closed inputs.
 	mergedCond := in.Previous != nil && curr.State == "MERGED" && in.Previous.State != "MERGED"
 	mergedCur := ""
 	if curr.State == "MERGED" {
@@ -842,7 +857,7 @@ func eventDimensions(in DetectInput, curr github.PR, after Derived, before *Deri
 		closedCur = "terminal"
 	}
 
-	// 9. ready_to_merge.
+	// ready_to_merge inputs.
 	beforeStatus := Status("")
 	if before != nil {
 		beforeStatus = before.Status
@@ -852,7 +867,7 @@ func eventDimensions(in DetectInput, curr github.PR, after Derived, before *Deri
 		readyCur = curr.HeadRefOid
 	}
 
-	// 10. stack_unblocked.
+	// stack_unblocked inputs.
 	stackCond := before != nil && before.StackBlocked && !after.StackBlocked && curr.State == "OPEN"
 	stackCur := ""
 	stackBlockedBy := after.BlockedBy
@@ -1040,8 +1055,22 @@ func eventDimensions(in DetectInput, curr github.PR, after Derived, before *Deri
 	}
 	statusChangedCond := statusHasStored && statusCur != statusPrevObserved
 
+	// Section 3 poll order (B7): this slice is the normative order
+	// with reminder_due removed (Detect splices it between
+	// team_asked and status_changed; status_changed's emission is
+	// deferred past that splice there).
 	return []eventDimension{
 		{name: EventPRAdded, cond: in.Previous == nil && !in.Baseline && curr.State == "OPEN", cur: prAddedCur, seedExempt: true, blockedBy: after.BlockedBy},
+		{name: EventPRMerged, cond: mergedCond, cur: mergedCur, blockedBy: after.BlockedBy},
+		{name: EventPRClosed, cond: closedCond, cur: closedCur, blockedBy: after.BlockedBy},
+		{name: EventDraftEntered, cond: in.Previous != nil && !prevIsDraft && curr.IsDraft, cur: draftCur, blockedBy: after.BlockedBy},
+		{name: EventReadyForReview, cond: in.Previous != nil && prevIsDraft && !curr.IsDraft && curr.State == "OPEN", cur: readyForReviewCur, blockedBy: after.BlockedBy},
+		{name: EventNewCommits, cond: in.Previous != nil && curr.State == "OPEN" && curr.HeadRefOid != "" && curr.HeadRefOid != prevHead, cur: newCommitsCur, blockedBy: after.BlockedBy},
+		{name: EventPRConflicted, cond: curr.Mergeable == "CONFLICTING" && prevMergeable != "CONFLICTING", cur: conflictCur, blockedBy: after.BlockedBy},
+		{name: EventConflictResolved, cond: conflictResolvedCond, cur: conflictResolvedCur, blockedBy: after.BlockedBy},
+		{name: EventCIFailed, cond: ciFailedCond, cur: ciFailedCur, blockedBy: after.BlockedBy},
+		{name: EventCIPending, cond: ciPendingCond, cur: ciPendingCur, blockedBy: after.BlockedBy},
+		{name: EventCIPassed, cond: after.CI == CIGreen && prevCI != CIGreen, cur: ciPassedCur, blockedBy: after.BlockedBy},
 		{name: EventReviewApproved, cond: prevDecision != "APPROVED" && curr.ReviewDecision == "APPROVED", cur: approvedCur, reviewer: approvedReviewer, blockedBy: after.BlockedBy, approvers: approvers},
 		{name: EventReviewChangesRequested, cond: crCond, cur: crCur, reviewer: crReviewer, blockedBy: after.BlockedBy, crReviewers: crReviewers},
 		{name: EventReviewCommented, cond: commentedCond, cur: strings.Join(commentedCurrMembers, ","), reviewer: commentedReviewer, blockedBy: after.BlockedBy},
@@ -1050,26 +1079,17 @@ func eventDimensions(in DetectInput, curr github.PR, after Derived, before *Deri
 		{name: EventReviewerRemoved, cond: len(removedCurr) > 0, cur: strings.Join(removedCurr, ","), reviewer: removedReviewer, blockedBy: after.BlockedBy},
 		{name: EventNewUnresolvedComment, cond: curr.UnresolvedThreadCount > prevCount, cur: fmt.Sprintf("%s:%d:%d", curr.HeadRefOid, curr.UnresolvedThreadCount, epoch), blockedBy: after.BlockedBy},
 		{name: EventThreadsResolved, cond: threadsResolvedCond, cur: fmt.Sprintf("%s:%d:%d", curr.HeadRefOid, curr.UnresolvedThreadCount, epoch), blockedBy: after.BlockedBy},
-		{name: EventCIPending, cond: ciPendingCond, cur: ciPendingCur, blockedBy: after.BlockedBy},
-		{name: EventCIPassed, cond: after.CI == CIGreen && prevCI != CIGreen, cur: ciPassedCur, blockedBy: after.BlockedBy},
-		{name: EventCIFailed, cond: ciFailedCond, cur: ciFailedCur, blockedBy: after.BlockedBy},
-		{name: EventPRConflicted, cond: curr.Mergeable == "CONFLICTING" && prevMergeable != "CONFLICTING", cur: conflictCur, blockedBy: after.BlockedBy},
-		{name: EventConflictResolved, cond: conflictResolvedCond, cur: conflictResolvedCur, blockedBy: after.BlockedBy},
-		{name: EventPRMerged, cond: mergedCond, cur: mergedCur, blockedBy: after.BlockedBy},
-		{name: EventPRClosed, cond: closedCond, cur: closedCur, blockedBy: after.BlockedBy},
-		{name: EventDraftEntered, cond: in.Previous != nil && !prevIsDraft && curr.IsDraft, cur: draftCur, blockedBy: after.BlockedBy},
-		{name: EventReadyForReview, cond: in.Previous != nil && prevIsDraft && !curr.IsDraft && curr.State == "OPEN", cur: readyForReviewCur, blockedBy: after.BlockedBy},
-		{name: EventNewCommits, cond: in.Previous != nil && curr.State == "OPEN" && curr.HeadRefOid != "" && curr.HeadRefOid != prevHead, cur: newCommitsCur, blockedBy: after.BlockedBy},
-		{name: EventReadyToMerge, cond: beforeStatus != StatusReadyToMerge && after.Status == StatusReadyToMerge, cur: readyCur, blockedBy: after.BlockedBy},
 		{name: EventBecameStackBlocked, cond: becameCond, cur: becameCur, blockedBy: becameBlockedBy},
 		{name: EventStackUnblocked, cond: stackCond, cur: stackCur, blockedBy: stackBlockedBy},
+		{name: EventReadyToMerge, cond: beforeStatus != StatusReadyToMerge && after.Status == StatusReadyToMerge, cur: readyCur, blockedBy: after.BlockedBy},
 		{name: EventTitleChanged, cond: in.Previous != nil && prevTitle != curr.Title, cur: curr.Title, blockedBy: after.BlockedBy},
 		{name: EventBaseRetargeted, cond: in.Previous != nil && prevBaseRefName != curr.BaseRefName, cur: curr.BaseRefName, blockedBy: after.BlockedBy},
 		{name: EventSelfReviewed, cond: selfReviewedCond, cur: selfReviewedCur, blockedBy: after.BlockedBy},
 		{name: EventTeamAsked, cond: teamAskedCond, cur: teamAskedCur, blockedBy: after.BlockedBy},
 		// status_changed is last among the dimensions; Detect
-		// additionally defers its emission past reminder_due (see
-		// the loop there) for the section 3 order.
+		// defers its emission past reminder_due (see the loop
+		// there) so reminder_due lands between team_asked and
+		// status_changed per section 3.
 		{name: EventStatusChanged, cond: statusChangedCond, cur: statusCur, blockedBy: after.BlockedBy, fromStatus: Status(statusPrevObserved), toStatus: after.Status},
 	}
 }

@@ -230,7 +230,7 @@ func TestDetectB6StatusChangedStackCaused(t *testing.T) {
 	// stack_unblocked fire, and status_changed rides last with
 	// from = the blocked status (approved), to = ready_to_merge.
 	res = h.run(evNow.Add(time.Hour), pr, tracked, evStepOpts{beforeSiblings: lowerOpen, afterSiblings: lowerMerged})
-	wantEvents(t, res, "ready_to_merge", "stack_unblocked", "status_changed")
+	wantEvents(t, res, "stack_unblocked", "ready_to_merge", "status_changed")
 	st := res.Events[2]
 	if st.Context.FromStatus != StatusApproved || st.Context.ToStatus != StatusReadyToMerge {
 		t.Fatalf("stack-caused from/to = %q/%q, want approved/ready_to_merge", st.Context.FromStatus, st.Context.ToStatus)

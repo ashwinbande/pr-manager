@@ -421,6 +421,8 @@ Validation bar table (one rule per cell — fixes review H8):
   strings; migration: both absent on upgrade = seed both to current on first v2 poll, D15 —
   v1 `fired` strings are not converted), per-PR `last_poll_at` (last poll that fetched this PR; advances only on
   successful fetch of that PR — used by `reviewer_removed`).
+  `EventValues.observed` for self_reviewed/team_asked/status_changed IS the persisted
+  last-seen value (D17) — no separate fields.
 - Per feature: `{aggregates: {event: bool}}` keyed by feature name; **GC** each poll to
   names present in tracking (rename orphans collected; renamed feature re-seeds).
   Accepted limitation: feature deleted+recreated with same name (or PR untrack+retrack)
