@@ -21,8 +21,8 @@ features:
   - name: Entity resolution
     archived: false
     # vars:  # optional: custom variables passed to hook actions (PR > feature > global)
-    # hooks:  # optional: per-entry shell commands per event (run after global+feature scopes)
-    # schedules:  # optional: cron jobs owned by this entry (see SPEC-HOOKS-V2 §6)
+    # hooks:  # optional: per-entry actions (command or notify) per event (run after global+feature scopes)
+    # schedules:  # optional: cron schedules owned by this entry; actions are command or notify (see SPEC section 8.7)
     # reminder:  # optional: reminder override for this feature
     #   timeout_hours: 48  # hours waiting before reminder_due
     #   repeat_hours: 24  # hours between reminder_due repeats
@@ -30,8 +30,8 @@ features:
       - url: https://github.com/delightiq/diq-backend/pull/7002 # email/meeting APIs
         stack: 1
         # vars:  # optional: custom variables passed to hook actions (PR > feature > global)
-        # hooks:  # optional: per-entry shell commands per event (run after global+feature scopes)
-        # schedules:  # optional: cron jobs owned by this entry (see SPEC-HOOKS-V2 §6)
+        # hooks:  # optional: per-entry actions (command or notify) per event (run after global+feature scopes)
+        # schedules:  # optional: cron schedules owned by this entry; actions are command or notify (see SPEC section 8.7)
         self_reviewed_at: ` + ts + ` # when I looked at it
         # team_asked_at: 2026-01-01T00:00:00Z  # optional: when you asked/re-asked reviewers
         # snoozed_until: 2026-01-01T00:00:00Z  # optional: suppress reminder_due until this time
@@ -41,8 +41,8 @@ features:
       - url: https://github.com/delightiq/diq-backend/pull/7003
         stack: 2
         # vars:  # optional: custom variables passed to hook actions (PR > feature > global)
-        # hooks:  # optional: per-entry shell commands per event (run after global+feature scopes)
-        # schedules:  # optional: cron jobs owned by this entry (see SPEC-HOOKS-V2 §6)
+        # hooks:  # optional: per-entry actions (command or notify) per event (run after global+feature scopes)
+        # schedules:  # optional: cron schedules owned by this entry; actions are command or notify (see SPEC section 8.7)
         # self_reviewed_at: 2026-01-01T00:00:00Z  # optional: when you finished self-review
         # team_asked_at: 2026-01-01T00:00:00Z  # optional: when you asked/re-asked reviewers
         # snoozed_until: 2026-01-01T00:00:00Z  # optional: suppress reminder_due until this time

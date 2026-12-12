@@ -612,8 +612,8 @@ features:
 	}
 	for _, want := range []string{
 		"# vars:  # optional: custom variables passed to hook actions (PR > feature > global)",
-		"# hooks:  # optional: per-entry shell commands per event (run after global+feature scopes)",
-		"# schedules:  # optional: cron jobs owned by this entry (see SPEC-HOOKS-V2 §6)",
+		"# hooks:  # optional: per-entry actions (command or notify) per event (run after global+feature scopes)",
+		"# schedules:  # optional: cron schedules owned by this entry; actions are command or notify (see SPEC section 8.7)",
 	} {
 		if n := strings.Count(got, want); n != 2 {
 			t.Errorf("template %q count = %d want 2 (feature+PR)\n%s", want, n, got)
@@ -641,7 +641,7 @@ features:
 		`hooks: {ci_failed: [{command: "echo x"}]}`,
 		"vars: {only: 1}",
 		"# vars:  # optional: custom variables passed to hook actions (PR > feature > global)",
-		"# schedules:  # optional: cron jobs owned by this entry (see SPEC-HOOKS-V2 §6)",
+		"# schedules:  # optional: cron schedules owned by this entry; actions are command or notify (see SPEC section 8.7)",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("completed output missing %q\n%s", want, got)

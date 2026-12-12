@@ -137,8 +137,8 @@ var TrackingReminderFields = []TrackingField{
 
 const (
 	dynamicVarsComment      = "optional: custom variables passed to hook actions (PR > feature > global)"
-	dynamicHooksComment     = "optional: per-entry shell commands per event (run after global+feature scopes)"
-	dynamicSchedulesComment = "optional: cron jobs owned by this entry (see SPEC-HOOKS-V2 §6)"
+	dynamicHooksComment     = "optional: per-entry actions (command or notify) per event (run after global+feature scopes)"
+	dynamicSchedulesComment = "optional: cron schedules owned by this entry; actions are command or notify (see SPEC section 8.7)"
 )
 
 // TrackingPRFields is the ordered spec for one features[].prs[] entry.
