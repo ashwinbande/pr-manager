@@ -149,6 +149,14 @@ func (m *Manager) ResolvedEnvironment() map[string]string {
 	return env
 }
 
+// LeanDaemonBinary is the sibling lean daemon binary name (see
+// cmd/pr-manager-daemon): when an executable file of this name sits
+// next to the resolved pr-manager binary, install points the plist
+// at it instead — same `daemon run` argv, a fraction of the idle
+// RSS (no TUI/markdown stack linked in). Absent sibling: the main
+// binary is used, as before.
+const LeanDaemonBinary = "pr-manager-daemon"
+
 func (m *Manager) binaryPath() (string, error) {
 	raw := m.BinaryPath
 	if raw == "" {
@@ -161,6 +169,11 @@ func (m *Manager) binaryPath() (string, error) {
 	abs, err := filepath.Abs(raw)
 	if err != nil {
 		return "", fmt.Errorf("daemon: binary path %q: %w", raw, err)
+	}
+	if sibling := filepath.Join(filepath.Dir(abs), LeanDaemonBinary); sibling != abs {
+		if st, err := os.Stat(sibling); err == nil && !st.IsDir() && st.Mode().Perm()&0o111 != 0 {
+			return sibling, nil
+		}
 	}
 	return abs, nil
 }

@@ -555,7 +555,12 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 		for _, tracked := range feature.PRs {
 			snap := engine.FeaturePRSnapshot{URL: tracked.URL}
 			if entry, ok := next.PRs[tracked.URL]; ok {
-				if pr, decodable := SnapshotPR(entry.Snapshot); decodable {
+				if state, isDraft, handled := snapshotLite(entry.Snapshot); handled {
+					if state != "" {
+						snap.State = state
+						snap.IsDraft = isDraft
+					}
+				} else if pr, decodable := SnapshotPR(entry.Snapshot); decodable {
 					snap.State = pr.State
 					snap.IsDraft = pr.IsDraft
 				}
@@ -871,7 +876,9 @@ func stackSiblings(feature store.TrackingFeature, repo string, states map[string
 		}
 		state := ""
 		if entry, ok := states[tracked.URL]; ok {
-			if pr, decodable := SnapshotPR(entry.Snapshot); decodable {
+			if s, _, handled := snapshotLite(entry.Snapshot); handled {
+				state = s
+			} else if pr, decodable := SnapshotPR(entry.Snapshot); decodable {
 				state = pr.State
 			}
 		}
@@ -907,11 +914,53 @@ func isTerminalState(state string) bool {
 // has is false when there is no usable snapshot (nil, undecodable, or
 // no state recorded), which the fetch rule treats as "no snapshot yet".
 func priorSnapshotState(snapshot any) (state string, has bool) {
+	if state, _, handled := snapshotLite(snapshot); handled {
+		return state, state != ""
+	}
 	pr, ok := SnapshotPR(snapshot)
 	if !ok {
 		return "", false
 	}
 	return pr.State, true
+}
+
+// snapshotLite extracts the scalar fields the poll hot paths need
+// (state, isDraft) from a stored snapshot without SnapshotPR's YAML
+// marshal/unmarshal round-trip. stackSiblings alone decoded every
+// sibling snapshot for every fetched PR (O(PRs^2) round-trips,
+// ~120 MB of transient allocation per poll at 54 PRs). handled is
+// false for snapshot forms not recognised here (nil, unexpected map
+// or scalar shapes); callers then fall back to SnapshotPR, keeping
+// its semantics for odd inputs. For recognised forms the result
+// matches SnapshotPR: state is "" exactly when SnapshotPR would
+// report undecodable.
+func snapshotLite(snapshot any) (state string, isDraft bool, handled bool) {
+	switch snap := snapshot.(type) {
+	case github.PR:
+		return snap.State, snap.IsDraft, true
+	case *github.PR:
+		if snap == nil {
+			return "", false, true
+		}
+		return snap.State, snap.IsDraft, true
+	case map[string]any:
+		if v, present := snap["state"]; present {
+			s, isStr := v.(string)
+			if !isStr {
+				return "", false, false
+			}
+			state = s
+		}
+		if v, present := snap["isDraft"]; present {
+			b, isBool := v.(bool)
+			if !isBool {
+				return "", false, false
+			}
+			isDraft = b
+		}
+		return state, isDraft, true
+	}
+	return "", false, false
 }
 
 // SnapshotPR decodes a stored state.yaml snapshot (a github.PR value

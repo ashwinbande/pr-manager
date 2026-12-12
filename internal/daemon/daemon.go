@@ -44,6 +44,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -57,6 +58,23 @@ import (
 // MaxDaemonLogBytes is the startup daemon.log rotation threshold
 // (SPEC section 6: 10 MB, max 3 rotated generations kept).
 const MaxDaemonLogBytes = 10 << 20
+
+// Daemon heap tuning (README "Budgets": idle RSS). One poll
+// allocates ~180 MB transiently (YAML codec churn over ~54 PRs)
+// while retaining <1 MB live heap between polls, so the default
+// heap goal (2x live, no limit) lets the arena settle at tens of
+// MB and RSS stay there for the whole idle gap. Run therefore
+// sets a soft memory limit and a lower GC target for its lifetime,
+// and the loop returns each cycle's free pages to the OS (see
+// Run). The limit is soft: if live heap ever exceeds it, GC runs
+// more often and correctness is unaffected; 12 MiB is ~2x the
+// measured poll live peak (measured daemon-own ps peak over a
+// full 54-PR poll: 30.6 MiB at 16 MiB vs 26.0 MiB at 12 MiB; the
+// heap arena high-water mark floors at ~24 MB regardless).
+const (
+	daemonMemoryLimitBytes = 12 << 20
+	daemonGCPercent        = 25
+)
 
 var (
 	// ErrAlreadyRunning is returned when daemon.pid records a live PID.
@@ -341,6 +359,21 @@ func (l *Loop) Run(ctx context.Context, wake <-chan struct{}) error {
 		return err
 	}
 
+	// Heap tuning for the daemon's lifetime (see the const block),
+	// restored on return so embedding/tests are unaffected. An
+	// operator-set limit/percent (GOMEMLIMIT/GOGC, reported as a
+	// non-default previous value) wins and is put back immediately.
+	if prevLimit := debug.SetMemoryLimit(daemonMemoryLimitBytes); prevLimit >= 0 {
+		debug.SetMemoryLimit(prevLimit)
+	} else {
+		defer debug.SetMemoryLimit(-1)
+	}
+	if prevGC := debug.SetGCPercent(daemonGCPercent); prevGC != 100 {
+		debug.SetGCPercent(prevGC)
+	} else {
+		defer debug.SetGCPercent(100)
+	}
+
 	l.logf("pr-manager daemon started pid=%d config_dir=%s", pid, l.Store.Dir)
 	for {
 		if ctx.Err() != nil {
@@ -348,6 +381,15 @@ func (l *Loop) Run(ctx context.Context, wake <-chan struct{}) error {
 			return nil
 		}
 		delay := l.runCycle(ctx)
+		// Return the cycle's free heap pages to the OS so idle RSS
+		// falls back toward the live heap + binary instead of
+		// holding the poll burst's arena until the scavenger
+		// trickles it back. Skipped on the same-package test seam
+		// (pollOnce), whose many tiny cycles would only pay the
+		// forced-GC cost.
+		if l.pollOnce == nil {
+			debug.FreeOSMemory()
+		}
 		if ctx.Err() != nil {
 			l.logf("pr-manager daemon stopped (after current poll)")
 			return nil

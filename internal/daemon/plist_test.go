@@ -398,3 +398,45 @@ func TestManagerInstallPathOverrideVerbatim(t *testing.T) {
 		t.Errorf("plist env after override install = %+v err=%v, want OTHER=x carried verbatim", info.Environment, err)
 	}
 }
+
+// The lean daemon binary (cmd/pr-manager-daemon), when present and
+// executable next to the resolved pr-manager binary, is what
+// install points the plist at; without it the main binary is used.
+func TestBinaryPathPrefersLeanDaemonSibling(t *testing.T) {
+	dir := t.TempDir()
+	main := filepath.Join(dir, "pr-manager")
+	if err := os.WriteFile(main, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mgr := &Manager{BinaryPath: main}
+	got, err := mgr.binaryPath()
+	if err != nil {
+		t.Fatalf("binaryPath without sibling: %v", err)
+	}
+	if got != main {
+		t.Errorf("binaryPath without sibling = %q, want main binary %q", got, main)
+	}
+
+	lean := filepath.Join(dir, LeanDaemonBinary)
+	if err := os.WriteFile(lean, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err = mgr.binaryPath()
+	if err != nil {
+		t.Fatalf("binaryPath with non-executable sibling: %v", err)
+	}
+	if got != main {
+		t.Errorf("binaryPath with non-executable sibling = %q, want main binary %q", got, main)
+	}
+
+	if err := os.Chmod(lean, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err = mgr.binaryPath()
+	if err != nil {
+		t.Fatalf("binaryPath with executable sibling: %v", err)
+	}
+	if got != lean {
+		t.Errorf("binaryPath with executable sibling = %q, want lean binary %q", got, lean)
+	}
+}
