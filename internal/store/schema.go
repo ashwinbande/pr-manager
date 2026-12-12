@@ -220,6 +220,17 @@ var ConfigSchema = fieldsSchema(map[string]*Schema{
 // the entry template (CompleteTracking, entry constructors) cannot drift.
 var TrackingSchema = schemaForTrackingFields(TrackingRootFields)
 
+// scheduleStateSchema is the per-entry schedule-state schema (D2):
+// schedule names are dynamic keys; each entry's fields are known.
+var scheduleStateSchema = &Schema{
+	AllowAnyKeys: true,
+	Elem: fieldsSchema(map[string]*Schema{
+		"last_fired_slot": leafSchema(),
+		"cron":            leafSchema(),
+		"timezone":        leafSchema(),
+	}),
+}
+
 // StateSchema is the known-key schema for state.yaml (SPEC section 4.3).
 // PR URLs and event names are dynamic keys; snapshot contents are opaque
 // until the snapshot shape lands (Tasks 3-5).
@@ -255,10 +266,13 @@ var StateSchema = fieldsSchema(map[string]*Schema{
 				}),
 			},
 			"last_poll_at": leafSchema(),
+			// D2 per-schedule state (additive, schema v1).
+			"schedules": scheduleStateSchema,
 		}),
 	},
 	// C1 per-feature aggregate bools (additive, schema v1): feature
 	// names and event names are dynamic keys; values are bool leaves.
+	// D2 adds per-feature schedule state alongside them.
 	"features": {
 		AllowAnyKeys: true,
 		Elem: fieldsSchema(map[string]*Schema{
@@ -266,6 +280,7 @@ var StateSchema = fieldsSchema(map[string]*Schema{
 				AllowAnyKeys: true,
 				Elem:         leafSchema(),
 			},
+			"schedules": scheduleStateSchema,
 		}),
 	},
 })

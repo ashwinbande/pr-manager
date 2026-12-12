@@ -227,9 +227,12 @@ type State struct {
 // StateFeature is one feature's daemon dedup state (SPEC-HOOKS-V2
 // section 8): Aggregates maps a feature-event name to its last stored
 // bool. C2 fires on a false->true flip in a poll and seeds silently
-// when no stored value exists yet (D15).
+// when no stored value exists yet (D15). Schedules (D2) holds
+// per-schedule state for feature-scope schedules, keyed by schedule
+// name; absent on legacy state.
 type StateFeature struct {
-	Aggregates map[string]bool `yaml:"aggregates,omitempty"`
+	Aggregates map[string]bool          `yaml:"aggregates,omitempty"`
+	Schedules  map[string]ScheduleState `yaml:"schedules,omitempty"`
 }
 
 // StatePR is one PR's daemon snapshot record. Snapshot is opaque here: the
@@ -265,6 +268,11 @@ type StatePR struct {
 	// event_values.go). `reminder_due` is excluded from D17 — it
 	// keeps LastRemindedAt and must not be stored here.
 	EventValues map[string]EventValue `yaml:"event_values,omitempty"`
+
+	// Schedules is per-schedule state for PR-scope schedules
+	// (SPEC-HOOKS-V2 section 8, D2): keyed by schedule name, absent
+	// on legacy state. D3 owns baselining/firing/reset writes.
+	Schedules map[string]ScheduleState `yaml:"schedules,omitempty"`
 
 	// LastPollAt is the last poll that successfully fetched this PR
 	// (SPEC-HOOKS-V2 section 8; used by reviewer_removed in B5).

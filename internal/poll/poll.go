@@ -223,9 +223,15 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 	// unarchive signal is the prior poll's stamp on the loaded
 	// state (prior.PRs[u].Archived), compared against this map.
 	archivedByURL := map[string]bool{}
+	// Current tracking schedules per entry (D2), for the
+	// schedule-state GC below: nil/absent means the entry has no
+	// schedules this poll, so all its stored schedule state prunes.
+	prSchedules := map[string]map[string]store.ScheduleConfig{}
+	featureSchedules := map[string]map[string]store.ScheduleConfig{}
 	var orderedURLs []string
 	for _, feature := range tracking.Features {
 		trackedFeatureNames[feature.Name] = true
+		featureSchedules[feature.Name] = feature.Schedules
 		for _, tracked := range feature.PRs {
 			u := tracked.URL
 			if trackedSet[u] {
@@ -233,6 +239,7 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 			}
 			trackedSet[u] = true
 			archivedByURL[u] = feature.Archived
+			prSchedules[u] = tracked.Schedules
 			orderedURLs = append(orderedURLs, u)
 		}
 	}
@@ -430,6 +437,31 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 		}
 	}
 
+	// Schedule-state GC (SPEC-HOOKS-V2 section 8, D2): prune
+	// per-entry schedule state to schedule names present in the
+	// current tracking entry. Untracked PRs and deleted/renamed
+	// features already lost their whole state entry above, so
+	// this covers only still-tracked entries: a removed schedule
+	// name drops its state, and a renamed schedule's old name
+	// drops here while the new name stays absent until D3
+	// baselines it. Kept entries carry over untouched (slot,
+	// cron, timezone) — cron/tz-change reset and unarchive reset
+	// are D3 scheduler writes on this same poll pass. A schedule
+	// the tolerant decode skipped this poll is absent from the
+	// current maps, so its state prunes with the unit.
+	for u, entry := range next.PRs {
+		if pruned, changed := pruneScheduleStates(entry.Schedules, prSchedules[u]); changed {
+			entry.Schedules = pruned
+			next.PRs[u] = entry
+		}
+	}
+	for name, featureState := range next.Features {
+		if pruned, changed := pruneScheduleStates(featureState.Schedules, featureSchedules[name]); changed {
+			featureState.Schedules = pruned
+			next.Features[name] = featureState
+		}
+	}
+
 	// Archived stamp (C4, D19): rewrite StatePR.Archived on every
 	// tracked entry from this poll's tracking, after GC (untracked
 	// entries are already gone) and after the fetch loop (fetched
@@ -577,8 +609,9 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 			// also excludes pr_added from its seed exemption,
 			// so an OPEN PR seeds every dimension and no event
 			// fires on the unarchive poll — OPEN or terminal.
-			// Schedule slots: stage (d) resets them on this
-			// same unarchive signal; no slots exist yet.
+			// Schedule slots: D3 resets them on this same
+			// unarchive signal (unarchivingPRs); D2 stores and
+			// GCs the state but does not reset it here.
 			persistedCRReviewers := priorEntry.CRReviewers
 			waitingSince := priorEntry.WaitingSince
 			lastRemindedAt := priorEntry.LastRemindedAt
@@ -656,8 +689,8 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 	// absent-seed) instead of flipping on aggregates computed
 	// from pre-archive values — no feature_completed/all_* fire
 	// for transitions that landed while archived. (Schedule
-	// slots reset on this same signal in stage (d); none exist
-	// yet.)
+	// slots reset on this same unarchivingFeatures signal in
+	// D3; D2 only stores/GCs them.)
 	for _, feature := range tracking.Features {
 		inputs := make([]engine.FeaturePRInput, 0, len(feature.PRs))
 		for _, tracked := range feature.PRs {
@@ -737,6 +770,31 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 		return result, fmt.Errorf("poll: save state.yaml: %w", err)
 	}
 	return result, nil
+}
+
+// pruneScheduleStates returns the subset of states keyed by names
+// present in current (this poll's tracking schedules for the same
+// entry), and whether anything was dropped. The result is a fresh
+// map (nil when empty, so a fully pruned entry emits no schedules
+// key): the prior state's map is never mutated. D2 only prunes;
+// D3 owns baseline creation and cron/tz/unarchive resets.
+func pruneScheduleStates(states map[string]store.ScheduleState, current map[string]store.ScheduleConfig) (map[string]store.ScheduleState, bool) {
+	if len(states) == 0 {
+		return states, false
+	}
+	pruned := make(map[string]store.ScheduleState, len(states))
+	for name, state := range states {
+		if _, ok := current[name]; ok {
+			pruned[name] = state
+		}
+	}
+	if len(pruned) == len(states) {
+		return states, false
+	}
+	if len(pruned) == 0 {
+		return nil, true
+	}
+	return pruned, true
 }
 
 // repoRequireCI resolves a repo's require_ci from config (absent
