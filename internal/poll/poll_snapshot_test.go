@@ -46,15 +46,20 @@ func failedSpec(number int) prSpec {
 }
 
 // pollFailing polls pending (seed), then failing CI, so every PR in
-// the chunks fires ci_failed on the second poll. Returns the
+// the chunks fires ci_failed on the second poll. The seed poll
+// fires pr_added once per PR (B4) and nothing else. Returns the
 // store and the second poll's Result (hooks not yet executed).
 func pollFailing(t *testing.T, configYAML, trackingYAML string, seed, failing []prSpec) (*store.Store, poll.Result) {
 	t.Helper()
 	responses := writeScenario(t, chunkPayload(seed), chunkPayload(failing))
 	st, now, poller, _ := newEventEnv(t, responses, configYAML, trackingYAML)
 	seedRes := mustPoll(t, &poller)
-	if len(seedRes.Events) != 0 {
-		t.Fatalf("seed poll events = %v, want none (pending CI)", pollEventNames(seedRes.Events))
+	wantSeed := make([]string, 0, len(seed))
+	for range seed {
+		wantSeed = append(wantSeed, "pr_added")
+	}
+	if got := pollEventNames(seedRes.Events); !reflect.DeepEqual(got, wantSeed) {
+		t.Fatalf("seed poll events = %v, want %v (pending CI)", got, wantSeed)
 	}
 	*now = now.Add(time.Hour)
 	return st, mustPoll(t, &poller)

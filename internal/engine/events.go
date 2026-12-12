@@ -23,17 +23,17 @@ import (
 //   - First observation seeds silently (SPEC-HOOKS-V2 D15/D17, B2):
 //     when a D17 event has no stored EventValue, detection seeds
 //     observed=fired=current and fires nothing for that event — for
-//     all 10 D17 events, including the existing 11's ten (this
-//     replaces the v1 zero-previous firing on first-seen OPEN
-//     snapshots; the owner-confirmed change means a newly tracked
-//     already-failing PR does not fire ci_failed until a later
-//     transition into failed). Trigger is absent stored value, not
-//     Previous == nil: an upgrade-day poll with a prior snapshot
-//     but no EventValues seeds the same way (accepted loss, D15).
-//     Conditions are still evaluated against the Previous snapshot
-//     with zero-value previous dimensions when Previous == nil, as
-//     they were in v1; only the dedup mechanism changed (below).
-//     pr_added (B4) will be the sole first-poll exception.
+//     all D17 events except pr_added (B4), the sole first-poll
+//     exception (seedExempt in applyD17). This replaces the v1
+//     zero-previous firing on first-seen OPEN snapshots; the
+//     owner-confirmed change means a newly tracked already-failing
+//     PR does not fire ci_failed until a later transition into
+//     failed. Trigger is absent stored value, not Previous == nil:
+//     an upgrade-day poll with a prior snapshot but no EventValues
+//     seeds the same way (accepted loss, D15). Conditions are
+//     still evaluated against the Previous snapshot with
+//     zero-value previous dimensions when Previous == nil, as they
+//     were in v1; only the dedup mechanism changed (below).
 //   - D17 two-value dedup (all events except reminder_due): per
 //     event, fire iff condition holds AND cur != stored fired.
 //     Post-poll update, in order: (1) if fired, fired = cur;
@@ -47,7 +47,10 @@ import (
 //     cur is "" so the exit reset stores a value that differs from
 //     any qualifying cur. new_unresolved_comment's cur is always
 //     head:count:epoch (the count itself is the dimension, so an
-//     exit poll naturally stores a different value) and
+//     exit poll naturally stores a different value), title_changed
+//     and base_retargeted likewise always carry the current
+//     title/baseRefName (the dimension itself, so fired always
+//     holds the previous title/base and any change differs), and
 //     stack_unblocked's cur is head:removedBlocker on the unblock
 //     poll and "" otherwise (blocked or already unblocked). The
 //     per-event table is in Detect next to the cur computations.
@@ -138,6 +141,14 @@ const (
 	EventReadyToMerge           EventName = "ready_to_merge"
 	EventStackUnblocked         EventName = "stack_unblocked"
 	EventReminderDue            EventName = "reminder_due"
+	EventPRAdded                EventName = "pr_added"
+	EventDraftEntered           EventName = "draft_entered"
+	EventReadyForReview         EventName = "ready_for_review"
+	EventNewCommits             EventName = "new_commits"
+	EventConflictResolved       EventName = "conflict_resolved"
+	EventBecameStackBlocked     EventName = "became_stack_blocked"
+	EventTitleChanged           EventName = "title_changed"
+	EventBaseRetargeted         EventName = "base_retargeted"
 )
 
 // EventContext carries everything hook rendering needs (SPEC section
@@ -355,7 +366,7 @@ func Detect(in DetectInput, now time.Time) DetectResult {
 	// dimensions still seed (absent entries take both = current),
 	// so the stored state is complete; nothing fires.
 	if in.Baseline || (in.Previous == nil && isTerminalGitHubState(curr.State)) {
-		for _, dim := range eventDimensions(in, curr, after, before, epoch) {
+		for _, dim := range eventDimensions(in, curr, after, before, epoch, values) {
 			d17.SeedEventValue(string(dim.name), dim.cur)
 		}
 		return res
@@ -393,12 +404,13 @@ func Detect(in DetectInput, now time.Time) DetectResult {
 			ChangesRequestedReviewers: crReviewers,
 		}
 	}
-	// Events 1-10 in SPEC 7.2 table order, each through the D17
-	// two-value rule (see eventDimensions for the per-event
-	// condition sources and cur encodings). DedupKey is the cur
-	// value, exactly the v1 dedup key material for qualifying
-	// polls.
-	for _, dim := range eventDimensions(in, curr, after, before, epoch) {
+	// D17 events in poll order (SPEC-HOOKS-V2 section 3 placement
+	// for the B4 events within the existing relative order; see
+	// eventDimensions), each through the D17 two-value rule (see
+	// eventDimensions for the per-event condition sources and cur
+	// encodings). DedupKey is the cur value, exactly the v1 dedup
+	// key material for qualifying polls.
+	for _, dim := range eventDimensions(in, curr, after, before, epoch, values) {
 		if !applyD17(&d17, dim) {
 			continue
 		}
@@ -407,7 +419,7 @@ func Detect(in DetectInput, now time.Time) DetectResult {
 		res.Events = append(res.Events, Event{Name: dim.name, DedupKey: dim.cur, Context: ctx})
 	}
 
-	// 11. reminder_due: throttled by last_reminded_at (already
+	// reminder_due: throttled by last_reminded_at (already
 	// stamped = now by updateReminderLifecycle), not by a dedup key.
 	if lifecycle.Due {
 		ctx := makeContext("", after.BlockedBy, nil, nil)
@@ -424,92 +436,169 @@ func Detect(in DetectInput, now time.Time) DetectResult {
 // reviewer/blockedBy/approvers/crReviewers are the event-context
 // payload, meaningful only when the dimension fires.
 type eventDimension struct {
-	name        EventName
-	cond        bool
-	cur         string
+	name EventName
+	cond bool
+	cur  string
+	// seedExempt (pr_added only, B4/D15): an absent stored value
+	// fires instead of seeding silently when cond holds — this
+	// event IS the seed event, keyed on Previous == nil.
+	seedExempt  bool
 	reviewer    string
 	blockedBy   int
 	approvers   []string
 	crReviewers []string
 }
 
-// eventDimensions computes the ten D17 dimensions in SPEC 7.2 table
-// order (reminder_due is excluded from D17 and handled separately
-// in Detect). Conditions are exactly the v1 conditions, evaluated
-// against the Previous snapshot (zero-value previous dimensions
-// when Previous == nil) and the derived before/after pair; only
-// the dedup mechanism changed in B2. Per-event cur encodings (the
-// qualifying value is the v1 dedup-key material, so Event.DedupKey
-// is unchanged on qualifying polls; the non-qualifying cur is the
-// "" exit sentinel that the D17 silent reset stores, except where
-// noted):
+// eventDimensions computes the eighteen D17 dimensions in poll
+// order (SPEC-HOOKS-V2 section 3 placements for the B4 events fit
+// into the existing relative order; reminder_due is excluded from
+// D17 and handled separately in Detect). The ten original
+// conditions are exactly the v1 conditions, evaluated against the
+// Previous snapshot (zero-value previous dimensions when
+// Previous == nil) and the derived before/after pair; only the
+// dedup mechanism changed in B2. The eight B4 conditions (section
+// 5.2) require Previous != nil (a derived before only exists
+// then), so zero-value previous dimensions never fire them;
+// absent-value seeding (D15) is the second guard. Per-event cur
+// encodings (the qualifying value is the v1 dedup-key material, so
+// Event.DedupKey is unchanged on qualifying polls; the
+// non-qualifying cur is the "" exit sentinel that the D17 silent
+// reset stores, except where noted):
 //
-//	review_approved          cond: prev decision != APPROVED &&
-//	                           curr decision == APPROVED (Previous)
-//	                           cur: curr APPROVED ? sorted approvers
-//	                           joined "," + ":" + latest approval
-//	                           submittedAt : ""
-//	review_changes_requested cond: latest CR review exists and is
-//	                           not the same reviewer's exact latest
-//	                           review in Previous (reviewer+ts+
-//	                           commitOid). cur: latest CR review
-//	                           reviewer:ts:commitOid, or "" when no
-//	                           latest CR review. Single latest
-//	                           reviewer only (v1 limit kept; the
-//	                           full CR set rides in the context).
-//	new_unresolved_comment   cond: curr count > prev count
-//	                           (Previous; epoch already advanced
-//	                           on a decrease). cur: always
-//	                           headOid:count:epoch — the count is
-//	                           the dimension, so a decrease poll
-//	                           stores a different cur and the next
-//	                           rise to a previously fired count
-//	                           still differs from fired.
-//	ci_passed                cond: after CI green && prev CI not
-//	                           green. cur: green ? headOid:latest
-//	                           completedAt : "".
-//	ci_failed                cond: after CI failed && (fresh
-//	                           episode: Previous nil, head changed,
-//	                           or prev CI not failed — OR failing
-//	                           set gains a member vs Previous).
-//	                           cur: failed ? headOid:sorted failing
-//	                           set joined "," : "". Head prefix is
-//	                           kept from the v1 key so a new head
-//	                           failing the same set is a distinct
-//	                           value (the condition's fresh-episode
-//	                           arm). Losing a member: cond false,
-//	                           cur = smaller set, silent reset
-//	                           stores it, so regaining refires.
-//	pr_conflicted            cond: curr CONFLICTING && prev not.
-//	                           cur: conflicting ? headOid:baseRefOid
-//	                           : "". The "" exit on the clear poll
-//	                           is what fixes the v1 flaw where
-//	                           conflict->clear->conflict on the same
-//	                           head+base was suppressed forever.
-//	pr_merged / pr_closed    cond: Previous non-nil and state
-//	                           transitions into MERGED / CLOSED.
-//	                           cur: that terminal state ? "terminal"
-//	                           : "".
-//	ready_to_merge           cond: derived before status !=
-//	                           ready_to_merge && after status ==
-//	                           ready_to_merge (row 8). cur: ready ?
-//	                           headOid : "". The "" exit while
-//	                           blocked/not-ready refires a later
-//	                           ready poll on the same head (v1
-//	                           flaw fix).
-//	stack_unblocked          cond: before blocked && !after
-//	                           blocked && curr OPEN. cur:
-//	                           headOid:removedBlocker on the
-//	                           unblock poll, "" otherwise (blocked
-//	                           or already unblocked), so a
-//	                           re-block -> unblock cycle refires.
-func eventDimensions(in DetectInput, curr github.PR, after Derived, before *Derived, epoch int) []eventDimension {
-	prevDecision, prevMergeable, prevCount := "", "", 0
+//		review_approved          cond: prev decision != APPROVED &&
+//		                           curr decision == APPROVED (Previous)
+//		                           cur: curr APPROVED ? sorted approvers
+//		                           joined "," + ":" + latest approval
+//		                           submittedAt : ""
+//		review_changes_requested cond: latest CR review exists and is
+//		                           not the same reviewer's exact latest
+//		                           review in Previous (reviewer+ts+
+//		                           commitOid). cur: latest CR review
+//		                           reviewer:ts:commitOid, or "" when no
+//		                           latest CR review. Single latest
+//		                           reviewer only (v1 limit kept; the
+//		                           full CR set rides in the context).
+//		new_unresolved_comment   cond: curr count > prev count
+//		                           (Previous; epoch already advanced
+//		                           on a decrease). cur: always
+//		                           headOid:count:epoch — the count is
+//		                           the dimension, so a decrease poll
+//		                           stores a different cur and the next
+//		                           rise to a previously fired count
+//		                           still differs from fired.
+//		ci_passed                cond: after CI green && prev CI not
+//		                           green. cur: green ? headOid:latest
+//		                           completedAt : "".
+//		ci_failed                cond: after CI failed && (fresh
+//		                           episode: Previous nil, head changed,
+//		                           or prev CI not failed — OR failing
+//		                           set gains a member vs Previous).
+//		                           cur: failed ? headOid:sorted failing
+//		                           set joined "," : "". Head prefix is
+//		                           kept from the v1 key so a new head
+//		                           failing the same set is a distinct
+//		                           value (the condition's fresh-episode
+//		                           arm). Losing a member: cond false,
+//		                           cur = smaller set, silent reset
+//		                           stores it, so regaining refires.
+//		pr_conflicted            cond: curr CONFLICTING && prev not.
+//		                           cur: conflicting ? headOid:baseRefOid
+//		                           : "". The "" exit on the clear poll
+//		                           is what fixes the v1 flaw where
+//		                           conflict->clear->conflict on the same
+//		                           head+base was suppressed forever.
+//		pr_merged / pr_closed    cond: Previous non-nil and state
+//		                           transitions into MERGED / CLOSED.
+//		                           cur: that terminal state ? "terminal"
+//		                           : "".
+//		ready_to_merge           cond: derived before status !=
+//		                           ready_to_merge && after status ==
+//		                           ready_to_merge (row 8). cur: ready ?
+//		                           headOid : "". The "" exit while
+//		                           blocked/not-ready refires a later
+//		                           ready poll on the same head (v1
+//		                           flaw fix).
+//		stack_unblocked          cond: before blocked && !after
+//		                           blocked && curr OPEN. cur:
+//		                           headOid:removedBlocker on the
+//		                           unblock poll, "" otherwise (blocked
+//		                           or already unblocked), so a
+//		                           re-block -> unblock cycle refires.
+//		pr_added (B4)            cond: Previous == nil && !Baseline
+//		                           && curr OPEN. cur: tracked URL when
+//		                           OPEN, "" otherwise. seedExempt: an
+//		                           absent value fires (and seeds
+//		                           fired=URL) instead of seeding
+//		                           silently — D15's sole exemption, so
+//		                           the first OPEN poll fires it while
+//		                           every other dimension seeds; on
+//		                           upgrade Previous exists and cond
+//		                           can never hold again.
+//		conflict_resolved (B4)   cond: curr MERGEABLE && (prev
+//		                           CONFLICTING || stored observed ==
+//		                           "conflicting"). cur: headOid:
+//		                           baseRefOid when MERGEABLE,
+//		                           "conflicting" when CONFLICTING,
+//		                           stored observed preserved for
+//		                           UNKNOWN/other — stored-memory
+//		                           across UNKNOWN gaps (MED-3), so
+//		                           CONFLICTING->UNKNOWN->MERGEABLE
+//		                           still resolves; a conflicting
+//		                           poll's "conflicting" fired value
+//		                           also refires a later resolve on
+//		                           the same head+base.
+//		draft_entered (B4)       cond: Previous && prev !isDraft &&
+//		                           curr isDraft. cur: "true" when
+//		                           isDraft, "" otherwise (the spec
+//		                           bool value when qualifying; the
+//		                           "" exit on the ready poll refires
+//		                           a later draft entry).
+//		ready_for_review (B4)    cond: Previous && prev isDraft &&
+//		                           curr !isDraft && OPEN. cur: "true"
+//		                           when OPEN && !isDraft, "" otherwise
+//		                           (mirror of draft_entered).
+//		new_commits (B4)         cond: Previous && curr OPEN &&
+//		                           headOid changed && curr headOid
+//		                           != "". cur: headOid when OPEN &&
+//		                           headOid != "", "" otherwise. A
+//		                           terminal poll therefore exits to
+//		                           "" and cannot fire (OPEN required).
+//		became_stack_blocked(B4) cond: before blockedBy == 0 &&
+//		                           after blockedBy != 0 && OPEN.
+//		                           cur: headOid:blocker when OPEN &&
+//		                           blocked, "" otherwise — inverse
+//		                           mirror of stack_unblocked, so an
+//		                           unblock poll's "" exit refires a
+//		                           later block on the same head.
+//		title_changed (B4)       cond: Previous && prev title !=
+//		                           curr title. cur: always curr
+//		                           title. Always-value (like
+//	                          new_unresolved_comment's count):
+//		                           fired always holds the previous
+//		                           title, so any change differs and
+//		                           oscillations refire; there is no
+//		                           non-qualifying state to sentinel.
+//		base_retargeted (B4)     cond: Previous && prev baseRefName
+//		                           != curr baseRefName. cur: always
+//		                           curr baseRefName (same always-value
+//		                           argument as title_changed).
+//
+// priorValues is the pre-poll stored EventValues; only
+// conflict_resolved reads it (stored-memory across UNKNOWN gaps,
+// MED-3) — every other dimension is snapshot-pure.
+func eventDimensions(in DetectInput, curr github.PR, after Derived, before *Derived, epoch int, priorValues map[string]store.EventValue) []eventDimension {
+	prevDecision, prevMergeable, prevTitle, prevBaseRefName, prevHead := "", "", "", "", ""
+	prevCount := 0
+	prevIsDraft := false
 	var prevFailing []string
 	prevCI := CIRollup(nil, in.RequireCI)
 	if in.Previous != nil {
 		prevDecision = in.Previous.ReviewDecision
 		prevMergeable = in.Previous.Mergeable
+		prevTitle = in.Previous.Title
+		prevBaseRefName = in.Previous.BaseRefName
+		prevHead = in.Previous.HeadRefOid
+		prevIsDraft = in.Previous.IsDraft
 		prevCount = in.Previous.UnresolvedThreadCount
 		prevFailing = failingCheckNames(in.Previous.Checks)
 		prevCI = CIRollup(in.Previous.Checks, in.RequireCI)
@@ -600,17 +689,74 @@ func eventDimensions(in DetectInput, curr github.PR, after Derived, before *Deri
 		conflictCur = curr.HeadRefOid + ":" + curr.BaseRefOid
 	}
 
+	// B4 dimensions (title/base always-value curs and the other
+	// encodings are justified in the table comment above).
+	prAddedCur := ""
+	if curr.State == "OPEN" {
+		prAddedCur = firstNonEmpty(in.URL, curr.URL)
+	}
+	// conflict_resolved stored-memory (MED-3): UNKNOWN/other polls
+	// preserve the stored Observed, so a CONFLICTING episode is
+	// remembered across UNKNOWN gaps of any length until a
+	// MERGEABLE poll resolves it.
+	conflictResolvedObserved := ""
+	if stored, ok := priorValues[string(EventConflictResolved)]; ok {
+		conflictResolvedObserved = stored.Observed
+	}
+	conflictResolvedCur := conflictResolvedObserved
+	switch curr.Mergeable {
+	case "MERGEABLE":
+		conflictResolvedCur = curr.HeadRefOid + ":" + curr.BaseRefOid
+	case "CONFLICTING":
+		conflictResolvedCur = "conflicting"
+	}
+	conflictResolvedCond := in.Previous != nil && curr.Mergeable == "MERGEABLE" &&
+		(prevMergeable == "CONFLICTING" || conflictResolvedObserved == "conflicting")
+	draftCur := ""
+	if curr.IsDraft {
+		draftCur = "true"
+	}
+	readyForReviewCur := ""
+	if !curr.IsDraft && curr.State == "OPEN" {
+		readyForReviewCur = "true"
+	}
+	newCommitsCur := ""
+	if curr.State == "OPEN" && curr.HeadRefOid != "" {
+		newCommitsCur = curr.HeadRefOid
+	}
+	becameBlocker := after.LowestPositionBlocker
+	if becameBlocker == 0 {
+		becameBlocker = after.BlockedBy
+	}
+	becameCond := before != nil && before.BlockedBy == 0 && after.BlockedBy != 0 && curr.State == "OPEN"
+	becameCur := ""
+	if curr.State == "OPEN" && after.BlockedBy != 0 {
+		becameCur = fmt.Sprintf("%s:%d", curr.HeadRefOid, becameBlocker)
+	}
+	becameBlockedBy := after.BlockedBy
+	if becameCond {
+		becameBlockedBy = becameBlocker
+	}
+
 	return []eventDimension{
+		{name: EventPRAdded, cond: in.Previous == nil && !in.Baseline && curr.State == "OPEN", cur: prAddedCur, seedExempt: true, blockedBy: after.BlockedBy},
 		{name: EventReviewApproved, cond: prevDecision != "APPROVED" && curr.ReviewDecision == "APPROVED", cur: approvedCur, reviewer: approvedReviewer, blockedBy: after.BlockedBy, approvers: approvers},
 		{name: EventReviewChangesRequested, cond: crCond, cur: crCur, reviewer: crReviewer, blockedBy: after.BlockedBy, crReviewers: crReviewers},
 		{name: EventNewUnresolvedComment, cond: curr.UnresolvedThreadCount > prevCount, cur: fmt.Sprintf("%s:%d:%d", curr.HeadRefOid, curr.UnresolvedThreadCount, epoch), blockedBy: after.BlockedBy},
 		{name: EventCIPassed, cond: after.CI == CIGreen && prevCI != CIGreen, cur: ciPassedCur, blockedBy: after.BlockedBy},
 		{name: EventCIFailed, cond: ciFailedCond, cur: ciFailedCur, blockedBy: after.BlockedBy},
 		{name: EventPRConflicted, cond: curr.Mergeable == "CONFLICTING" && prevMergeable != "CONFLICTING", cur: conflictCur, blockedBy: after.BlockedBy},
+		{name: EventConflictResolved, cond: conflictResolvedCond, cur: conflictResolvedCur, blockedBy: after.BlockedBy},
 		{name: EventPRMerged, cond: mergedCond, cur: mergedCur, blockedBy: after.BlockedBy},
 		{name: EventPRClosed, cond: closedCond, cur: closedCur, blockedBy: after.BlockedBy},
+		{name: EventDraftEntered, cond: in.Previous != nil && !prevIsDraft && curr.IsDraft, cur: draftCur, blockedBy: after.BlockedBy},
+		{name: EventReadyForReview, cond: in.Previous != nil && prevIsDraft && !curr.IsDraft && curr.State == "OPEN", cur: readyForReviewCur, blockedBy: after.BlockedBy},
+		{name: EventNewCommits, cond: in.Previous != nil && curr.State == "OPEN" && curr.HeadRefOid != "" && curr.HeadRefOid != prevHead, cur: newCommitsCur, blockedBy: after.BlockedBy},
 		{name: EventReadyToMerge, cond: beforeStatus != StatusReadyToMerge && after.Status == StatusReadyToMerge, cur: readyCur, blockedBy: after.BlockedBy},
+		{name: EventBecameStackBlocked, cond: becameCond, cur: becameCur, blockedBy: becameBlockedBy},
 		{name: EventStackUnblocked, cond: stackCond, cur: stackCur, blockedBy: stackBlockedBy},
+		{name: EventTitleChanged, cond: in.Previous != nil && prevTitle != curr.Title, cur: curr.Title, blockedBy: after.BlockedBy},
+		{name: EventBaseRetargeted, cond: in.Previous != nil && prevBaseRefName != curr.BaseRefName, cur: curr.BaseRefName, blockedBy: after.BlockedBy},
 	}
 }
 
@@ -619,7 +765,9 @@ func eventDimensions(in DetectInput, curr github.PR, after Derived, before *Deri
 // whether the event fires this poll:
 //
 //   - absent stored value: seed observed=fired=cur, fire nothing
-//     (D15 seed-silently);
+//     (D15 seed-silently) — except a seedExempt dimension whose
+//     condition holds (pr_added): seed the same way and fire, so
+//     the first OPEN poll is not swallowed by its own seeding;
 //   - otherwise fire iff cond && cur != stored fired;
 //   - update: fired = cur if fired this poll, else fired = cur
 //     silently when cond does not hold (exit reset); observed =
@@ -632,7 +780,7 @@ func applyD17(d17 *store.StatePR, dim eventDimension) bool {
 	stored, ok := d17.GetEventValue(name)
 	if !ok {
 		d17.SeedEventValue(name, dim.cur)
-		return false
+		return dim.seedExempt && dim.cond
 	}
 	fire := dim.cond && dim.cur != stored.Fired
 	if fire || !dim.cond {

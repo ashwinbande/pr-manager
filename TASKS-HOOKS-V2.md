@@ -175,6 +175,13 @@ global-only configs byte-identical behaviour.
 - Extend both event lists (`config.KnownEvents` + engine constants, sync test),
   poll order §3 normative, `hooks test`/`hooks list` ordering for new names,
   `KnownPlaceholders` unchanged here (`from_status`/`to_status` §7 placeholders land here).
+- B4 review (MED-2/MED-3, M1/L5): B7 must reconcile poll order with §3 —
+  B4 kept the existing relative order and fitted §3 placements around it
+  (e.g. `ready_to_merge` still before `stack_unblocked`; §3 puts it after),
+  so B7 either reorders the engine dimensions to §3 exactly or amends §3
+  to the implemented order. Also reconcile `KnownEvents` order with engine
+  constants / poll order and add the sync test (B4 appended the 8 new names
+  at the end of `KnownEvents`, preserving existing order).
 - Tests: ordering golden (multi-event poll), list/test for every new event name.
 
 **Stage (b) gate:** upgrade-day test with real pre-v2 `state.yaml` fixture = zero

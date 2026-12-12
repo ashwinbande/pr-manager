@@ -372,8 +372,8 @@ func TestOpenToMergedStoredOnceAndNotRefetched(t *testing.T) {
 	if !res.OK() || res.Fetched != 1 || res.Baseline != 0 || res.Pruned != 0 {
 		t.Fatalf("poll1 result = %+v, want Fetched=1 no failures", res)
 	}
-	if len(res.Events) != 0 {
-		t.Fatalf("poll1 events = %+v, want none for a plain first-seen open PR", res.Events)
+	if len(res.Events) != 1 || res.Events[0].Name != "pr_added" {
+		t.Fatalf("poll1 events = %+v, want [pr_added] for a plain first-seen open PR", res.Events)
 	}
 	if len(res.Transitions) != 1 || res.Transitions[0].FromState != "" || res.Transitions[0].ToState != "OPEN" {
 		t.Fatalf("poll1 transitions = %+v, want first-seen OPEN", res.Transitions)
@@ -392,8 +392,10 @@ func TestOpenToMergedStoredOnceAndNotRefetched(t *testing.T) {
 		res.Transitions[0].ToState != "MERGED" || res.Transitions[0].Baseline {
 		t.Fatalf("poll2 transitions = %+v, want non-baseline OPEN->MERGED", res.Transitions)
 	}
-	if len(res.Events) != 2 || res.Events[0].Name != "review_approved" || res.Events[1].Name != "pr_merged" {
-		t.Fatalf("poll2 events = %+v, want [review_approved pr_merged] in table order", res.Events)
+	// Title also changed v1 -> "v1 merged", so title_changed fires
+	// after pr_merged in poll order (B4).
+	if len(res.Events) != 3 || res.Events[0].Name != "review_approved" || res.Events[1].Name != "pr_merged" || res.Events[2].Name != "title_changed" {
+		t.Fatalf("poll2 events = %+v, want [review_approved pr_merged title_changed] in poll order", res.Events)
 	}
 	entry, snap := snapshotOf(t, st, backend7002)
 	if snap.State != "MERGED" {

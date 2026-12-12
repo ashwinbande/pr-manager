@@ -314,10 +314,11 @@ func TestDetectCIFailedGainFiresEachTime(t *testing.T) {
 	wantEvents(t, res)
 
 	// A failure on a NEW head is a fresh episode even with the same
-	// failing check name.
+	// failing check name. The head change also fires new_commits
+	// (B4), after ci_failed in poll order.
 	curr.HeadRefOid = "head2"
 	res = h.run(evNow.Add(4*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res, "ci_failed")
+	wantEvents(t, res, "ci_failed", "new_commits")
 	if got := res.Events[0].DedupKey; got != "head2:B" {
 		t.Fatalf("new-head key = %q, want head2:B", got)
 	}
@@ -404,12 +405,13 @@ func TestDetectConflictClearConflictRefires(t *testing.T) {
 	res = h.run(evNow.Add(time.Hour), curr, baseTracked(), evStepOpts{})
 	wantEvents(t, res)
 
-	// Base advanced and conflict cleared, then conflict returns on
-	// the new base: refires (key carries the new baseRefOid).
+	// Base advanced and conflict cleared (conflict_resolved fires,
+	// B4), then conflict returns on the new base: refires (key
+	// carries the new baseRefOid).
 	curr.Mergeable = "MERGEABLE"
 	curr.BaseRefOid = "base2"
 	res = h.run(evNow.Add(2*time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res)
+	wantEvents(t, res, "conflict_resolved")
 	curr.Mergeable = "CONFLICTING"
 	res = h.run(evNow.Add(3*time.Hour), curr, baseTracked(), evStepOpts{})
 	wantEvents(t, res, "pr_conflicted")
@@ -863,8 +865,8 @@ func TestDetectBaselineTerminalSilent(t *testing.T) {
 			// B2: baseline still fires nothing, but the D17
 			// dimensions seed (both = current) instead of the v1
 			// empty Fired map; reminder_due stays excluded.
-			if len(res.EventValues) != 10 {
-				t.Fatalf("state %s baseline=%v: event_values = %v, want 10 seeded dimensions", state, baseline, res.EventValues)
+			if len(res.EventValues) != 18 {
+				t.Fatalf("state %s baseline=%v: event_values = %v, want 18 seeded dimensions", state, baseline, res.EventValues)
 			}
 			if _, ok := res.EventValues["reminder_due"]; ok {
 				t.Fatalf("state %s baseline=%v: reminder_due in event_values, want excluded from D17", state, baseline)
@@ -1232,9 +1234,9 @@ func TestDetectFirstSeenOpenSeedsSilently(t *testing.T) {
 	// used to assert — zero-previous dimension firing): a
 	// first-seen OPEN snapshot with no stored EventValues seeds
 	// observed=fired=current for every D17 event and fires
-	// nothing, even though every dimension condition holds
-	// against the zero previous. pr_added (B4) will be the only
-	// first-poll event.
+	// nothing for them, even though every dimension condition
+	// holds against the zero previous. pr_added (B4) is the sole
+	// first-poll event: it fires alone, with the URL as its key.
 	curr := evPR()
 	curr.ReviewDecision = "CHANGES_REQUESTED"
 	curr.LatestReviews = []github.Review{{
@@ -1249,11 +1251,15 @@ func TestDetectFirstSeenOpenSeedsSilently(t *testing.T) {
 		URL: evURL, Feature: "Feature", Repo: "owner/repo",
 		Previous: nil, Current: curr, Tracked: baseTracked(), RequireCI: true,
 	}, evNow)
-	wantEvents(t, res)
-	if len(res.EventValues) != 10 {
-		t.Fatalf("event_values = %v, want 10 seeded dimensions", res.EventValues)
+	wantEvents(t, res, "pr_added")
+	if got := res.Events[0].DedupKey; got != evURL {
+		t.Fatalf("pr_added key = %q, want tracked URL %q", got, evURL)
+	}
+	if len(res.EventValues) != 18 {
+		t.Fatalf("event_values = %v, want 18 seeded dimensions", res.EventValues)
 	}
 	wantSeeded := map[string]string{
+		"pr_added":                 evURL,
 		"review_changes_requested": "alice:2026-12-11T11:00:00Z:head1",
 		"new_unresolved_comment":   "head1:2:0",
 		"ci_failed":                "head1:A",

@@ -181,7 +181,9 @@ in this order — `pr_added`, terminal (`pr_merged`, `pr_closed`), `draft_entere
 `threads_resolved`, `became_stack_blocked`, `stack_unblocked`, `ready_to_merge`,
 `title_changed`, `base_retargeted`, `self_reviewed`, `team_asked`, `reminder_due`,
 `status_changed` **last**. Then feature aggregates, then schedules. Terminal polls fire
-dimension events too (D25; incl. `new_commits`). `reminder_due` ordering vs others unchanged in effect
+dimension events whose conditions naturally hold (D25); OPEN-guarded events (`new_commits`,
+`ready_for_review`, `became_stack_blocked`) do not fire on a terminal poll.
+`reminder_due` ordering vs others unchanged in effect
 (snooze suppresses only it; schedules ignore snooze — D14/§6).
 
 ## 4. Hook snapshot at poll time (fixes review H6)

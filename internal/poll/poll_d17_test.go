@@ -8,11 +8,12 @@ import (
 )
 
 // B2 poll-level D17 seeding (SPEC-HOOKS-V2 D15): a newly tracked
-// already-approved+green PR fires nothing on its first poll
-// (pr_added is B4), nothing on an identical second poll, and
-// fires on the next real transition. A legacy v1 state (only
-// Fired strings, no EventValues) seeds silently on its first v2
-// poll even when the snapshot differs — the D15 accepted loss.
+// already-approved+green PR fires only pr_added (B4, the D15
+// exemption) on its first poll, nothing on an identical second
+// poll, and fires on the next real transition. A legacy v1 state
+// (only Fired strings, no EventValues) seeds silently on its
+// first v2 poll even when the snapshot differs — the D15 accepted
+// loss (pr_added does not fire there: Previous exists).
 
 func approvedGreenSpec() prSpec {
 	return prSpec{
@@ -34,12 +35,12 @@ func TestPollD17NewlyTrackedApprovedGreenSeedsSilently(t *testing.T) {
 	st, now, poller, _ := newEnv(t, responses, backend7002)
 
 	// Poll 1: first observation seeds every D17 dimension and
-	// fires nothing (no review_approved/ci_passed/ready flood).
+	// fires only pr_added (no review_approved/ci_passed/ready flood).
 	res := mustPoll(t, &poller)
-	wantPollEvents(t, res)
+	wantPollEvents(t, res, "pr_added")
 	entry, _ := snapshotOf(t, st, backend7002)
-	if len(entry.EventValues) != 10 {
-		t.Fatalf("poll1 event_values = %v, want 10 seeded dimensions", entry.EventValues)
+	if len(entry.EventValues) != 18 {
+		t.Fatalf("poll1 event_values = %v, want 18 seeded dimensions", entry.EventValues)
 	}
 	wantSeeded := map[string]string{
 		"review_approved": "alice:2026-12-11T11:00:00Z",
@@ -89,9 +90,10 @@ func TestPollD17LegacyStateSeedsSilentlyOnUpgrade(t *testing.T) {
 	)
 	st, now, poller, _ := newEnv(t, responses, backend7002)
 
-	// Poll 1 (v2 binary, pending snapshot): seeds EventValues.
+	// Poll 1 (v2 binary, pending snapshot): seeds EventValues and
+	// fires pr_added.
 	res := mustPoll(t, &poller)
-	wantPollEvents(t, res)
+	wantPollEvents(t, res, "pr_added")
 
 	// Rewrite the entry as a legacy v1 state: only Fired strings,
 	// no EventValues. B2 must ignore the strings entirely.
@@ -115,8 +117,8 @@ func TestPollD17LegacyStateSeedsSilentlyOnUpgrade(t *testing.T) {
 	res = mustPoll(t, &poller)
 	wantPollEvents(t, res)
 	entry, _ = snapshotOf(t, st, backend7002)
-	if len(entry.EventValues) != 10 {
-		t.Fatalf("upgrade poll event_values = %v, want 10 seeded dimensions", entry.EventValues)
+	if len(entry.EventValues) != 18 {
+		t.Fatalf("upgrade poll event_values = %v, want 18 seeded dimensions", entry.EventValues)
 	}
 	wantSeeded := map[string]string{
 		"review_approved": "alice:2026-12-11T11:00:00Z",
@@ -141,4 +143,54 @@ func TestPollD17LegacyStateSeedsSilentlyOnUpgrade(t *testing.T) {
 	*now = now.Add(time.Hour)
 	res = mustPoll(t, &poller)
 	wantPollEvents(t, res, "new_unresolved_comment")
+}
+
+// B4 poll-level: pr_added fires exactly once on the first OPEN
+// poll; later lifecycle transitions (draft entry, new head, title
+// change) fire their B4 events in poll order through PollOnce's
+// single state write, and identical re-polls fire nothing.
+func TestPollB4LifecycleEvents(t *testing.T) {
+	plain := pendingSpec(7002)
+	moved := pendingSpec(7002)
+	moved.isDraft = true
+	moved.headOid = "headX"
+	moved.title = "renamed"
+	responses := writeScenario(t,
+		chunkPayload([]prSpec{plain}),
+		chunkPayload([]prSpec{plain}),
+		chunkPayload([]prSpec{moved}),
+		chunkPayload([]prSpec{moved}),
+	)
+	st, now, poller, _ := newEnv(t, responses, backend7002)
+
+	res := mustPoll(t, &poller)
+	wantPollEvents(t, res, "pr_added")
+	if got := res.Events[0].DedupKey; got != backend7002 {
+		t.Fatalf("pr_added key = %q, want tracked URL %q", got, backend7002)
+	}
+	entry, _ := snapshotOf(t, st, backend7002)
+	if len(entry.EventValues) != 18 {
+		t.Fatalf("poll1 event_values = %d entries, want 18 seeded dimensions", len(entry.EventValues))
+	}
+
+	// Identical second poll: pr_added does not refire.
+	*now = now.Add(time.Hour)
+	res = mustPoll(t, &poller)
+	wantPollEvents(t, res)
+
+	// Draft entry + new head + retitle in one poll, in poll order.
+	*now = now.Add(time.Hour)
+	res = mustPoll(t, &poller)
+	wantPollEvents(t, res, "draft_entered", "new_commits", "title_changed")
+	if got := res.Events[1].DedupKey; got != "headX" {
+		t.Fatalf("new_commits key = %q, want headX", got)
+	}
+	if got := res.Events[2].Context.Title; got != "renamed" {
+		t.Fatalf("title_changed context title = %q, want renamed", got)
+	}
+
+	// Identical re-poll of the moved snapshot: nothing refires.
+	*now = now.Add(time.Hour)
+	res = mustPoll(t, &poller)
+	wantPollEvents(t, res)
 }

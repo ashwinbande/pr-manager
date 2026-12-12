@@ -96,8 +96,9 @@ func TestPollReminderLifecycleAndApprovalPersisted(t *testing.T) {
 	st, now, poller, _ := newEventEnv(t, responses, configYAML, trackingYAML)
 
 	// Poll 1 (12:00): pending CI, clock starts at poll time.
+	// First-seen OPEN fires pr_added only (B4).
 	res := mustPoll(t, &poller)
-	wantPollEvents(t, res)
+	wantPollEvents(t, res, "pr_added")
 	entry, _ := snapshotOf(t, st, backend7002)
 	if entry.WaitingSince == nil || !entry.WaitingSince.Equal(*now) {
 		t.Fatalf("poll1 waiting_since = %v, want clock start %v", entry.WaitingSince, *now)
@@ -180,8 +181,10 @@ func TestPollStackUnblockedAfterLowerMerges(t *testing.T) {
 		"      - url: " + backend7003 + "\n        stack: 2\n"
 	st, now, poller, logPath := newEventEnv(t, responses, configYAML, trackingYAML)
 
+	// Poll 1: both PRs first-seen OPEN — pr_added each, in tracking
+	// order (B4); became_stack_blocked seeds silently.
 	res := mustPoll(t, &poller)
-	wantPollEvents(t, res)
+	wantPollEvents(t, res, "pr_added", "pr_added")
 	entry, _ := snapshotOf(t, st, backend7003)
 	if entry.StackBlockedBy != 7002 {
 		t.Fatalf("poll1 upper stack_blocked_by = %d, want persisted blocker 7002", entry.StackBlockedBy)
@@ -235,8 +238,9 @@ func TestPollStackUnblockedByUntrackingBlocker(t *testing.T) {
 		"      - url: " + backend7003 + "\n        stack: 2\n"
 	st, now, poller, _ := newEventEnv(t, responses, configYAML, trackingBoth)
 
+	// Poll 1: both PRs first-seen OPEN — pr_added each (B4).
 	res := mustPoll(t, &poller)
-	wantPollEvents(t, res)
+	wantPollEvents(t, res, "pr_added", "pr_added")
 	if entry, _ := snapshotOf(t, st, backend7003); entry.StackBlockedBy != 7002 {
 		t.Fatalf("poll1 upper stack_blocked_by = %d, want 7002", entry.StackBlockedBy)
 	}
@@ -281,9 +285,10 @@ func TestPollTeamAskedResetUsesFlagTimestamp(t *testing.T) {
 		"      - url: " + backend7002 + "\n        stack: 1\n        self_reviewed_at: 2026-12-11T11:00:00Z\n"
 	st, now, poller, _ := newEventEnv(t, responses, configYAML, trackingV1)
 
-	// Poll 1 (12:00): clock starts at 12:00.
+	// Poll 1 (12:00): clock starts at 12:00; first-seen OPEN fires
+	// pr_added only (B4).
 	res := mustPoll(t, &poller)
-	wantPollEvents(t, res)
+	wantPollEvents(t, res, "pr_added")
 	entry, _ := snapshotOf(t, st, backend7002)
 	start := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	if entry.WaitingSince == nil || !entry.WaitingSince.Equal(start) {

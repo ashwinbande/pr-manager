@@ -17,7 +17,8 @@ func TestDetectD17SeedThenIdenticalThenTransition(t *testing.T) {
 	// Rich first-seen OPEN snapshot: approved, green, unresolved
 	// threads, conflicting, and a latest-CR review alongside the
 	// approval. Every dimension condition holds against the zero
-	// previous, yet B2 seeds all of them and fires nothing.
+	// previous, yet B2 seeds all of them and fires nothing — except
+	// pr_added (B4), the D15 exemption, which fires alone here.
 	curr := evPR()
 	curr.ReviewDecision = "APPROVED"
 	curr.UnresolvedThreadCount = 2
@@ -31,9 +32,9 @@ func TestDetectD17SeedThenIdenticalThenTransition(t *testing.T) {
 		URL: evURL, Feature: "Feature", Repo: "owner/repo",
 		Previous: nil, Current: curr, Tracked: baseTracked(), RequireCI: true,
 	}, evNow)
-	wantEvents(t, res)
-	if len(res.EventValues) != 10 {
-		t.Fatalf("event_values = %v, want 10 seeded dimensions", res.EventValues)
+	wantEvents(t, res, "pr_added")
+	if len(res.EventValues) != 18 {
+		t.Fatalf("event_values = %v, want 18 seeded dimensions", res.EventValues)
 	}
 	wantSeeded := map[string]string{
 		"review_approved":          "alice:2026-12-11T11:00:00Z",
@@ -60,7 +61,8 @@ func TestDetectD17SeedThenIdenticalThenTransition(t *testing.T) {
 	wantEvents(t, res)
 
 	// Transition poll (conflict clears, threads resolve): the PR
-	// becomes ready and fires exactly that.
+	// becomes ready; the conflict clear also fires
+	// conflict_resolved (B4), ahead of ready_to_merge in poll order.
 	curr.Mergeable = "MERGEABLE"
 	curr.UnresolvedThreadCount = 0
 	res = Detect(DetectInput{
@@ -68,7 +70,7 @@ func TestDetectD17SeedThenIdenticalThenTransition(t *testing.T) {
 		Previous: &prev, Current: curr, Tracked: baseTracked(), RequireCI: true,
 		EventValues: res.EventValues,
 	}, evNow.Add(2*time.Hour))
-	wantEvents(t, res, "ready_to_merge")
+	wantEvents(t, res, "conflict_resolved", "ready_to_merge")
 }
 
 func TestDetectD17ReadyAndStackOscillationRefiresSameHead(t *testing.T) {
@@ -87,10 +89,11 @@ func TestDetectD17ReadyAndStackOscillationRefiresSameHead(t *testing.T) {
 	res := h.run(evNow, pr, tracked, evStepOpts{beforeSiblings: lowerOpen, afterSiblings: lowerMerged})
 	wantEvents(t, res, "ready_to_merge", "stack_unblocked")
 
-	// Re-blocked (lower reopens): no events, and the exits silently
-	// reset both fired values to "".
+	// Re-blocked (lower reopens): became_stack_blocked fires (B4);
+	// the ready/stack_unblocked exits silently reset their fired
+	// values to "".
 	res = h.run(evNow.Add(time.Hour), pr, tracked, evStepOpts{beforeSiblings: lowerMerged, afterSiblings: lowerOpen})
-	wantEvents(t, res)
+	wantEvents(t, res, "became_stack_blocked")
 	if ev := res.EventValues["ready_to_merge"]; ev.Fired != "" {
 		t.Fatalf("ready fired after re-block = %q, want silent reset to empty", ev.Fired)
 	}
@@ -146,10 +149,11 @@ func TestDetectD17ConflictOscillationSameHeadBaseRefires(t *testing.T) {
 	res := h.run(evNow, curr, baseTracked(), evStepOpts{})
 	wantEvents(t, res, "pr_conflicted")
 
-	// Clear on the same head+base: silent reset to "".
+	// Clear on the same head+base: conflict_resolved fires (B4),
+	// and pr_conflicted's fired silently resets to "".
 	curr.Mergeable = "MERGEABLE"
 	res = h.run(evNow.Add(time.Hour), curr, baseTracked(), evStepOpts{})
-	wantEvents(t, res)
+	wantEvents(t, res, "conflict_resolved")
 	if ev := res.EventValues["pr_conflicted"]; ev != (store.EventValue{}) {
 		t.Fatalf("pr_conflicted after clear = %+v, want silent-reset zero", ev)
 	}
@@ -312,7 +316,7 @@ func TestDetectD17ReminderExcludedFromSeeding(t *testing.T) {
 	if _, ok := res.EventValues["reminder_due"]; ok {
 		t.Fatalf("reminder_due stored in event_values = %v, want excluded from D17", res.EventValues)
 	}
-	if len(res.EventValues) != 10 {
-		t.Fatalf("event_values = %v, want the other 10 dimensions seeded", res.EventValues)
+	if len(res.EventValues) != 18 {
+		t.Fatalf("event_values = %v, want the other 18 dimensions seeded", res.EventValues)
 	}
 }
