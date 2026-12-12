@@ -24,6 +24,9 @@ var KnownPlaceholders = []string{
 	// prs (SPEC-HOOKS-V2 section 7, C3/FIX-A unconditional): counts
 	// and universe-A URLs stamped on PR and feature contexts.
 	"feature_pr_count", "feature_open_count", "feature_merged_count", "prs",
+	// schedule_name (SPEC-HOOKS-V2 section 7, D4): the owning
+	// schedule's name on schedule_due contexts, empty elsewhere.
+	"schedule_name",
 }
 
 // KnownEnvVars are the PR_MANAGER_* environment variables mirroring the
@@ -36,6 +39,7 @@ var KnownEnvVars = []string{
 	"PR_MANAGER_CONFIG_DIR", "PR_MANAGER_FROM_STATUS", "PR_MANAGER_TO_STATUS",
 	"PR_MANAGER_FEATURE_PR_COUNT", "PR_MANAGER_FEATURE_OPEN_COUNT",
 	"PR_MANAGER_FEATURE_MERGED_COUNT", "PR_MANAGER_PRS",
+	"PR_MANAGER_SCHEDULE_NAME",
 	// PR_MANAGER_SCOPE (SPEC-HOOKS-V2 section 7, D26) is env-only: there
 	// is deliberately no {{scope}} placeholder. The runner sets it per
 	// run ("global"/"feature"/"pr" for hook runs, "keybinding" for TUI

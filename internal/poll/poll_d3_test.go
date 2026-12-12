@@ -574,16 +574,29 @@ func TestPollScheduleInvalidModesSkipRecord(t *testing.T) {
 		res := mustPoll(t, &poller)
 		for _, want := range []string{
 			`PR schedule with mode "feature"`,
-			`mode "per_pr" is not supported yet`,
 			`invalid schedule mode "weekly"`,
 		} {
 			if n := countSkipsContaining(res.Skipped, want); n != 1 {
 				t.Errorf("poll%d skips containing %q = %d, want 1 (skips=%v)", pollN, want, n, res.Skipped)
 			}
 		}
-		for _, ev := range firedSchedules(res.Events) {
-			if s := ev.Runs[0].Schedule; s != "goodmin" {
-				t.Errorf("poll%d fired schedule %q, want only goodmin", pollN, s)
+		if n := countSkipsContaining(res.Skipped, "per_pr"); n != 0 {
+			t.Errorf("poll%d per_pr skips = %d, want 0 (D4 fans out; skips=%v)", pollN, n, res.Skipped)
+		}
+		// Poll 1 baselines; poll 2 fires fanout (one run for the
+		// single universe-A PR, D4) + goodmin, name-sorted.
+		evs := firedSchedules(res.Events)
+		if pollN == 1 {
+			if len(evs) != 0 {
+				t.Fatalf("poll1 schedule events = %+v, want baselines only", evs)
+			}
+		} else {
+			if len(evs) != 2 || evs[0].Runs[0].Schedule != "fanout" || evs[1].Runs[0].Schedule != "goodmin" {
+				t.Fatalf("poll2 schedule events = %+v, want [fanout goodmin]", evs)
+			}
+			run := evs[0].Runs[0]
+			if run.Scope != engine.ScopeFeature || run.Context.PRURL != backend7002 || run.Context.Schedule != "fanout" {
+				t.Errorf("fanout run = %+v, want scope feature owner with 7002 PR context", run)
 			}
 		}
 		if _, ok := mustState(t, st).PRs[backend7002].Schedules["prmode"]; ok {
@@ -591,12 +604,10 @@ func TestPollScheduleInvalidModesSkipRecord(t *testing.T) {
 		}
 	}
 	featSchedules := mustState(t, st).Features["Feature"].Schedules
-	if _, ok := featSchedules["fanout"]; ok {
-		t.Errorf("fanout got stored state, want none (per_pr deferred to D4)")
-	}
 	if _, ok := featSchedules["badmode"]; ok {
 		t.Errorf("badmode got stored state, want none")
 	}
+	assertSlotD3(t, "fanout", featureScheduleStateD3(t, st, "Feature", "fanout"), *now, "* * * * *", "UTC")
 	assertSlotD3(t, "goodmin", featureScheduleStateD3(t, st, "Feature", "goodmin"), *now, "* * * * *", "UTC")
 }
 

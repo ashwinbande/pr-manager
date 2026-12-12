@@ -46,11 +46,23 @@ import (
 //
 // Bad units never fire and never move state: a cron/timezone that
 // cronparse.Parse rejects, a bad/negative expiry, a mode on a PR
-// schedule, an invalid feature-schedule mode, and (until D4) a
-// feature schedule with mode per_pr each skip the schedule this
-// poll and append one SkippedUnit via the snapshot builder's
-// deduped addSkip (daemon.log line per poll while bad, like the
-// A3 tolerant-decode skips).
+// schedule, and an invalid feature-schedule mode each skip the
+// schedule this poll and append one SkippedUnit via the snapshot
+// builder's deduped addSkip (daemon.log line per poll while bad,
+// like the A3 tolerant-decode skips).
+//
+// Feature mode: per_pr (D4): the fired latest slot fans out — one
+// schedule_due event (one run) per universe-A PR (fresh snapshot
+// OPEN && !draft this poll) in tracking order, each in that PR's
+// PR context with G+F+P vars (snapshot.resolveSchedulePerPR).
+// All fan-out runs share the feature schedule's single slot: the
+// slot advances once in evaluateSchedule before fan-out, so a
+// crash mid-fan-out loses the remaining PR runs (at-most-once,
+// section 6). A fired slot whose universe A is empty consumes the
+// slot with zero runs (superseded/expired counting from selection
+// still records its dropped summary; nothing else fires). Fan-out
+// run scope is "feature" (the owning entry), consistently with
+// mode: feature runs — scope names the owner, context names the PR.
 //
 // Dropped slots (expiry/superseded, D27): evaluation returns the
 // counts; PollOnce carries them in Result.ScheduleDropped and the
@@ -246,19 +258,11 @@ func (in schedulePollInputs) evaluateFeatureSchedules(feature store.TrackingFeat
 	reset := in.unarchivingFeatures[feature.Name]
 	for _, name := range sortedScheduleNames(feature.Schedules) {
 		cfg := feature.Schedules[name]
-		// Mode gate (D3 scope): feature schedules fire once in
-		// feature context (mode ""/feature). per_pr fan-out is
-		// D4 — skip+record until then so nothing fires wrong.
+		// Mode gate: ""/feature fire once in feature context;
+		// per_pr fans out over universe A (D4, below); anything
+		// else is invalid — skip+record, slot untouched.
 		switch cfg.Mode {
-		case "", "feature":
-		case "per_pr":
-			in.snapshot.addSkip(store.SkippedUnit{
-				Feature: feature.Name,
-				Block:   "schedules",
-				Item:    name,
-				Reason:  fmt.Sprintf("feature schedule with mode %q is not supported yet (per_pr fan-out lands in D4): schedule skipped", cfg.Mode),
-			})
-			continue
+		case "", "feature", "per_pr":
 		default:
 			in.snapshot.addSkip(store.SkippedUnit{
 				Feature: feature.Name,
@@ -283,12 +287,85 @@ func (in schedulePollInputs) evaluateFeatureSchedules(feature store.TrackingFeat
 		if !ev.Fire {
 			continue
 		}
+		if cfg.Mode == "per_pr" {
+			// One shared slot (already advanced above): fan
+			// out over universe A as of evaluation. An empty
+			// universe consumes the slot with zero runs.
+			in.fanOutFeatureSchedule(feature, name, cfg)
+			continue
+		}
 		ctx := engine.EventContext{
 			Event:    engine.EventScheduleDue,
 			Feature:  feature.Name,
 			Schedule: name,
 		}
 		*in.events = append(*in.events, in.snapshot.resolveScheduleFeature(ctx, feature, name, cfg))
+	}
+}
+
+// fanOutFeatureSchedule appends one schedule_due event per
+// universe-A PR (D4): fresh snapshot this poll with state OPEN
+// and !isDraft, in tracking order. PRs without a fresh snapshot
+// are excluded — they are either terminal-prior (never refetched,
+// excluded by state anyway) or the feature was suppressed above
+// (any non-terminal prior not fetched suppresses the whole
+// feature schedule before evaluation). A fetched PR with no
+// derived result this poll is a degraded-never-polled guard:
+// skip that PR + record, never build a context from a snapshot
+// detection never derived (PRContextForSchedule itself takes a
+// value snapshot and cannot nil-panic; the missing piece here is
+// the derived status/CI input, so the run is skipped instead).
+func (in schedulePollInputs) fanOutFeatureSchedule(feature store.TrackingFeature, name string, cfg store.ScheduleConfig) {
+	for _, tracked := range feature.PRs {
+		snap, fetched := in.fetchedPRs[tracked.URL]
+		if !fetched || snap.State != "OPEN" || snap.IsDraft {
+			continue // universe A only (section 5.3)
+		}
+		derived, ok := in.derivedByURL[tracked.URL]
+		if !ok {
+			in.snapshot.addSkip(store.SkippedUnit{
+				Feature: feature.Name,
+				PRURL:   tracked.URL,
+				Block:   "schedules",
+				Item:    name,
+				Reason:  "fetched PR has no derived result this poll (degraded never-polled): schedule run skipped",
+			})
+			continue
+		}
+		repo, _, err := ParsePRURL(tracked.URL)
+		if err != nil {
+			in.snapshot.addSkip(store.SkippedUnit{
+				Feature: feature.Name,
+				PRURL:   tracked.URL,
+				Block:   "schedules",
+				Item:    name,
+				Reason:  fmt.Sprintf("bad PR URL: %v: schedule run skipped", err),
+			})
+			continue
+		}
+		entry, exists := in.next.PRs[tracked.URL]
+		if !exists {
+			in.snapshot.addSkip(store.SkippedUnit{
+				Feature: feature.Name,
+				PRURL:   tracked.URL,
+				Block:   "schedules",
+				Item:    name,
+				Reason:  "no state entry for fetched PR: schedule run skipped",
+			})
+			continue
+		}
+		ctx := engine.PRContextForSchedule(engine.SchedulePRContextInput{
+			URL:          tracked.URL,
+			Feature:      feature.Name,
+			Repo:         repo,
+			Schedule:     name,
+			Current:      snap,
+			Tracked:      tracked,
+			Derived:      derived,
+			WaitingSince: entry.WaitingSince,
+			Now:          in.now,
+		})
+		*in.events = append(*in.events, in.snapshot.resolveSchedulePerPR(ctx, feature, tracked, name, cfg))
 	}
 }
 
@@ -334,6 +411,21 @@ func (in schedulePollInputs) evaluatePRSchedules(feature store.TrackingFeature, 
 		entry, exists := in.next.PRs[tracked.URL]
 		if !exists {
 			continue // unreachable for a fetched PR; never invent an entry
+		}
+		if _, ok := in.derivedByURL[tracked.URL]; !ok {
+			// Degraded guard (D4): a fetched PR always derives
+			// in the detection loop; a missing derivation means
+			// the PR was never polled through detection, so
+			// skip+record instead of rendering a context with
+			// a zero derived status/CI.
+			in.snapshot.addSkip(store.SkippedUnit{
+				Feature: feature.Name,
+				PRURL:   tracked.URL,
+				Block:   "schedules",
+				Item:    name,
+				Reason:  "fetched PR has no derived result this poll (degraded never-polled): schedule skipped",
+			})
+			continue
 		}
 		stored, present := store.ScheduleState{}, false
 		if entry.Schedules != nil {

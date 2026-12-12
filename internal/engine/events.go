@@ -243,7 +243,7 @@ type EventContext struct {
 	// Schedule is the owning schedule's name on schedule_due
 	// contexts (D3, SPEC-HOOKS-V2 section 6) and "" everywhere else.
 	// The {{schedule_name}} placeholder and PR_MANAGER_SCHEDULE_NAME
-	// env mirror land in D4; D3 carries the field only.
+	// env mirror render it (D4, SPEC-HOOKS-V2 section 7).
 	Schedule string `json:"schedule,omitempty"`
 }
 

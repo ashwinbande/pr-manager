@@ -331,6 +331,34 @@ func (b *snapshotBuilder) resolveSchedulePR(ctx engine.EventContext, feature sto
 	return ev
 }
 
+// resolveSchedulePerPR attaches one fan-out run to one fired
+// mode: per_pr feature schedule_due event (D4): the schedule's own
+// command in that PR's PR context (ctx built by the scheduler via
+// engine.PRContextForSchedule, counts stamped here) with G+F+P
+// vars mergedChecked per PR (invalid-var drops recorded with that
+// PR's URL, like PR events). Scope is "feature" — the OWNING
+// entry's scope (D4 decision, consistent with D3: a schedule run's
+// scope names its owning entry, while its context names the PR).
+// LogEntry.Scope therefore reads "feature" and LogEntry.Schedule
+// the schedule name on every fan-out run.
+func (b *snapshotBuilder) resolveSchedulePerPR(ctx engine.EventContext, feature store.TrackingFeature, tracked store.TrackedPR, name string, cfg store.ScheduleConfig) engine.Event {
+	ctx = b.countsFor(feature.Name).Stamp(ctx)
+	ev := engine.Event{
+		Name:    engine.EventScheduleDue,
+		Context: ctx,
+		Runs: []engine.ResolvedRun{{
+			Scope:          engine.ScopeFeature,
+			Feature:        feature.Name,
+			Command:        cfg.Command,
+			TimeoutSeconds: store.EffectiveTimeoutSeconds(store.HookConfig{Command: cfg.Command, TimeoutSeconds: cfg.TimeoutSeconds}, b.cfg),
+			Vars:           cloneVars(b.mergedChecked(feature.Name, tracked.URL, b.cfg.Vars, feature.Vars, tracked.Vars)),
+			Context:        ctx,
+			Schedule:       name,
+		}},
+	}
+	return ev
+}
+
 // resolveScheduleFeature attaches the single schedule run to one
 // fired feature-mode schedule_due event (D3): the schedule's own
 // command in pure feature context (counts stamped, PR fields
@@ -338,7 +366,7 @@ func (b *snapshotBuilder) resolveSchedulePR(ctx engine.EventContext, feature sto
 // here, mirroring resolveFeature's dedupe contract (one drop
 // record per bad var per poll comes from PR-context resolution;
 // the runner's unset-var skip still logs at execution time, D13).
-// mode per_pr fan-out is D4; the scheduler skips it in D3.
+// mode per_pr fan-out is D4 (resolveSchedulePerPR above).
 func (b *snapshotBuilder) resolveScheduleFeature(ctx engine.EventContext, feature store.TrackingFeature, name string, cfg store.ScheduleConfig) engine.Event {
 	ctx = b.countsFor(feature.Name).Stamp(ctx)
 	mergedFeature, _ := config.DropInvalidVars(mergedVars(b.cfg.Vars, feature.Vars))

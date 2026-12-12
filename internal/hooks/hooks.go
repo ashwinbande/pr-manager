@@ -131,6 +131,7 @@ var placeholderEnvPairs = []struct{ placeholder, env string }{
 	{"feature_open_count", "PR_MANAGER_FEATURE_OPEN_COUNT"},
 	{"feature_merged_count", "PR_MANAGER_FEATURE_MERGED_COUNT"},
 	{"prs", "PR_MANAGER_PRS"},
+	{"schedule_name", "PR_MANAGER_SCHEDULE_NAME"},
 }
 
 // PlaceholderValues returns the raw (unescaped) value of every SPEC
@@ -178,6 +179,11 @@ func PlaceholderValues(ctx engine.EventContext) map[string]string {
 		"feature_open_count":   strconv.Itoa(ctx.FeatureOpenCount),
 		"feature_merged_count": strconv.Itoa(ctx.FeatureMergedCount),
 		"prs":                  strings.Join(ctx.Prs, ","),
+		// schedule_name (SPEC-HOOKS-V2 section 7, D4): the owning
+		// schedule's name; engine sets EventContext.Schedule only
+		// on schedule_due contexts, so every other event (PR
+		// events included) renders it empty.
+		"schedule_name": ctx.Schedule,
 	}
 }
 
