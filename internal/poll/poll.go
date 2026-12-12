@@ -113,10 +113,23 @@ type Result struct {
 	ConsecutivePollFailures int
 	NextPollDelaySeconds    int
 	// Skipped lists vars/hooks/schedules decode units dropped by the
-	// tolerant tracking decode this poll (SPEC-HOOKS-V2 section 4a).
-	// Poller has no logger: the daemon logs one daemon.log line per
-	// unit. No actions.log record exists for a skip (nothing ran).
+	// tolerant tracking decode this poll (SPEC-HOOKS-V2 section 4a),
+	// plus schedule evaluation skips recorded this poll (bad cron/
+	// timezone/expiry, invalid or deferred modes — D3: one unit per
+	// bad schedule per poll, no state change for it). Poller has no
+	// logger: the daemon logs one daemon.log line per unit. No
+	// actions.log record exists for a skip (nothing ran).
 	Skipped []store.SkippedUnit
+	// ScheduleDropped lists one summary per schedule whose due slots
+	// were dropped this poll (expired by expiry, or superseded
+	// behind the fired latest — SPEC-HOOKS-V2 section 6, D27), in
+	// evaluation order. The daemon writes each as that poll's
+	// actions.log record (event schedule_due, outcome dropped); a
+	// firing schedule's run record is separate. The daemon logs a
+	// summary only when the poll's state write landed (on a
+	// SaveState-error result it discards them, since the slots were
+	// not spent).
+	ScheduleDropped []ScheduleDropped
 }
 
 // OK reports whether the poll fully succeeded (no per-repo failures).
@@ -739,9 +752,37 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 			result.Events = append(result.Events, snapshot.resolveFeature(ev, feature))
 		}
 	}
+	// Schedule evaluation (SPEC-HOOKS-V2 section 6, D3): after PR
+	// events and feature aggregates, before the single state write
+	// below — slots spent here are persisted by that write (at-
+	// most-once, like dedup keys). Fired schedule_due events append
+	// after all PR/feature events (tracking order of entries,
+	// schedule names sorted); dropped-slot summaries ride
+	// Result.ScheduleDropped for the daemon's actions.log records,
+	// and bad-schedule skips join the builder's deduped skip list.
+	fetchedPRs := make(map[string]github.PR, len(fetchedThisPoll))
+	for u, info := range fetchedThisPoll {
+		fetchedPRs[u] = info.pr
+	}
+	runSchedules(schedulePollInputs{
+		cfg:                 cfg,
+		tracking:            tracking,
+		next:                next,
+		prior:               prior,
+		now:                 now,
+		fetchedPRs:          fetchedPRs,
+		derivedByURL:        derivedByURL,
+		unarchivingPRs:      unarchivingPRs,
+		unarchivingFeatures: unarchivingFeatures,
+		snapshot:            snapshot,
+		events:              &result.Events,
+		dropped:             &result.ScheduleDropped,
+	})
+
 	// A6 semantic-validation skips from snapshot resolution (dropped
-	// invalid vars, invalid hook modes) ride along with the tolerant
-	// decode skips: the daemon logs one daemon.log line per unit.
+	// invalid vars, invalid hook modes) and D3 schedule skips ride
+	// along with the tolerant decode skips: the daemon logs one
+	// daemon.log line per unit.
 	result.Skipped = append(result.Skipped, snapshot.skipped...)
 
 	baseInterval := ClampPollIntervalSeconds(cfg.PollIntervalSeconds)

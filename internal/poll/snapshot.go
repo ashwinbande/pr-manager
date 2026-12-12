@@ -301,6 +301,63 @@ func (b *snapshotBuilder) resolveFeature(ev engine.Event, feature store.Tracking
 	return ev
 }
 
+// resolveSchedulePR attaches the single schedule run to one fired
+// PR schedule_due event (SPEC-HOOKS-V2 section 6, D3): the
+// schedule's own command is the only run (schedule_due binds no
+// hooks at any scope, D21), in PR context with G+F+P vars (nearer
+// wins, invalid vars dropped via mergedChecked exactly like PR
+// events), scope "pr" (the entry owning the schedule), and the
+// schedule's timeout resolved like a hook's (its own, else
+// hook_defaults, else 30s). ctx is the PR context the scheduler
+// built via engine.PRContextForSchedule; the poll's per-feature
+// counts are stamped here (section 7 unconditional), as on PR
+// events. The ResolvedRun carries Schedule=name so the runner's
+// actions.log record names it.
+func (b *snapshotBuilder) resolveSchedulePR(ctx engine.EventContext, feature store.TrackingFeature, tracked store.TrackedPR, name string, cfg store.ScheduleConfig) engine.Event {
+	ctx = b.countsFor(feature.Name).Stamp(ctx)
+	ev := engine.Event{
+		Name:    engine.EventScheduleDue,
+		Context: ctx,
+		Runs: []engine.ResolvedRun{{
+			Scope:          engine.ScopePR,
+			Feature:        feature.Name,
+			Command:        cfg.Command,
+			TimeoutSeconds: store.EffectiveTimeoutSeconds(store.HookConfig{Command: cfg.Command, TimeoutSeconds: cfg.TimeoutSeconds}, b.cfg),
+			Vars:           cloneVars(b.mergedChecked(feature.Name, tracked.URL, b.cfg.Vars, feature.Vars, tracked.Vars)),
+			Context:        ctx,
+			Schedule:       name,
+		}},
+	}
+	return ev
+}
+
+// resolveScheduleFeature attaches the single schedule run to one
+// fired feature-mode schedule_due event (D3): the schedule's own
+// command in pure feature context (counts stamped, PR fields
+// empty), G+F vars, scope "feature". Invalid-var drops are silent
+// here, mirroring resolveFeature's dedupe contract (one drop
+// record per bad var per poll comes from PR-context resolution;
+// the runner's unset-var skip still logs at execution time, D13).
+// mode per_pr fan-out is D4; the scheduler skips it in D3.
+func (b *snapshotBuilder) resolveScheduleFeature(ctx engine.EventContext, feature store.TrackingFeature, name string, cfg store.ScheduleConfig) engine.Event {
+	ctx = b.countsFor(feature.Name).Stamp(ctx)
+	mergedFeature, _ := config.DropInvalidVars(mergedVars(b.cfg.Vars, feature.Vars))
+	ev := engine.Event{
+		Name:    engine.EventScheduleDue,
+		Context: ctx,
+		Runs: []engine.ResolvedRun{{
+			Scope:          engine.ScopeFeature,
+			Feature:        feature.Name,
+			Command:        cfg.Command,
+			TimeoutSeconds: store.EffectiveTimeoutSeconds(store.HookConfig{Command: cfg.Command, TimeoutSeconds: cfg.TimeoutSeconds}, b.cfg),
+			Vars:           cloneVars(mergedFeature),
+			Context:        ctx,
+			Schedule:       name,
+		}},
+	}
+	return ev
+}
+
 // mergedVars merges var maps left-to-right, nearer (later) scopes
 // winning per key (D4). The merge itself lives in config.MergeVars
 // (shared with keybinding row resolution, A7); callers clone per run

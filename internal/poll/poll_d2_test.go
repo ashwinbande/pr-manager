@@ -8,11 +8,13 @@ import (
 	"pr-manager/internal/store"
 )
 
+func ptrTo(t time.Time) *time.Time { return &t }
+
 // D2: per-entry schedule state is garbage-collected each poll to
 // the schedule names in current tracking. A still-tracked schedule
 // carries over untouched; a removed schedule drops; a renamed
-// schedule's old name drops and the new name stays absent (D3
-// baselines it — D2 creates no entries); untracking a PR drops its
+// schedule's old name drops and D3 baselines the new name on the
+// same poll (slot = poll now); untracking a PR drops its
 // whole entry (existing PR GC), and deleting a feature drops its
 // whole entry incl. schedule state (C1 feature GC).
 func TestPollOnceScheduleStateGC(t *testing.T) {
@@ -84,7 +86,7 @@ func TestPollOnceScheduleStateGC(t *testing.T) {
 		assertSchedule(t, got, "daily", daily)
 	})
 
-	t.Run("renamed PR schedule: old pruned, new absent", func(t *testing.T) {
+	t.Run("renamed PR schedule: old pruned, new baselined by D3", func(t *testing.T) {
 		st, _, poller, _ := newEnv(t, openResponses(t), backend7002)
 		seedPR(t, st, map[string]store.ScheduleState{"daily": daily})
 		writeTrackingRaw(t, st, "tracking_version: 1\nfeatures:\n  - name: Feature\n    prs:\n      - url: "+backend7002+"\n        stack: 1\n        schedules:\n          daytime:\n            cron: \"0 9 * * *\"\n            timezone: UTC\n            command: \"echo daily\"\n")
@@ -94,9 +96,17 @@ func TestPollOnceScheduleStateGC(t *testing.T) {
 			t.Fatalf("poll result = %+v, want Fetched=1 success", res)
 		}
 		got := mustState(t, st).PRs[backend7002].Schedules
-		if len(got) != 0 {
-			t.Errorf("schedules after rename poll = %v, want none (old pruned, new unbaselined until D3)", got)
+		// D3 baselines the renamed schedule on this same poll:
+		// slot = poll now (2026-12-11 12:00 UTC, the harness
+		// clock), cron/tz from current tracking, no fire.
+		if len(got) != 1 {
+			t.Fatalf("schedules after rename poll = %v, want only baselined daytime", got)
 		}
+		assertSchedule(t, got, "daytime", store.ScheduleState{
+			LastFiredSlot: ptrTo(time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)),
+			Cron:          "0 9 * * *",
+			Timezone:      "UTC",
+		})
 	})
 
 	t.Run("removed feature schedule pruned, kept schedule untouched", func(t *testing.T) {

@@ -381,6 +381,13 @@ func (l *Loop) runCycle(ctx context.Context) time.Duration {
 		return delay
 	}
 
+	// Dropped schedule slots (SPEC-HOOKS-V2 section 6, D27): one
+	// actions.log summary record per schedule per poll. The poll's
+	// state write already spent those slots (this path is past the
+	// error return), so the summaries log even when shutdown then
+	// skips the runs themselves.
+	l.logScheduleDropped(result.ScheduleDropped)
+
 	if len(result.Events) > 0 {
 		if ctx.Err() != nil {
 			l.logf("shutdown requested: skipping hooks for %d event(s) (dedup already persisted by the poll)", len(result.Events))
@@ -417,6 +424,37 @@ func (l *Loop) runCycle(ctx context.Context) time.Duration {
 			result.Fetched, len(result.Events), len(result.Failures), result.ConsecutivePollFailures, delay, result.PollError)
 	}
 	return delay
+}
+
+// logScheduleDropped writes one actions.log record per dropped-
+// slot summary (SPEC-HOOKS-V2 section 6, D27): event schedule_due,
+// outcome dropped, separate expired/superseded counts, the
+// schedule's scope/feature/PR identity, and no rendered command
+// (not a run). A write failure is daemon-logged, never fatal —
+// the slots are already spent in state.yaml.
+func (l *Loop) logScheduleDropped(dropped []poll.ScheduleDropped) {
+	if len(dropped) == 0 {
+		return
+	}
+	writer := &hooks.LogWriter{Path: hooks.LogPath(l.Store.Dir), Store: l.Store, Now: l.Now}
+	for _, d := range dropped {
+		entry := hooks.LogEntry{
+			Ts:         l.now(),
+			Event:      config.ScheduleDueEvent,
+			PRURL:      d.PRURL,
+			ExitCode:   hooks.ExitCodeNotRun,
+			Via:        hooks.ViaDaemon,
+			Scope:      string(d.Scope),
+			Feature:    d.Feature,
+			Schedule:   d.Schedule,
+			Outcome:    "dropped",
+			Expired:    d.Expired,
+			Superseded: d.Superseded,
+		}
+		if err := writer.Append(entry); err != nil {
+			l.logf("schedule dropped-slot log for %q: %v", d.Schedule, err)
+		}
+	}
 }
 
 // runner returns the hooks runner for snapshot execution. Its

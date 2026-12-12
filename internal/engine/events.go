@@ -167,6 +167,13 @@ const (
 	EventStatusChanged          EventName = "status_changed"
 )
 
+// EventScheduleDue is the pseudo-event a schedule fires under
+// (SPEC-HOOKS-V2 sections 3/6, D21/D3): schedules carry their own
+// command, so this name is deliberately NOT in config.KnownEvents
+// and binds to no hook at any scope. PollOnce emits it (after all
+// PR and feature events) when a schedule's latest due slot fires.
+const EventScheduleDue EventName = "schedule_due"
+
 // EventContext carries everything hook rendering needs (SPEC section
 // 8.2 placeholders and PR_MANAGER_* environment). It is built by Detect;
 // Task 9's runner fills ConfigDir (the daemon knows the config dir,
@@ -232,6 +239,12 @@ type EventContext struct {
 	FeatureOpenCount   int      `json:"feature_open_count,omitempty"`
 	FeatureMergedCount int      `json:"feature_merged_count,omitempty"`
 	Prs                []string `json:"prs,omitempty"`
+
+	// Schedule is the owning schedule's name on schedule_due
+	// contexts (D3, SPEC-HOOKS-V2 section 6) and "" everywhere else.
+	// The {{schedule_name}} placeholder and PR_MANAGER_SCHEDULE_NAME
+	// env mirror land in D4; D3 carries the field only.
+	Schedule string `json:"schedule,omitempty"`
 }
 
 // HookScope is the scope a resolved hook run came from
@@ -262,8 +275,9 @@ const (
 // template — fixed-placeholder and {{vars.*}} rendering happen in
 // the runner at execution time from Context and Vars (A5); a
 // referenced var absent from Vars skips that run in the runner.
-// Schedule is "" until stage (d): schedule runs will carry their
-// schedule name here and ride in the same snapshot list shape.
+// Schedule carries the schedule name on schedule_due runs (D3, in
+// the same snapshot list shape as hook runs) and is ""
+// on ordinary hook runs.
 type ResolvedRun struct {
 	Scope          HookScope    `json:"scope"`
 	Feature        string       `json:"feature,omitempty"`
@@ -504,6 +518,60 @@ func Detect(in DetectInput, now time.Time) DetectResult {
 	}
 
 	return res
+}
+
+// SchedulePRContextInput carries everything a schedule_due PR
+// context needs beyond Detect's per-event payload (D3): the poll
+// builds it from this poll's fresh snapshot, the PR's derived
+// result (Detect's After for a fetched PR), and the post-detection
+// waiting clock.
+type SchedulePRContextInput struct {
+	URL          string
+	Feature      string
+	Repo         string
+	Schedule     string
+	Current      github.PR
+	Tracked      store.TrackedPR
+	Derived      Derived
+	WaitingSince *time.Time
+	Now          time.Time
+}
+
+// PRContextForSchedule builds the PR context for one schedule_due
+// event (SPEC-HOOKS-V2 section 6, D3), mirroring the base context
+// Detect's makeContext builds for PR events: same URL/title/repo/
+// reviewer-list/failing-checks/unresolved/status/stack/blocked-by/
+// head/base fields, plus the schedule name. Reviewer stays empty
+// (a schedule has no single review actor) while the full pending
+// reviewer list, approving set and current CR set ride along.
+// Feature counts/prs are NOT stamped here: the poll snapshot
+// builder stamps them at resolve time, exactly as for PR events.
+func PRContextForSchedule(in SchedulePRContextInput) EventContext {
+	curr := in.Current
+	waitingHours := 0
+	if in.WaitingSince != nil && in.Now.After(*in.WaitingSince) {
+		waitingHours = int(in.Now.Sub(*in.WaitingSince) / time.Hour)
+	}
+	return EventContext{
+		Event:                     EventScheduleDue,
+		PRURL:                     firstNonEmpty(in.URL, curr.URL),
+		Number:                    curr.Number,
+		Title:                     curr.Title,
+		Repo:                      in.Repo,
+		Feature:                   in.Feature,
+		Reviewers:                 pendingReviewerNames(curr.ReviewRequests),
+		FailingChecks:             append([]string{}, in.Derived.FailingChecks...),
+		UnresolvedCount:           curr.UnresolvedThreadCount,
+		WaitingHours:              waitingHours,
+		Status:                    in.Derived.Status,
+		StackPosition:             in.Tracked.Stack,
+		BlockedBy:                 in.Derived.BlockedBy,
+		HeadRefOid:                curr.HeadRefOid,
+		BaseRefOid:                curr.BaseRefOid,
+		ApprovingReviewers:        approvingReviewers(curr),
+		ChangesRequestedReviewers: CurrentCRReviewers(curr),
+		Schedule:                  in.Schedule,
+	}
 }
 
 // eventDimension is one D17 event's poll computation: whether its

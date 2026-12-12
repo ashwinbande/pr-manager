@@ -21,8 +21,8 @@ func TestStateSchedulesRoundTrip(t *testing.T) {
 		PRs: map[string]StatePR{
 			prURL: {
 				Schedules: map[string]ScheduleState{
-					"daily": {LastFiredSlot: &fired, Cron: "0 9 * * *", Timezone: "UTC"},
-					"never": {Cron: "0 10 * * *"},
+					"daily":  {LastFiredSlot: &fired, Cron: "0 9 * * *", Timezone: "UTC"},
+					"never":  {Cron: "0 10 * * *"},
 					"offset": {LastFiredSlot: &offsetSlot, Cron: "0 9 * * *", Timezone: "Asia/Kolkata"},
 				},
 			},

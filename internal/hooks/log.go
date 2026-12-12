@@ -63,6 +63,13 @@ type LogEntry struct {
 	Outcome string `json:"outcome,omitempty"`
 	Var     string `json:"var,omitempty"`
 	Command string `json:"command,omitempty"`
+	// Expired/Superseded carry the SPEC-HOOKS-V2 section 6 / D27
+	// dropped-slot summary record (one per schedule per poll,
+	// outcome "dropped"): slots dropped by the expiry filter and
+	// older remaining due slots superseded by the latest. Not a
+	// run — no rendered command. Zero on every executed record.
+	Expired    int `json:"expired,omitempty"`
+	Superseded int `json:"superseded,omitempty"`
 }
 
 // LogWriter appends LogEntries to one actions.log file under its
