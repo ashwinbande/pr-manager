@@ -13,7 +13,14 @@ import UserNotifications
 
 let env = ProcessInfo.processInfo.environment
 let title = env["PR_MANAGER_NOTIFY_TITLE"] ?? "pr-manager"
-let body = env["PR_MANAGER_NOTIFY_BODY"] ?? ""
+// No env body = launched by macOS (notification response, Finder
+// open), not sent by the daemon. Exit 0, post nothing: posting
+// here re-notifies on every click and loops. The daemon never
+// sends an empty body (Go-side guard skips it), so real sends
+// always carry a non-empty body.
+guard let body = env["PR_MANAGER_NOTIFY_BODY"],
+    !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+else { exit(0) }
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
