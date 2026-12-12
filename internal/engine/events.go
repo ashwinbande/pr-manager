@@ -217,6 +217,19 @@ type EventContext struct {
 	// placeholders; carried for Task 9 completeness/logging.
 	ApprovingReviewers        []string `json:"approving_reviewers,omitempty"`
 	ChangesRequestedReviewers []string `json:"changes_requested_reviewers,omitempty"`
+
+	// Feature aggregate fields (C2, SPEC-HOOKS-V2 sections 3/5.3):
+	// populated only on feature events by DetectFeatures, zero on
+	// PR events. FeaturePRCount counts every tracked PR in the
+	// feature, FeatureOpenCount is universe B (open incl. drafts),
+	// FeatureMergedCount counts snapshots state==MERGED, and Prs
+	// lists universe-A URLs in tracking order ({{prs}} in stage
+	// (c)/C3 rendering). omitempty keeps PR-event context JSON
+	// unchanged when the counts are zero.
+	FeaturePRCount     int      `json:"feature_pr_count,omitempty"`
+	FeatureOpenCount   int      `json:"feature_open_count,omitempty"`
+	FeatureMergedCount int      `json:"feature_merged_count,omitempty"`
+	Prs                []string `json:"prs,omitempty"`
 }
 
 // HookScope is the scope a resolved hook run came from

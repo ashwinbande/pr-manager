@@ -67,7 +67,9 @@ func TestPollD17NewlyTrackedApprovedGreenSeedsSilently(t *testing.T) {
 	// dimension exits and its fired value resets to "".
 	*now = now.Add(time.Hour)
 	res = mustPoll(t, &poller)
-	wantPollEvents(t, res, "ci_failed", "status_changed")
+	// C2: the pending->failed flip also fires any_ci_failed after
+	// the PR events.
+	wantPollEvents(t, res, "ci_failed", "status_changed", "any_ci_failed")
 	entry, _ = snapshotOf(t, st, backend7002)
 	if ev := entry.EventValues["ready_to_merge"]; ev != (store.EventValue{}) {
 		t.Errorf("poll3 ready_to_merge = %+v, want silent-reset zero after leaving ready", ev)
@@ -98,10 +100,14 @@ func TestPollD17LegacyStateSeedsSilentlyOnUpgrade(t *testing.T) {
 	wantPollEvents(t, res, "pr_added")
 
 	// Rewrite the entry as a legacy v1 state: only Fired strings,
-	// no EventValues. B2 must ignore the strings entirely.
+	// no EventValues. B2 must ignore the strings entirely. A true
+	// legacy state also has no Features key, so clear it too: C2
+	// aggregates then seed silently on the upgrade poll exactly
+	// like the PR dimensions.
 	state := mustState(t, st)
 	entry := state.PRs[backend7002]
 	entry.EventValues = nil
+	state.Features = nil
 	entry.Fired = map[string]string{
 		"review_approved": "alice:2026-12-11T09:00:00Z",
 		"ci_passed":       "head7002:2026-12-11T09:30:00Z",

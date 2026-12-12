@@ -32,11 +32,15 @@ import (
 // the runner at execution time; the snapshot carries the raw
 // template, the resolved vars nodes, and the per-run context.
 //
-// A4 scope: PR events only (feature events are stage (c), schedules
-// stage (d)). The ResolvedRun shape already carries Scope, Feature,
-// and Schedule fields, so stage (c)/(d) runs — global+feature runs
-// for a feature event, schedule runs from PollOnce's scheduler —
-// extend this same list without a new mechanism.
+// A4 scope: PR events only (schedules are stage (d)). Feature
+// events (stage (c), C2) ride the same list via resolveFeature
+// below: an interim global+feature resolution with G+F vars and
+// the pure feature context DetectFeatures built. C3 owns the full
+// feature-event wiring (per_pr rejection at validate/add-hook,
+// count/prs placeholders); the per_pr skip recorded there is
+// interim. The ResolvedRun shape already carries Scope, Feature,
+// and Schedule fields, so stage (d) schedule runs from PollOnce's
+// scheduler extend this same list without a new mechanism.
 
 // snapshotBuilder carries the per-poll dedup state for
 // mode: feature runs across all PRs/features of one poll.
@@ -198,6 +202,66 @@ func (b *snapshotBuilder) resolve(ev engine.Event, feature store.TrackingFeature
 			continue
 		}
 		appendRun(engine.ScopePR, hook, ev.Context, mergedPR)
+	}
+	ev.Runs = runs
+	return ev
+}
+
+// resolveFeature attaches the interim snapshot run list to one
+// feature event (C2): global and feature scopes only (never a PR
+// scope — the event has no PR), G+F vars (D4 feature context), and
+// the feature context DetectFeatures built (empty PRURL, counts,
+// universe-A Prs). Global hooks carrying a mode and feature hooks
+// with an invalid mode or mode: per_pr are skipped with one
+// recorded SkippedUnit per poll (C3 replaces the interim per_pr
+// handling with the full bindable-matrix wiring). Runs is always
+// non-nil, so the runner's no-hooks record applies when no hook
+// is bound, exactly as for PR events.
+func (b *snapshotBuilder) resolveFeature(ev engine.Event, feature store.TrackingFeature) engine.Event {
+	eventName := string(ev.Name)
+	mergedFeature := b.mergedChecked(feature.Name, "", b.cfg.Vars, feature.Vars)
+	runs := []engine.ResolvedRun{}
+	appendRun := func(scope engine.HookScope, hook store.HookConfig) {
+		runs = append(runs, engine.ResolvedRun{
+			Scope:          scope,
+			Feature:        feature.Name,
+			Command:        hook.Command,
+			TimeoutSeconds: store.EffectiveTimeoutSeconds(hook, b.cfg),
+			Vars:           cloneVars(mergedFeature),
+			Context:        ev.Context,
+		})
+	}
+	for ordinal, hook := range b.cfg.Hooks[eventName] {
+		if hook.Mode != "" {
+			b.addSkip(store.SkippedUnit{
+				Feature: feature.Name,
+				Block:   "hooks",
+				Item:    eventName,
+				Reason:  fmt.Sprintf("global hook with mode %q at ordinal %d: mode is only valid on feature hooks; hook skipped", hook.Mode, ordinal),
+			})
+			continue
+		}
+		appendRun(engine.ScopeGlobal, hook)
+	}
+	for ordinal, hook := range feature.Hooks[eventName] {
+		switch hook.Mode {
+		case "", "feature":
+			appendRun(engine.ScopeFeature, hook)
+		case "per_pr":
+			b.addSkip(store.SkippedUnit{
+				Feature: feature.Name,
+				Block:   "hooks",
+				Item:    eventName,
+				Reason:  fmt.Sprintf("feature hook with mode %q at ordinal %d on a feature event: per_pr is not valid on feature-event hooks; hook skipped", hook.Mode, ordinal),
+			})
+		default:
+			b.addSkip(store.SkippedUnit{
+				Feature: feature.Name,
+				Block:   "hooks",
+				Item:    eventName,
+				Reason:  fmt.Sprintf("invalid hook mode %q at ordinal %d: hook skipped", hook.Mode, ordinal),
+			})
+		}
 	}
 	ev.Runs = runs
 	return ev

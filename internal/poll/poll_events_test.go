@@ -147,7 +147,9 @@ func TestPollReminderLifecycleAndApprovalPersisted(t *testing.T) {
 	// B5: alice's request disappears with her approval; her
 	// submittedAt (15:00) predates the prior poll (15:30), so
 	// reviewer_removed is not suppressed.
-	wantPollEvents(t, res, "ci_passed", "review_approved", "reviewer_removed", "ready_to_merge", "status_changed")
+	// C2: the single green+approved+ready PR also flips the three
+	// feature aggregates, appended after the PR events.
+	wantPollEvents(t, res, "ci_passed", "review_approved", "reviewer_removed", "ready_to_merge", "status_changed", "all_ci_passed", "all_approved", "all_ready_to_merge")
 	entry, _ = snapshotOf(t, st, backend7002)
 	if entry.WaitingSince != nil || entry.LastRemindedAt != nil {
 		t.Fatalf("poll5 clock = %v/%v, want cleared on approval", entry.WaitingSince, entry.LastRemindedAt)
@@ -314,7 +316,7 @@ func TestPollTeamAskedResetUsesFlagTimestamp(t *testing.T) {
 	// whose value is the flag timestamp.
 	*now = now.Add(time.Hour)
 	res = mustPoll(t, &poller)
-	wantPollEvents(t, res, "team_asked")
+	wantPollEvents(t, res, "team_asked", "all_team_asked")
 	if got := res.Events[0].DedupKey; got != "2026-12-11T12:30:00Z" {
 		t.Fatalf("team_asked key = %q, want flag timestamp", got)
 	}

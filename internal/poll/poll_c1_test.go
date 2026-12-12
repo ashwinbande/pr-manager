@@ -7,12 +7,15 @@ import (
 	"pr-manager/internal/store"
 )
 
-// C1: feature aggregate state is carried through a poll (fetch and
-// detection included) unchanged for features still in tracking, and
-// garbage-collected each poll to current tracking names: removed
-// features are pruned, a renamed feature's old name is pruned and its
-// new name stays absent (C2 seeds), and archived features — still in
-// tracking — are kept.
+// C1: feature aggregate state is garbage-collected each poll to
+// current tracking names: removed features are pruned, a renamed
+// feature's old name is pruned and its new name is seeded by C2
+// detection, and archived features — still in tracking — are kept
+// with their bools untouched (C2 skips archived detection). For a
+// kept, non-archived feature the poll now also runs C2 detection:
+// the seeded bools below are overwritten with the current values
+// (all false for a pending-CI open PR) and the remaining seven
+// section 5.3 bools are stored.
 func TestPollOnceFeatureStateCarryAndGC(t *testing.T) {
 	aggregates := map[string]bool{
 		"all_ci_passed":     true,
@@ -49,7 +52,13 @@ func TestPollOnceFeatureStateCarryAndGC(t *testing.T) {
 		}
 	}
 
-	t.Run("kept feature survives fetch and detection unchanged", func(t *testing.T) {
+	allFalse := map[string]bool{
+		"all_ci_passed": false, "all_approved": false, "all_ready_to_merge": false,
+		"all_self_reviewed": false, "all_team_asked": false, "feature_completed": false,
+		"any_ci_failed": false, "any_changes_requested": false, "any_conflict": false,
+	}
+
+	t.Run("kept feature bools updated by C2 detection", func(t *testing.T) {
 		responses := writeScenario(t,
 			chunkPayload([]prSpec{{repo: backendRepo, number: 7002, title: "v1", state: "OPEN"}}),
 		)
@@ -62,12 +71,13 @@ func TestPollOnceFeatureStateCarryAndGC(t *testing.T) {
 		if !res.OK() || res.Fetched != 1 {
 			t.Fatalf("poll result = %+v, want Fetched=1 success", res)
 		}
-		// Detection ran (PR entry written); feature state must be
-		// preserved through next-state building, byte-for-byte values.
+		// Detection ran (PR entry written); C2 overwrites the
+		// seeded bools with current values (all false here: the
+		// fetched PR has pending CI) and stores the other seven.
 		if _, ok := mustState(t, st).PRs[backend7002]; !ok {
 			t.Fatalf("state missing fetched PR %s", backend7002)
 		}
-		assertAggregates(t, st, "Feature", aggregates)
+		assertAggregates(t, st, "Feature", allFalse)
 	})
 
 	t.Run("removed feature pruned next poll", func(t *testing.T) {
@@ -86,10 +96,12 @@ func TestPollOnceFeatureStateCarryAndGC(t *testing.T) {
 		if _, ok := mustState(t, st).Features["Gone"]; ok {
 			t.Errorf("removed feature state kept: %v", mustState(t, st).Features)
 		}
-		assertAggregates(t, st, "Feature", aggregates)
+		// Feature tracks no PRs this poll: empty universes seed
+		// all-false bools (C2), overwriting the seeded pair.
+		assertAggregates(t, st, "Feature", allFalse)
 	})
 
-	t.Run("renamed feature: old pruned, new absent for C2 to seed", func(t *testing.T) {
+	t.Run("renamed feature: old pruned, new seeded by C2", func(t *testing.T) {
 		responses := writeScenario(t,
 			chunkPayload([]prSpec{{repo: backendRepo, number: 7002, title: "v1", state: "OPEN"}}),
 		)
@@ -107,11 +119,11 @@ func TestPollOnceFeatureStateCarryAndGC(t *testing.T) {
 		if _, ok := got["Feature"]; ok {
 			t.Errorf("renamed feature's old name kept: %v", got)
 		}
-		if _, ok := got["Renamed"]; ok {
-			t.Errorf("renamed feature seeded by C1 poll: %v, want absent (C2 seeds)", got)
-		}
-		if len(got) != 0 {
-			t.Errorf("features after rename poll = %v, want empty", got)
+		// The new name seeds silently from the fetched pending PR:
+		// all nine bools present and false, nothing fired.
+		assertAggregates(t, st, "Renamed", allFalse)
+		if len(got) != 1 {
+			t.Errorf("features after rename poll = %v, want only Renamed", got)
 		}
 	})
 

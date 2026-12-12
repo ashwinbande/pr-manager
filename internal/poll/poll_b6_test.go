@@ -46,10 +46,12 @@ func TestPollB6MarkViaCoreFiresNextPollOnly(t *testing.T) {
 		t.Fatalf("MarkSelfReviewed = %+v err=%v, want stamped %v", marked, err, *now)
 	}
 
-	// Poll 2 (13:00): self_reviewed fires with the flag timestamp.
+	// Poll 2 (13:00): self_reviewed fires with the flag timestamp,
+	// and the single-PR feature's all_self_reviewed flips with it
+	// (C2, after the PR events).
 	*now = now.Add(30 * time.Minute)
 	res = mustPoll(t, &poller)
-	wantPollEvents(t, res, "self_reviewed")
+	wantPollEvents(t, res, "self_reviewed", "all_self_reviewed")
 	if got := res.Events[0].DedupKey; got != "2026-12-11T12:30:00Z" {
 		t.Fatalf("poll2 self_reviewed key = %q, want 2026-12-11T12:30:00Z", got)
 	}

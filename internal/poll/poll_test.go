@@ -393,10 +393,12 @@ func TestOpenToMergedStoredOnceAndNotRefetched(t *testing.T) {
 		t.Fatalf("poll2 transitions = %+v, want non-baseline OPEN->MERGED", res.Transitions)
 	}
 	// Title also changed v1 -> "v1 merged", so title_changed fires
-	// after pr_merged in poll order (B4), and B6 status_changed
-	// (ci_pending -> merged) fires last for this PR.
-	if len(res.Events) != 4 || res.Events[0].Name != "pr_merged" || res.Events[1].Name != "review_approved" || res.Events[2].Name != "title_changed" || res.Events[3].Name != "status_changed" {
-		t.Fatalf("poll2 events = %+v, want [pr_merged review_approved title_changed status_changed] in poll order", res.Events)
+	// after pr_merged in poll order (B4), B6 status_changed
+	// (ci_pending -> merged) fires last for this PR, and C2's
+	// feature_completed (the only tracked PR is now MERGED) fires
+	// after all PR events.
+	if len(res.Events) != 5 || res.Events[0].Name != "pr_merged" || res.Events[1].Name != "review_approved" || res.Events[2].Name != "title_changed" || res.Events[3].Name != "status_changed" || res.Events[4].Name != "feature_completed" {
+		t.Fatalf("poll2 events = %+v, want [pr_merged review_approved title_changed status_changed feature_completed] in poll order", res.Events)
 	}
 	entry, snap := snapshotOf(t, st, backend7002)
 	if snap.State != "MERGED" {
@@ -728,14 +730,16 @@ func TestCRReviewersAddPersistRemoveAcrossPolls(t *testing.T) {
 		t.Errorf("poll3 cr_reviewers = %v, want empty after reviewer's APPROVED", entry.CRReviewers)
 	}
 	// B6: the changes_requested -> ci_pending flip (checks still
-	// pending) also fires status_changed, last, with the honest
-	// stored from-status.
-	if len(res.Events) != 2 || res.Events[0].Name != "review_approved" ||
+	// pending) also fires status_changed, last among the PR events,
+	// with the honest stored from-status. C2: approval of the
+	// single open PR also flips all_approved after the PR events.
+	if len(res.Events) != 3 || res.Events[0].Name != "review_approved" ||
 		res.Events[0].Context.Reviewer != "alice" ||
 		res.Events[1].Name != "status_changed" ||
 		res.Events[1].Context.FromStatus != "changes_requested" ||
-		res.Events[1].Context.ToStatus != "ci_pending" {
-		t.Errorf("poll3 events = %+v, want [review_approved status_changed changes_requested->ci_pending] by alice", res.Events)
+		res.Events[1].Context.ToStatus != "ci_pending" ||
+		res.Events[2].Name != "all_approved" {
+		t.Errorf("poll3 events = %+v, want [review_approved status_changed changes_requested->ci_pending all_approved] by alice", res.Events)
 	}
 	assertClockCleared("poll3")
 	if got, _ := snapshotOf(t, st, backend7004); got.EventValues["review_approved"] != (store.EventValue{Observed: "alice:2026-12-11T11:00:00Z", Fired: "alice:2026-12-11T11:00:00Z"}) {

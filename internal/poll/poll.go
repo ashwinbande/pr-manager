@@ -274,11 +274,11 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 		entry.Fired = nil // legacy v1 dedup map: drop on carry-over (B2 LOW-1)
 		next.PRs[u] = entry
 	}
-	// Feature aggregate state carries over untouched (deep copy, so
-	// the GC below and C2 writes never alias the prior map); the GC
-	// after the fetch loop prunes it to current tracking names. The
-	// detection pass below writes back only PR entries, so this map
-	// survives next-state building unchanged.
+	// Feature aggregate state carries over as a deep copy (so the
+	// GC below and the C2 aggregate pass never alias the prior
+	// map); the GC after the fetch loop prunes it to current
+	// tracking names, and the aggregate pass after PR detection
+	// writes back only unsuppressed features' new bools.
 	for name, feature := range prior.Features {
 		if feature.Aggregates != nil {
 			aggregates := make(map[string]bool, len(feature.Aggregates))
@@ -381,7 +381,7 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 	// tracking, so their state is retained (and goes stale while
 	// archived, D19; C4 owns unarchive reseeding). A rename (hand-edit
 	// of name in tracking.yaml) orphans the old name here; the new
-	// name stays absent until C2 seeds it. Accepted limitation:
+	// name seeds on that same poll (C2). Accepted limitation:
 	// delete+recreate with the same name within one poll interval
 	// keeps the old state — GC runs only at poll, and the daemon is
 	// the sole state writer (the CLI cannot GC).
@@ -406,6 +406,12 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 	// unbindable hook event keys at every scope become skip records
 	// even when no detected event would ever match them.
 	snapshot.scanBindable(cfg, tracking)
+	// Derived per fetched PR, captured for the feature-aggregate
+	// pass below (C2): Detect's After derivation is the poll's
+	// per-PR derived status/CI/ready/CR input, and unfetched PRs
+	// contribute the zero Derived (they are universe-excluded or
+	// suppress their feature, never silently counted).
+	derivedByURL := map[string]engine.Derived{}
 	for _, feature := range tracking.Features {
 		for _, tracked := range feature.PRs {
 			info, fetched := fetchedThisPoll[tracked.URL]
@@ -457,9 +463,66 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 			entry.CRReviewers = detected.CRReviewers
 			entry.StackBlockedBy = detected.StackBlockedBy
 			next.PRs[tracked.URL] = entry
+			derivedByURL[tracked.URL] = detected.After
 			for _, ev := range detected.Events {
 				result.Events = append(result.Events, snapshot.resolve(ev, feature, tracked))
 			}
+		}
+	}
+
+	// Feature aggregate detection (SPEC-HOOKS-V2 section 5.3, C2):
+	// after the PR detection loop, before the single state write.
+	// Per feature, inputs come from the next-state snapshots (fresh
+	// for PRs fetched this poll, retained otherwise) plus the prior
+	// snapshots and this poll's fetch set (fetchedThisPoll, built in
+	// the fetch loop above) for the suppression rule. Fired feature
+	// events append after ALL PR events. A suppressed feature
+	// (partial fetch of a non-terminal PR, or archived per D19
+	// interim — C4 owns the archived fetch-stop) leaves its stored
+	// bools untouched and creates no state entry when none exists;
+	// an unsuppressed feature's new bools are persisted into
+	// next.Features in this same write, so a fired event is spent
+	// before the daemon runs hooks for it.
+	for _, feature := range tracking.Features {
+		inputs := make([]engine.FeaturePRInput, 0, len(feature.PRs))
+		for _, tracked := range feature.PRs {
+			var currentSnap, priorSnap *github.PR
+			if entry, ok := next.PRs[tracked.URL]; ok {
+				if pr, decodable := SnapshotPR(entry.Snapshot); decodable {
+					copied := pr
+					currentSnap = &copied
+				}
+			}
+			if entry, ok := prior.PRs[tracked.URL]; ok {
+				if pr, decodable := SnapshotPR(entry.Snapshot); decodable {
+					copied := pr
+					priorSnap = &copied
+				}
+			}
+			_, fetched := fetchedThisPoll[tracked.URL]
+			inputs = append(inputs, engine.FeaturePRInput{
+				URL:             tracked.URL,
+				Tracked:         tracked,
+				Snapshot:        currentSnap,
+				PriorSnapshot:   priorSnap,
+				Derived:         derivedByURL[tracked.URL],
+				FetchedThisPoll: fetched,
+			})
+		}
+		detection := engine.DetectFeatures(engine.FeatureInput{
+			Name:            feature.Name,
+			Archived:        feature.Archived,
+			PRs:             inputs,
+			PriorAggregates: next.Features[feature.Name].Aggregates,
+		})
+		if detection.Suppressed {
+			continue
+		}
+		stateFeature := next.Features[feature.Name]
+		stateFeature.Aggregates = detection.Aggregates
+		next.Features[feature.Name] = stateFeature
+		for _, ev := range detection.Events {
+			result.Events = append(result.Events, snapshot.resolveFeature(ev, feature))
 		}
 	}
 	// A6 semantic-validation skips from snapshot resolution (dropped
