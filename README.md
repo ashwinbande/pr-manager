@@ -175,7 +175,7 @@ CLI — `pr|feature add-hook|remove-hook|list-hooks`,
 
 Schedules (stage d): a feature or PR may carry named cron `schedules:`
 in `tracking.yaml` (five-field cron, optional `timezone:`/`expiry:`).
-Manage them with `pr|feature add-schedule|remove-schedule|list-schedules`
+Manage them with `pr|feature add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules`
 (existing name = exit 2; `list-schedules` shows next-due + last fired
 slot), render one with `pr-manager hooks test schedule <name> --pr <PRREF>`
 (or `--feature <name>`), and see the soonest upcoming slot as
@@ -183,11 +183,52 @@ slot), render one with `pr-manager hooks test schedule <name> --pr <PRREF>`
 schedule per poll (latest due; older are dropped as `superseded`,
 slots older than `expiry:` as `expired` — see SPEC §8.7).
 
+Actions - `command` and `notify`: every hook list item and every
+schedule action is exactly one kind. `command:` is a shell command
+(existing behaviour: `sh -c`, `timeout_seconds:` allowed). `notify:` is
+a built-in OS notification - `notify: {title: ..., body: ...}` (`body`
+required, `title` defaults to `pr-manager`; placeholders plain-render
+raw - quotes and `$` are literal text, no shell escaping). Platforms:
+macOS via `osascript`, Linux via `notify-send` if present (missing tool
+= logged error record, siblings still run; other platforms
+unsupported). **No `timeout_seconds:` on notify** - not in YAML, not via
+CLI `--timeout`, and `hook_defaults` never applies (an internal 10s
+safety cap only). Banner-vs-alert persistence is the OS's call (macOS
+System Settings per app); the tool cannot force a sticky notification.
+
+```yaml
+hooks:
+  review_approved:
+    - notify: {body: "#{{pr_number}} approved {{vars.abc}}"}
+    - command: "echo ok"
+schedules:  # on a feature/PR entry in tracking.yaml
+  daily_nudge:
+    cron: "0 9 * * 1-5"
+    actions:
+      - notify: {body: "Waiting: {{pr_url}}"}
+      - command: "echo due"
+        timeout_seconds: 30
+```
+
+Manage actions from the CLI with the same XOR flag matrix everywhere:
+`pr|feature add-hook|add-schedule|add-schedule-action` take
+`--command <shell>` XOR `--notify-body <text> [--notify-title <title>]`
+(`--timeout` lands on command actions only). Add/remove extra schedule
+actions with `pr|feature add-schedule-action|remove-schedule-action`
+(`--index` required when a schedule has more than one action; the last
+action cannot be removed that way - remove the schedule instead).
+
+**Breaking schedule shape change (pre-release, no migration):**
+schedules no longer carry top-level `command:`/`timeout_seconds:` -
+they moved into `actions:` items. An old-shape schedule fails
+`config validate` (unknown keys) and is dropped at poll; remove and
+re-add the schedule (or hand-edit it to `actions:`) to migrate.
+
 ## CLI cheat-sheet
 
 `pr-manager --help`, plus `--help` on every subcommand, is the full surface:
-`config init|validate|path|set-var|unset-var|list-vars`, `doctor`, `feature create|list|show|archive|unarchive|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|remove-schedule|list-schedules`,
-`pr list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|remove-schedule|list-schedules|open|diff|re-request|approve|comment|comments|reply|merge`,
+`config init|validate|path|set-var|unset-var|list-vars`, `doctor`, `feature create|list|show|archive|unarchive|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules`,
+`pr list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules|open|diff|re-request|approve|comment|comments|reply|merge`,
 `hooks list|test|log`, `daemon run|install|uninstall|restart|status`,
 `completion bash|zsh|fish`, `commands`, `skills list|search|read|add`,
 `agent setup`.
@@ -246,7 +287,7 @@ Safety rules (in the snippet and the pr-manager skill): never run the
 github-write commands (`pr approve`, `pr comment`, `pr merge`,
 `pr re-request`) or `hooks test --execute` unless the owner explicitly asked
 for that specific action on that specific PR in the current conversation,
-and never run `add-hook`/`add-schedule`/`set-var`/`unset-var`/`--var` (they plant daemon-executed commands /
+and never run `add-hook`/`add-schedule`/`add-schedule-action` (including `--notify-*` forms - notify-only adds are NOT exempt from the owner-confirmation rule) / `set-var`/`unset-var`/`--var` (they plant daemon-executed actions /
 change hook inputs) without an explicit owner ask for that action;
 `--yes`/`--override-stack` only on explicit owner confirmation; explore/read
 freely, ask before outside changes. Errors carry a `hint` naming the next

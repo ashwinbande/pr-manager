@@ -7,6 +7,8 @@
 > **v2 amendment (2026-12-12, stages a–d):** SPEC-HOOKS-V2 is promoted into this file as v2.0. Stage (a): per-entry `vars:`/`hooks:` at global/feature/PR scope, poll-time snapshot, unset-var skip (D13). Stage (b): D17 two-value dedup + seed-silently first observation (D15) for all events, 27 D17 PR dimensions (28 PR events including `reminder_due`, which is excluded from D17), `Check.startedAt` + reviewer identity/tie-breaks, terminal-poll dimension events (D25). Stage (c): nine feature aggregate events (§7.2, §5.3 of the design record), archived features stop fetching and unarchive reseeds (D19). Stage (d): schedules in `PollOnce` — latest due slot only, `expiry:` drop, older slots `superseded`, robfig/cron v3 pinned behaviour (§8.7) — plus schedule CLI, `hooks test schedule`, and `daemon status.next_schedule`. Schema stays v1 additive (no version bump); `SPEC-HOOKS-V2.md` remains the historical design record and this file is normative.
 >
 
+> **Actions amendment (2026-12-12, SPEC-ACTIONS T1-T6):** hook and schedule list items are actions of exactly one kind - `command` (shell, via `sh -c`) or `notify` (built-in OS notification: macOS `osascript`, Linux `notify-send`) - promoted into §8.1-§8.7 below. Schedules carry `actions:` (breaking pre-release shape change: schedule-level `command:`/`timeout_seconds:` removed, §8.7). `notify` has no user timeout (§8.3). Strict global decode **errors** on duplicate keys (§8.6; SPEC-ACTIONS §5 corrected). Schema/log `schema_version` stays 1 (additive `omitempty` fields). On-device macOS notification check is owner-pending (SPEC-ACTIONS header).
+
 - **Version:** 2.0 (2026-12-12; v2.0 promotes SPEC-HOOKS-V2 stages a–d, see amendment above; v1.2 (2026-12-11; v1.1 incorporated external review #1 — hook quoting, launchd PATH, GraphQL union/pagination, status/reminder/dedup/file-safety; v1.2 incorporates review #2 — vacuous-truth CR bypass, baseRefOid/StatusContext schema fixes, quote-state validation, CI-none event, log lock, key casing, SIGUSR1 async criterion))
 - **Status:** Owner-confirmed intent. Pending external review for suggestions before build.
 - **Working name:** `pr-manager` (rename freely; spec uses it throughout)
@@ -19,7 +21,7 @@
 Replace a browser tab-group used as a PR to-do list (~55 open PRs across 6 repos) and unreliable phone notifications with one local tool that:
 
 1. Tracks owner-filed PRs in a collapsible **Feature > Repo > PR** tree, with per-PR status and CI state.
-2. Watches tracked PRs in the background (daemon) and, on state transitions or reminder timeouts, **executes shell commands the owner configured** — macOS notifications, Orca/Slack pings, anything. The tool ships no built-in external posting.
+2. Watches tracked PRs in the background (daemon) and, on state transitions or reminder timeouts, **executes owner-configured actions** - shell commands (`sh -c`) or built-in OS notifications (`notify:`), plus anything the owner scripts (Orca/Slack pings via `command:`). The tool ships no built-in external posting beyond the `notify` OS-notification kind.
 3. Supports the owner's flow end-to-end: raise PR → self-review → ask team → iterate to approval → wait for stacked base PRs → merge. GitHub cannot know "self-reviewed" or "team asked"; those are manual flags.
 4. Is **CLI-first**: every TUI operation exists as a CLI command with `--json` output and stable exit codes, so agents, scripts, and Orca can drive it with no terminal interaction.
 
@@ -37,7 +39,7 @@ Replace a browser tab-group used as a PR to-do list (~55 open PRs across 6 repos
 - Checkout of PR branches (uses existing clones manually outside the tool). Candidate for v2.
 - Team-shared state, sync, accounts, or any network service operated by this tool.
 - Diff editing, line comments, or a full PR client. Viewing diffs is read-only; commenting is PR-level text.
-- Built-in Slack/Orca/email notifications. Those exist only if the owner writes them as hook commands.
+- Built-in Slack/Orca/email notifications. Those exist only via owner-written `command` actions. The one built-in posting exception is the `notify` OS-notification kind (§8.1/§8.3).
 
 ---
 
@@ -51,7 +53,7 @@ Replace a browser tab-group used as a PR to-do list (~55 open PRs across 6 repos
 | **Stack order** | Manual ordering of PRs *within one feature + repo*. Stored as an integer position per PR entry. Lower position = closer to base. A PR is *stack-blocked* while any lower-position PR in the same feature+repo is **open** (draft counts as open; merged does not block; **closed-unmerged does not block** — an abandoned PR must not wedge the stack above it, though it keeps its position until untracked). |
 | **Manual flags** | `self_reviewed_at`, `team_asked_at`, `snoozed_until` — set by owner via TUI/CLI, never derived from GitHub. |
 | **Snapshot** | Last-seen GitHub state for a tracked PR, written by the daemon to `state.yaml`. |
-| **Hook** | Owner-configured shell command(s) bound to an event (§8). Hooks are the *only* way events produce side effects outside the tool. |
+| **Hook** | Owner-configured action(s) bound to an event (§8): each list item is exactly one kind - `command` (shell via `sh -c`) or `notify` (built-in OS notification). Hooks/actions are the *only* way events produce side effects outside the tool. |
 | **PRREF** | How a PR is addressed on the CLI (§10.3). |
 
 ---
@@ -69,7 +71,7 @@ Replace a browser tab-group used as a PR to-do list (~55 open PRs across 6 repos
                 │       │        └──────────────────────┘    │
                 │  ┌────▼──────────────────────────────┐    │
                 │  │ github client (gh + GraphQL)    │────┼──► gh binary (owner's auth)
-                │  │ hooks runner (sh -c)            │────┼──► owner's commands (Orca, osascript, …)
+                │  │ hooks runner (sh -c / notify)            │────┼──► owner's commands (Orca, osascript, …)
                 │  │ engine (status, events, timers) │    │
                 │  └─────────────────────────────────┘    │
                 └────────────────────────────────────────────┘
@@ -77,7 +79,7 @@ Replace a browser tab-group used as a PR to-do list (~55 open PRs across 6 repos
 
 - **One Go binary**, three entry modes: TUI (BubbleTea), CLI commands, `daemon` loop. No other processes are spawned permanently; `gh` and hook commands are short-lived children.
 - **Core layer rule:** every mutating/reading operation is a core function. TUI keypresses and CLI commands are two thin adapters over it. *Parity is enforced by construction (§10.1), not by discipline.*
-- **Daemon** (`pr-manager daemon run`, installed via launchd, §6) is the only writer of `state.yaml` and the only executor of event hooks. The TUI and CLI read state; CLI/TUI writes go to `tracking.yaml` (owner data). Hook commands fired from manual CLI actions do not exist — hooks fire only on daemon-detected events (`hooks test --execute` excepted).
+- **Daemon** (`pr-manager daemon run`, installed via launchd, §6) is the only writer of `state.yaml` and the only executor of event hooks. The TUI and CLI read state; CLI/TUI writes go to `tracking.yaml` (owner data). Hook actions fired from manual CLI actions do not exist — hooks fire only on daemon-detected events (`hooks test --execute` excepted).
 - **No SQLite, no server.** §4 defines the file layout. The earlier SQLite plan was rejected by the owner in favour of human-editable YAML everywhere.
 - **Post-write freshness:** after any successful GitHub write (approve/comment/merge/re-request, §11), the writer best-effort sends `SIGUSR1` to the daemon PID recorded in `<config-dir>/daemon.pid` (§6), triggering an immediate poll+state rewrite so TUI/CLI don't show pre-write status for up to a poll interval. Signal failure is silently ignored (daemon may be absent); single-writer ownership of `state.yaml` is preserved because only the daemon ever writes it.
 
@@ -88,7 +90,7 @@ Replace a browser tab-group used as a PR to-do list (~55 open PRs across 6 repos
 | `store` | YAML load/save (atomic), locking, schema validation | — |
 | `github` | `gh` GraphQL fetch per repo, review/CI/thread parsing | `store` (types only) |
 | `engine` | Status derivation, stack computation, event detection/dedup, reminder timers | `store`, `github` |
-| `hooks` | Placeholder/env rendering, `sh -c` execution, action log | `engine` (event context) |
+| `hooks` | Placeholder/env rendering, `sh -c` command execution + direct `notify` execution, action log | `engine` (event context) |
 | `core` | All operations (feature/pr/daemon/hooks commands) as functions | `store`, `github`, `engine`, `hooks` |
 | `cli` | Flag parsing, JSON/text rendering, exit codes | `core` |
 | `tui` | BubbleTea tree, panes, modals, composer | `core` |
@@ -140,11 +142,11 @@ merge:
   delete_branch: false
 
 hook_defaults:
-  timeout_seconds: 30            # per-command timeout; per-hook override allowed
+  timeout_seconds: 30            # per-command-action timeout (command kind only, never notify); per-action override allowed
 
 vars: {}                         # NEW in v2: global vars (G), any YAML value (SPEC-HOOKS-V2 §2.1). NOT environment: (§4.1 below)
 
-hooks:                           # event -> ordered list of commands (§8). Ships empty.
+hooks:                           # event -> ordered list of actions (command | notify, §8.1). Ships empty.
   # review_approved:
   #   - command: "terminal-notifier -title \"$PR_MANAGER_PR_NUMBER approved\" -open $PR_MANAGER_PR_URL"
 
@@ -169,13 +171,16 @@ features:
     hooks:                          # v2 dynamic block; feature events here run once per feature
       all_ci_passed:
         - command: "..."            # mode defaults per_pr; mode: feature allowed (PR events)
+        - notify: {body: "All green: {{feature_pr_count}} PRs"}  # no timeout_seconds on notify
     schedules:                      # v2 dynamic block (§8.7)
       morning_digest:
         cron: "0 9 * * 1-5"
         timezone: Asia/Kolkata
         mode: feature               # feature | per_pr (feature schedules only)
         expiry: 1h                  # slot dropped if evaluated >1h late; unset/0 = no expiry
-        command: "..."
+        actions:                    # required, >=1 action; each item command XOR notify (§8.7)
+          - notify: {body: "Digest: {{feature_open_count}} open"}
+          - command: "..."
     reminder:                     # optional override block
       timeout_hours: 72
     prs:
@@ -188,7 +193,7 @@ features:
             - command: "..."
               timeout_seconds: 60
         schedules:
-          daily_nudge: {cron: "0 9 * * 1-5", command: "..."}
+          daily_nudge: {cron: "0 9 * * 1-5", actions: [{notify: {body: "Waiting: {{pr_url}}"}}]}
         self_reviewed_at: 2026-12-11T10:00:00Z   # optional
         team_asked_at: 2026-12-11T11:00:00Z      # optional
         snoozed_until: 2026-12-13T09:00:00Z      # optional
@@ -205,9 +210,11 @@ features:
 
 | Scope | `hooks:` entry keys | `schedules:` entry keys |
 |---|---|---|
-| global | `command`, `timeout_seconds` | — (no global schedules v1) |
-| feature | `command`, `timeout_seconds`, `mode` | `cron`, `timezone`, `mode`, `command`, `timeout_seconds`, `expiry` |
-| PR | `command`, `timeout_seconds` | `cron`, `timezone`, `command`, `timeout_seconds`, `expiry` |
+| global | `command` XOR `notify`, `timeout_seconds` (command only) | — (no global schedules v1) |
+| feature | global keys + `mode` | `cron`, `timezone`, `mode`, `expiry`, `actions` |
+| PR | global keys | `cron`, `timezone`, `expiry`, `actions` |
+
+Schedule action items: `command` XOR `notify`, `timeout_seconds` (command only), **no `mode:`** — schedule-level `mode:` governs fan-out for all its actions. `notify:` value is a mapping `{title?, body}` only: `body` required (non-empty after trim), `title` optional (absent/empty = `pr-manager`, stored omitted when empty). Exactly one kind per item (§8.1/§8.6 guard).
 
   `vars:` rules: key charset `[A-Za-z0-9_-]+`; normalized env name (`upper`, `-`→`_`) must be **unique within the effective set for each scope** (checked at validate + `set-var` time; `a-b` and `a_b` collide → reject). Duplicate literal keys at one level = error (below). Size cap: rendered var value ≤128 KiB, total `PR_MANAGER_VAR_*` ≤256 KiB (validate error beyond).
   Registry/completer: `TrackingField` gains a **dynamic-map kind** for `vars`, `hooks`, `schedules` — schema `AllowAnyKeys` with per-scope elem validation (§2.2 table above), not fixed fields. The completer treats them as **opaque subtrees** — never recurse, reorder, strip comments, or delete pairs inside. Only: (a) commented template lines when the whole field is absent, (b) duplicate literal key check inside `vars:`, schedule names, **and hook event keys**, (c) empty block (`vars: {}`, `hooks: {}`, `schedules: {}`) → delete key, template returns (same rule as empty `reminder:` today). Consequence stated: a duplicate key inside these blocks fails **every** tracking save until hand-fixed (same class as missing `url`). Literal commented templates (absent field): `# vars:  # optional: custom variables passed to hook actions (PR > feature > global)`, `# hooks:  # optional: per-entry shell commands per event (run after global+feature scopes)`, `# schedules:  # optional: cron jobs owned by this entry (see SPEC-HOOKS-V2 §6)`. Constructors emit Active fields only; the completer adds these Commented templates on save.
@@ -423,6 +430,7 @@ The clock is a small explicit lifecycle over `waiting_since` in `state.yaml` —
 ```yaml
 hooks:
   review_changes_requested:
+    - notify: {body: "#{{pr_number}} changes requested by {{reviewer}}"}   # title absent = "pr-manager"
     - command: "terminal-notifier -title \"$PR_MANAGER_PR_NUMBER changes requested\" -message \"$PR_MANAGER_REVIEWER requested changes on $PR_MANAGER_TITLE\" -open $PR_MANAGER_PR_URL"
     - command: "\"$PR_MANAGER_CONFIG_DIR/notify.sh\" changes-requested"   # owner's own scripts welcome
       timeout_seconds: 60
@@ -434,7 +442,8 @@ hooks:
 
 - Shipped `config.yaml` (from `pr-manager config init`) contains **all hooks commented out** except examples in comments. Default behaviour with zero hooks configured: daemon still detects events, updates state, and logs `event-detected (no hooks configured)` lines — visible in `pr-manager hooks log`, so behaviour is never mysterious.
 - **v2 scopes:** this block is the **global** scope. Global `hooks:` may bind feature events (D21, §8.6) and, per D4, a global hook may use feature/PR vars (resolved from the event context at run time). Per-entry `hooks:` live in `tracking.yaml` (§4.2 allowed-keys table; PR entries bind PR events only, `schedule_due` binds nowhere).
-- Multiple commands per event run sequentially in list order. Each is independent: failure/timeout of one is logged and the next still runs.
+- **Action kinds (registry): `command` | `notify`, exactly one per list item.** Kind-specific fields nest under the kind key; per-run fields are siblings. No generic `action:` wrapper level. Item keys: command = `command`, `timeout_seconds?`, `mode?` (feature hooks only); notify = `notify {title?, body}`, `timeout_seconds` **forbidden**, `mode?` (feature hooks only). Both/neither kind is invalid (validate §8.6 + snapshot guard).
+- Multiple actions per event run sequentially in list order. Each is independent: failure/timeout of one is logged and the next still runs.
 
 ### 8.2 Context: placeholders and environment
 
@@ -448,27 +457,30 @@ Environment variables mirror placeholders: `PR_MANAGER_EVENT`, `PR_MANAGER_PR_UR
 
 Additional v2 placeholders (additive; promoted from SPEC-HOOKS-V2 §7): `{{schedule_name}}` (empty outside schedules), `{{feature_pr_count}}` (all tracked PRs in feature), `{{feature_open_count}}` (`state == OPEN`, universe B), `{{feature_merged_count}}`, `{{prs}}` (comma-joined universe-A URLs, tracking order), `{{from_status}}`/`{{to_status}}` (`status_changed` only, else empty). Env mirrors added: `PR_MANAGER_SCHEDULE_NAME`, `PR_MANAGER_FEATURE_*_COUNT`, `PR_MANAGER_PRS`, `PR_MANAGER_FROM_STATUS`, `PR_MANAGER_TO_STATUS`, plus `PR_MANAGER_VAR_*`. `{{scope}}` has **no placeholder — env only** (`PR_MANAGER_SCOPE` = `global|feature|pr|keybinding|none`). Feature counts/`{{prs}}` are stamped unconditionally (PR-event contexts too).
 
+**Notify plain render (belongs here):** `notify` title/body are *not* shell text - no `ScanCommand`, no shell escaping, no heredoc rules. A dedicated plain scanner (never the shell quote/heredoc scanners, §8.6): scan left-to-right; `\` is a literal char (no escape semantics - a `{{` after `\` still opens a token); `{{` opens, the next `}}` closes (no close = validation error); inner text `TrimSpace`d (empty inner = error); `vars.<key>` inner must pass `IsValidVarKey` (`{{vars.}}`/`{{vars.a.b}}` = error); any other inner must be a known fixed placeholder (unknown = error). Literal text outside tokens - quotes, `$`, `$PR_MANAGER_*`, single `{`, stray `}}` - copies verbatim; quoted placeholders are allowed (they are text). `RenderPlain`/`RenderPlainPair` substitute **raw unescaped** values. Runtime parity: a hand-edited unknown fixed placeholder that passed strict decode returns the render error - **no log record, nothing executes** (`hooks test` exit 2). Unset-var/empty-body rules for notify: §8.6.
+
 **Vars rendering (D13, §8.6):** var values render from their `yaml.Node` verbatim (preserves `007`, `1.0`, dates): scalar → node string value; sequence → comma-joined rendered elements (null element → empty element, producing consecutive commas; nested maps → compact JSON element); mapping → compact JSON with keys in **file order**; null → empty. A referenced var **unset in the resolved set skips that command run** (never renders empty — `rm -rf {{vars.repo_path}}/build` with unset var must never execute; set-but-empty `""`/`null` renders empty on purpose). See §8.6 for extraction/skip logging.
 
-Unknown placeholder in a command → config validation error at load (`pr-manager config validate`, and daemon refuses to start), never a silently-broken command at fire time.
+Unknown placeholder in a command — or in notify text, via the plain grammar above — is a config validation error at load (`pr-manager config validate`, and daemon refuses to start), never a silently-broken action at fire time.
 
 ### 8.3 Execution
 
 - Via `sh -c <rendered>` with the owner's full user privileges — **by design**: hooks are owner code, and `config.yaml` is therefore trusted code (same trust class as shell rc files). Stated plainly in `config init` output and §14.
-- Working directory: config dir. `stdin`: closed. Per-command timeout from hook or `hook_defaults` (default 30s); on timeout the process group is killed, logged as `timeout`.
-- **Poll-time snapshot (v2, §8.6):** the daemon executes the immutable run snapshot `PollOnce` resolved for that poll (scope, command, timeout, resolved vars, context) **without reloading config** — a mid-poll tracking/config edit cannot change what fires for already-spent events (at-most-once). The no-hooks synthesised record is written **only when no scope had commands** for that event+PR/feature, tagged `scope: none` (§8.6).
+- Working directory: config dir. `stdin`: closed. Per-command timeout from hook or `hook_defaults` (default 30s, **command kind only** - never applies to notify, §8.6 pin); on timeout the process group is killed, logged as `timeout`.
+- **Notify kind: executed directly, no `sh -c`** (§8.6 timeout pin: snapshot `TimeoutSeconds = 0`). macOS: argv exactly `[osascript -e <const>]` with the constant script `display notification (system attribute "PR_MANAGER_NOTIFY_BODY") with title (system attribute "PR_MANAGER_NOTIFY_TITLE")`; user text travels **only** in child env `PR_MANAGER_NOTIFY_TITLE`/`PR_MANAGER_NOTIFY_BODY` (appended after scope env, never in argv/script). Linux: argv exactly `[notify-send -a pr-manager <title> <body>]` (a title/body starting with `-` may misparse in some versions - documented limitation, no `--`). Other GOOS: `notify unsupported on <GOOS>` error record (unreachable in today's unix-only binary). Missing tool: `notify: osascript not found in PATH` / `notify-send not found in PATH`, exit `-1` record, siblings still run, daemon never crashes. Real exec mirrors the command path (own process group `Setpgid`, kill group on ctx done - not `exec.CommandContext` alone). **Internal 10s safety cap** (caller child ctx honoured by the seam/`ExecNotify`) is not a user timeout: cap-kill -> `Error: notify timed out after 10s`; parent cancel -> `notify aborted: context canceled`; exit `-1` both, `timed_out` always `false` for notify, stdout/stderr tails always `""`. Non-zero notifier exit records the code with `Error` unset. Persistence (banner vs alert) is decided by the OS/System Settings - not guaranteed by code (SPEC-ACTIONS A10; on-device owner check pending).
+- **Poll-time snapshot (v2, §8.6):** the daemon executes the immutable run snapshot `PollOnce` resolved for that poll (scope, kind + payload, timeout, resolved vars, context) **without reloading config** — a mid-poll tracking/config edit cannot change what fires for already-spent events (at-most-once). The no-hooks synthesised record is written **only when no scope had actions** for that event+PR/feature, tagged `scope: none` (§8.6).
 - **No built-in confirmation for event hooks** — the owner configured them to fire unattended. Manual (keypress/CLI) actions that write to GitHub have their own safeguards (§12); hooks fired by `hooks test --execute` print the rendered command and require `--execute` (dry-run is the default).
 
 ### 8.4 `hooks test`
 
-`pr-manager hooks test <event> (--pr <PRREF> | --feature <name>) [--repo <owner/repo>] [--scope global|feature|pr|all] [--execute]` — `--pr` builds context from the PR's current snapshot (or, if never polled, an explicitly degraded context with empty GitHub fields listed in output; vars G+F+P, global+feature+pr scopes) and renders every command for the event; `--feature` is the pure feature context (no PR, PR placeholders empty, vars G+F) and is required for feature events; `--pr` and `--feature` together exit 2; `--scope` (default `all`) limits the run to one scope. Without `--execute`: prints only, runs nothing, exit 0. With `--execute`: runs them exactly as the daemon would (logged to `actions.log` with `via: hooks-test`).
+`pr-manager hooks test <event> (--pr <PRREF> | --feature <name>) [--repo <owner/repo>] [--scope global|feature|pr|all] [--execute]` — `--pr` builds context from the PR's current snapshot (or, if never polled, an explicitly degraded context with empty GitHub fields listed in output; vars G+F+P, global+feature+pr scopes) and renders every command for the event; `--feature` is the pure feature context (no PR, PR placeholders empty, vars G+F) and is required for feature events; `--pr` and `--feature` together exit 2; `--scope` (default `all`) limits the run to one scope. Without `--execute`: prints only, runs nothing, exit 0. With `--execute`: runs them exactly as the daemon would (logged to `actions.log` with `via: hooks-test`). Whole-test failure (render error other than unset-var, exit 2) fires only on a non-unset render error; `--execute` exit 2 iff any result carries `Error` (notify spawn failures included).
 
-**Schedule form (v2/D5):** `pr-manager hooks test schedule <name> (--pr <PRREF> | --feature <name>) [--repo <owner/repo>] [--execute] [--json]` — the literal first positional `schedule` is special-cased **before** the known-event gate (exit 2 otherwise; there is no `--schedule` flag form). It renders/runs that schedule's own command with `{{event}}`/`PR_MANAGER_EVENT` = `schedule_due` and `{{schedule_name}}` set; per-command JSON gains `scope` and `schedule`. `--scope` is **rejected** with the schedule form (a schedule carries its own scope). `--pr`+`--feature` together = exit 2; neither = exit 2. Missing schedule name = exit 2 listing that entry's schedule names. Feature `per_pr` schedules fan out over universe-A PRs as of evaluation (§8.7). Unset-var schedules skip+log exactly like hooks (D13) and never execute with `--execute` (warned in output). Degraded context (never-polled PR) renders with empty GitHub fields listed (§8.6).
+**Schedule form (v2/D5):** `pr-manager hooks test schedule <name> (--pr <PRREF> | --feature <name>) [--repo <owner/repo>] [--execute] [--json]` — the literal first positional `schedule` is special-cased **before** the known-event gate (exit 2 otherwise; there is no `--schedule` flag form). It renders/runs **each of that schedule's actions in list order** (kind dispatch as for hooks: command via `sh -c`, notify direct - a degraded-PR `--execute` notify sends a real notification, same consent meaning as degraded command execution today; no new refusal) with `{{event}}`/`PR_MANAGER_EVENT` = `schedule_due` and `{{schedule_name}}` set; per-action JSON gains `scope` and `schedule`. Notify JSON/text: `timeout_seconds: 0` / `timeout=0s`, text `notify: <effective rendered title> - <rendered body>` (effective title `pr-manager` when rendered title trims empty); skip lines print raw templates (`notify: <raw title or pr-manager> - <raw body> (skipped_unset_var: <var>)` / `(skipped_empty)`). Feature `per_pr` test form excludes never-polled (and non-OPEN/draft) PRs silently - never rendered degraded - contexts x actions in pinned order (tracking order, then list order). `--scope` is **rejected** with the schedule form (a schedule carries its own scope). `--pr`+`--feature` together = exit 2; neither = exit 2. Missing schedule name = exit 2 listing that entry's schedule names. Feature `per_pr` schedules fan out over universe-A PRs as of evaluation (§8.7). Unset-var schedules skip+log exactly like hooks (D13) and never execute with `--execute` (warned in output). Degraded context (never-polled PR) renders with empty GitHub fields listed (§8.6).
 
 ### 8.5 Action log
 
-Append-only JSONL, one object per command execution:
-`{ts, event, pr_url, rendered_command, exit_code, timed_out, duration_ms, stdout_tail, stderr_tail, via, scope, feature, schedule}` (v2 additions: `scope` `global|feature|pr|none|keybinding` — missing `scope` in old lines reads as `global`; `feature`; `schedule` on schedule runs) — tails capped at 4 KiB each. Two non-run records share the file: `outcome: skipped_unset_var` (D13: `{var: <first missing key>, command: <unrendered template>, scope, event, feature/pr identity}`, no rendered command) and the one-per-schedule-per-poll dropped-slots summary (§8.7, D27). `pr-manager hooks log [--pr <PRREF>] [--tail N] [--json]` reads it **by reverse-chunked scanning from EOF** (last N matching lines without loading the whole file; no `grep`-subprocess dependency). The log is the audit trail for "what did my automation do at 3am".
+Append-only JSONL, one object per action execution:
+`{ts, event, pr_url, command, rendered_command, exit_code, timed_out, duration_ms, stdout_tail, stderr_tail, via, scope, feature, schedule}` (v2 additions: `scope` `global|feature|pr|none|keybinding` — missing `scope` in old lines reads as `global`; `feature`; `schedule` on schedule runs. **Actions additions (all `omitempty`):** `kind`, `notify_title`, `notify_body`, `rendered_notify_title` — command records emit none and stay byte-identical; missing `kind` on read = `command` (`NormalizeKind`); `schema_version` stays 1) — tails capped at 4 KiB each. For notify executed records: `command` is `""` (the `command` field stays non-omitempty in `CommandResult` — notify results emit `"command":""`), `rendered_command` holds the rendered **body**, `rendered_notify_title` the **effective** title (`pr-manager` when the rendered title trims empty), raw templates in `notify_title`/`notify_body`, `timed_out` always `false`, tails always `""`. Spawn failure / missing tool / cap-kill / unsupported OS: the log entry **is** appended (exit `-1`, rendered fields set, `timed_out: false`) — the error string lives only in `CommandResult.Error`; `LogEntry` has no error field. Render error (cycle/depth/size): **no record** (existing rule). Three non-run records share the file: `outcome: skipped_unset_var` (D13: `{var: <first missing key>, command: <unrendered template>, scope, event, feature/pr identity}` for command kind; raw `notify_title`/`notify_body` for notify, rendered fields empty; no rendered command); `outcome: skipped_empty` (notify only: rendered body trims empty; `var: ""`; raw templates set; `rendered_notify_title` set only when the title rendered non-empty); and the one-per-schedule-per-poll dropped-slots summary (§8.7, D27). `hooks log` text for notify records prints `notify: <RenderedNotifyTitle> — <RenderedCommand>`; `--json` emits the new fields. Command records unchanged. `pr-manager hooks log [--pr <PRREF>] [--tail N] [--json]` reads it **by reverse-chunked scanning from EOF** (last N matching lines without loading the whole file; no `grep`-subprocess dependency). The log is the audit trail for "what did my automation do at 3am".
 - **Rotation:** when `actions.log` exceeds 10 MB at append time, it is renamed to `actions.log.1` (shifting `.1→.2→.3`, oldest deleted) and a fresh file started. `hooks log` reads the live file only (rotated files are an owner `cat` away, deliberately out of the command surface). `hooks log --pr` excludes `scope=none` feature-event records (`pr_url` empty by construction); `--scope`/`--feature` filters added in v2 (missing scope = global).
 - **Locking:** every append **and** rotation is guarded by `actions.log.lock` using the §4 pattern (`O_EXCL`, recorded PID, broken only on dead PID). This covers daemon appends and `pr-manager hooks test --execute` appends alike — a manual test run can never race a daemon rotation mid-rename.
 
@@ -505,7 +517,7 @@ in the resolved set ⇒ skip run + log (D13), never empty render.
   is rejected at validate/add-hook. (`per_pr` remains for feature hooks bound to *PR* events
   and for feature *schedules*.) PR-scope binding of feature events is rejected at `add-hook`
   (§10.2 matrix) and never runs.
-- Schedules: the schedule's own `command` is the only run (plus global feature-event hooks
+- Schedules: the schedule's own `actions:` are the only runs (plus global feature-event hooks
   do **not** apply — `schedule_due` is not bindable, D21).
 - Keybindings: PR row = PR run vars/context; feature/repo row = G+F of that row's feature, feature context (D26).
 - `pr list-vars` shows effective vars **per scope column** (G / G+F / G+F+P), not one merge.
@@ -528,13 +540,13 @@ dimension events whose conditions naturally hold (D25); OPEN-guarded events (`ne
 
 
 `PollOnce` resolves, **at poll start**, for every event it returns: the immutable ordered
-list of runs (scope, command, timeout) + merged vars. Runner executes exactly that snapshot.
+list of runs (scope, kind + payload - `Command`, or raw `NotifyTitle`/`NotifyBody` templates - timeout, vars) + merged vars. Runner executes exactly that snapshot.
 Plumbing (normative, as implemented): (a) a **tolerant decode** of
 tracking hooks/schedules/vars from the node tree with explicit units — **decode unit = one
-var key/value pair, one hook command entry (per event key), or one schedule entry (per
+var key/value pair, one hook action entry (per event key), one schedule action item (per schedule name), or one schedule entry (per
 schedule name)**. Bad cron in schedule `daily_nudge` skips only that schedule; a malformed
 `hooks:` block (wrong type) skips only that entry's hooks; sibling schedules/hooks/vars on
-the same entry decode and run normally. Cron-string validation is owned by the scheduler
+the same entry decode and run normally. **Duplicate keys:** tolerant tracking decode is **first-wins** (`MappingGet`; the completer separately rejects duplicate literal keys inside `vars:`/schedule names/hook event keys on every save); **strict global config decode errors on duplicate keys** - yaml.v3 `DecodeConfig` rejects the file and the whole config load fails (not last-wins; pinned by the T1 test in `internal/store` - this corrects SPEC-ACTIONS §5). Cron-string validation is owned by the scheduler
 (§8.7), which skips+logs bad-cron schedules per §8.6 validation — a bad cron *string* therefore
 decodes at this layer and is only rejected when the scheduler evaluates it.
 Structural errors outside these blocks (YAML parse
@@ -546,7 +558,7 @@ also surfaced by `config validate` (§8.6 bar). **One exception — silent by de
 alongside events, snapshot-built from the same decode; (c) `runCycle` executes returned runs
 **without reloading config** (delay computation may still reload interval).
 A tracking/config edit mid-poll therefore cannot change what fires for already-spent events.
-Applies to schedules too (command from poll-time tracking). Run record (`actions.log`)
+Applies to schedules too (actions from poll-time tracking). Run record (`actions.log`)
 carries `scope` (`global|feature|pr|none`), `feature`, `schedule` fields; missing `scope`
 in old lines reads as `global` (back-compat for `hooks log --scope`).
 
@@ -559,6 +571,8 @@ Worst case (review L4): scopes multiply sequential hook time in the single-threa
 loop (e.g. 60s timeouts × commands × events delays next poll/schedules). Documented
 owner-beware; no per-poll budget in v1.
 
+
+**Snapshot kind dispatch + guard:** the kind guard runs **before** any `mode:` guard - a kind-invalid item never reaches mode logic. Both/neither kind skips that run with one `SkippedUnit` (reason names the ordinal and which kind broke, ending `: skipped`): hooks `Block: "hooks"`, `Item: <event>` (global/feature set `Feature` only, PR sets `Feature`+`PRURL`, mirroring mode-guard units); schedule actions `Block: "schedules"`, `Item: <schedule name>`, `Feature` set, no `PRURL` - so a kind-invalid schedule action logs **once per poll per (feature, schedule, ordinal)** even under `per_pr` fan-out. **Timeout pin:** notify runs carry `TimeoutSeconds = 0` at every snapshot site (hooks + schedules - snapshot sites must not call `EffectiveTimeoutSeconds`/`hook_defaults` for notify) and at every `hooks test` resolution site (`HookTestRunsFor*`, `scheduleTestRun`); runner dispatch by kind happens before timeout coercion in both `runResolved` and legacy `runOne`. Schedule expansion: contexts first (`per_pr` fan-out in tracking order), then actions in list order inside each context; scope/feature/schedule/context/merged vars identical across a schedule's actions.
 
 **Vars, contexts, rendering, validation (§7, D13/D26):**
 
@@ -599,7 +613,7 @@ Secrets (D10, widened): validate warns on keys matching
 `token|password|secret|api_key|apikey|auth|session|webhook|bearer|credential|private` (substring,
 case-insensitive; false positives like `author`, `token_count` accepted — warn-only). §14 trust text (v2): **tracking.yaml is trusted-code-equivalent**
 (CLI can plant daemon-executed commands; rendered var values land in `actions.log`, daemon.log
-command dumps, `hooks test` stdout, `pr show` JSON).
+command dumps, `hooks test` stdout, `pr show` JSON). **Notify extension (§14):** notify actions plain-render var values onto the OS notification surface (title/body) - var values in notify text are likewise **not secrets** and may be visible in, and persisted by, the OS notification UI.
 
 Validation bar table (one rule per cell — fixes review H8):
 
@@ -613,11 +627,13 @@ Validation bar table (one rule per cell — fixes review H8):
 | referenced var unset at runtime (any scope) | n/a | warn (entry) / error only if var defined nowhere (global commands) | skip command + `actions.log` `skipped_unset_var` (D13) | same |
 
 
-Degraded-context guards (v2): degraded rendering exists **only in `hooks test`** — a never-polled PR renders there with empty GitHub fields explicitly listed (`empty_fields`), never fabricated values (§8.4). The poll itself never fires with a degraded env: PR schedules (and feature `per_pr` fan-out runs) whose fetched PR has **no derived result this poll** (`derivedByURL` missing — the never-polled-through-detection case) are **skip+recorded** (one `SkippedUnit`, reason "fetched PR has no derived result this poll (degraded never-polled): schedule skipped"). For a PR schedule the guard runs before evaluation, so the slot is **not spent** (`last_fired_slot` does not advance) and evaluation is reconsidered next poll; for a feature `per_pr` fan-out the shared slot has already advanced once before fan-out (§8.7), so only that PR's run is skipped (at-most-once, slot stays spent). PR schedules otherwise skip merged/closed and fire draft/open (D23, §8.7). Archived entries fire nothing (§8.7/D19). Keybinding runs (D26) resolve selected-row vars (PR row G+F+P, feature/repo row G+F), are exempt from the global known-var load check, skip+log on unset var, and show a transient TUI status-bar `unset var: <key>` (first missing) — the skip writes only to `actions.log`.
+**Actions validation bars (shared validator, §3 of SPEC-ACTIONS):** exactly one kind per item (both: `hook entry must have either command or notify, not both`; neither: `hook entry must have command or notify`); notify `body:` required scalar non-empty after trim, `title:` optional (`TrimSpace` empty = absent), plain grammar §8.2, **no `ScanCommand`** on notify text; `timeout_seconds:` on a notify item = error (`timeout_seconds is not allowed on notify actions`); on command items positive-int unchanged. Bars: global hooks = load/validate **error**; entry hooks and schedule actions = warn-first under D24 (`--strict` = error) via `validateTrackingScheduleActions` (missing/empty `actions:`, plus every rule above per item; cron/tz validation stays **absent** - poll-skip bar, §8.7). Unknown keys inside `notify:` follow the file's schema-walk bar (global error; tracking warn-first/`--strict`). `mode:` inside a schedule action = unknown-key error at that scope, not re-reported by the action validator. Notify var bars mirror hooks: global var defined nowhere = existing load-bar error; entry unknown var = warning; refs extracted with the plain extractor, **title refs before body refs**, left-to-right inside each. Schedule var-bar effective set mirrors hooks (PR schedule G+F+P; feature `mode: feature` G+F; feature `per_pr` G+F + union of the feature's PR var keys). Runtime bars: all-missing check first across title+body (first missing var wins -> `skipped_unset_var`), then render errors title-first (no record, §8.2); set-but-empty var renders empty, and a rendered-empty body -> `skipped_empty`; a var dropped as invalid by snapshot `DropInvalidVars` is simply unset -> `skipped_unset_var`.
+
+Degraded-context guards (v2): degraded rendering exists **only in `hooks test`** — a never-polled PR renders there with empty GitHub fields explicitly listed (`empty_fields`), never fabricated values (§8.4). The poll itself never fires with a degraded env: PR schedules (and feature `per_pr` fan-out runs) whose fetched PR has **no derived result this poll** (`derivedByURL` missing — the never-polled-through-detection case) are **skip+recorded** (one `SkippedUnit`, reason "fetched PR has no derived result this poll (degraded never-polled): schedule skipped"). For a PR schedule the guard runs before evaluation, so the slot is **not spent** (`last_fired_slot` does not advance) and evaluation is reconsidered next poll; for a feature `per_pr` fan-out the shared slot has already advanced once before fan-out (§8.7), so only that PR's run is skipped (at-most-once, slot stays spent). PR schedules otherwise skip merged/closed and fire draft/open (D23, §8.7). Archived entries fire nothing (§8.7/D19). With schedule actions the guard semantics are per context: PR schedule - guard before evaluation, whole schedule skipped, slot not spent, reconsidered next poll; feature-context schedule - no PR-derived guard, fires normally; feature `per_pr` - shared slot already advanced, guard per PR after slot advance, only that PR's actions skipped+recorded, other PRs still run. Keybinding runs (D26) resolve selected-row vars (PR row G+F+P, feature/repo row G+F), are exempt from the global known-var load check, skip+log on unset var, and show a transient TUI status-bar `unset var: <key>` (first missing) — the skip writes only to `actions.log`.
 
 ### 8.7 Schedules (v2 normative, stage d)
 
-Promoted from SPEC-HOOKS-V2 §6 (D6/D14/D19/D21/D23/D27), pinned by `internal/cronparse` tests:
+Promoted from SPEC-HOOKS-V2 §6 (D6/D14/D19/D21/D23/D27), pinned by `internal/cronparse` tests, **as amended by SPEC-ACTIONS A4/A5 (T6): schedules carry `actions:`** (D3/D21-schedule-half superseded there):
 
 
 - Evaluated each poll cycle after events. Identity/state per entry+name:
@@ -635,7 +651,7 @@ Promoted from SPEC-HOOKS-V2 §6 (D6/D14/D19/D21/D23/D27), pinned by `internal/cr
   — no exemption for the latest slot, so `expiry` shorter than the real poll gap (interval +
   hook runtime + backoff) can drop an on-time slot (accepted, owner's config; this replaces
   the wrong "fresh ≤ poll interval" rule — no interval arithmetic anywhere in §8.7). No run cap
-  exists to bound anything now: at most **one** run per schedule per poll by construction.
+  exists to bound anything now: at most **one slot** per schedule per poll by construction (its actions may be several runs).
   Enumeration cost: iterating `Next()` over a year of every-minute slots is ~525k steps;
   implementation iterates slot-by-slot from `last_fired_slot` bounded by elapsed time.
 - Dropped/superseded logging: **one summary record per schedule per poll** iff
@@ -646,8 +662,9 @@ Promoted from SPEC-HOOKS-V2 §6 (D6/D14/D19/D21/D23/D27), pinned by `internal/cr
   (slot age >1h) → `expired: 1`, and nothing fires.
 - Suppressed polls (repo-failure below, archived D19) do not move `last_fired_slot`:
   their slots stay due and are reconsidered next evaluated poll, subject to expiry above.
-- Changing `command` or `expiry` does **not** reset baseline (next evaluation uses new
-  values — intended). Changing `cron`/`timezone` resets (above).
+- **Form (breaking, pre-release):** schedule keys are `cron`, `timezone?`, `mode?` (feature only), `expiry?`, `actions` - **no top-level `command:`, no top-level `timeout_seconds:`**. `actions:` is required with >=1 valid action; each item follows §8.1 (command XOR notify, no `mode:` inside, `timeout_seconds` command-only). Per-site old-shape behaviour: `config validate` flags old keys unknown; poll tolerant decode drops an actions-less schedule + one skip/log line (no `actions:` decode, no kind-guard unit - zero items, zero runs); `actions:` not a sequence -> skip whole schedule + log; item not a mapping/bad item (incl. scalar/list `notify:`) -> skip that item + log, valid siblings survive; zero valid actions -> schedule unit dropped. Both-present items (`command:` + valid `actions:`): poll runs `actions:` only and silently ignores the orphan `command:` (tolerant walk ignores unknown keys; validate flags it) - accepted pre-release behaviour, do not "fix" differently in the two decoders. Evaluation identity is per **schedule**, unchanged: a fired slot runs all its actions in list order. **All-invalid interactions (accepted, mirrors bad-cron):** every action dropped by tolerant decode -> schedule unit disappears and `pruneScheduleStates` GCs its slot state (fixing the file later re-baselines silently); actions survive decode but every one fails the §8.6 kind guard -> empty-but-non-nil run list, runner synthesises the no-hooks record, slot spent. `config validate` catches both statically.
+- Changing `actions` or `expiry` does **not** reset baseline (next evaluation uses new
+  values - intended). Changing `cron`/`timezone` resets (above).
 - Slot marked spent in the single state write *before* running (at-most-once; crash between
   write and fan-out loses the run — stated plainly, same as events).
 - Partial poll: schedules for entries whose repo failed this poll are **suppressed** that
@@ -794,10 +811,12 @@ pr-manager feature unarchive <name> [--json]
 pr-manager feature set-var <name> <key> <value> [--as-list] [--json]   # v2, §8.6
 pr-manager feature unset-var <name> <key> [--json]
 pr-manager feature list-vars <name> [--json]
-pr-manager feature add-hook <name> <event> --command "<shell>" [--mode per_pr|feature] [--timeout <s>] [--json]
+pr-manager feature add-hook <name> <event> (--command "<shell>" [--timeout <s>] | --notify-body "<text>" [--notify-title "<title>"]) [--mode per_pr|feature] [--json]
 pr-manager feature remove-hook <name> <event> [--index N] [--json]
 pr-manager feature list-hooks <name> [--json]
-pr-manager feature add-schedule <name> <sname> --cron "<expr>" [--mode feature|per_pr] [--tz <zone>] [--expiry <dur>] [--timeout <s>] --command "<shell>" [--json]   # v2 (§8.7); existing name = exit 2; --mode feature default (stored without mode field)
+pr-manager feature add-schedule <name> <sname> --cron "<expr>" [--mode feature|per_pr] [--tz <zone>] [--expiry <dur>] (--command "<shell>" [--timeout <s>] | --notify-body "<text>" [--notify-title "<title>"]) [--json]   # v2 (§8.7); creates schedule with ONE initial action (--timeout lands on it, command kind only; schedule-level --timeout removed); existing name = exit 2; --mode feature default (stored without mode field)
+pr-manager feature add-schedule-action <name> <sname> (--command "<shell>" [--timeout <s>] | --notify-body "<text>" [--notify-title "<title>"]) [--json]   # actions; identical action present = noop exit 0; unknown schedule = exit 2
+pr-manager feature remove-schedule-action <name> <sname> [--index N] [--json]   # actions; --index optional iff exactly 1 action, required iff >1, out-of-range = exit 2; removing the last action = exit 2 (remove the schedule instead)
 pr-manager feature remove-schedule <name> <sname> [--json]   # v2; absent name = exit 2
 pr-manager feature list-schedules <name> [--json]   # v2; next-due + last fired slot (effective mode shown)
 
@@ -822,10 +841,12 @@ pr-manager pr merge <PRREF> [--method merge|squash|rebase] [--delete-branch] [--
 pr-manager pr set-var <PRREF> <key> <value> [--as-list] [--repo <owner/repo>] [--json]   # v2, §8.6
 pr-manager pr unset-var <PRREF> <key> [--repo <owner/repo>] [--json]
 pr-manager pr list-vars <PRREF> [--repo <owner/repo>] [--json]
-pr-manager pr add-hook <PRREF> <event> --command "<shell>" [--timeout <s>] [--repo <owner/repo>] [--json]
+pr-manager pr add-hook <PRREF> <event> (--command "<shell>" [--timeout <s>] | --notify-body "<text>" [--notify-title "<title>"]) [--repo <owner/repo>] [--json]
 pr-manager pr remove-hook <PRREF> <event> [--index N] [--repo <owner/repo>] [--json]
 pr-manager pr list-hooks <PRREF> [--repo <owner/repo>] [--json]
-pr-manager pr add-schedule <PRREF> <name> --cron "<expr>" [--tz <zone>] [--expiry <dur>] [--timeout <s>] --command "<shell>" [--repo <owner/repo>] [--json]   # v2 (§8.7); existing name = exit 2; PR schedules have no --mode
+pr-manager pr add-schedule <PRREF> <name> --cron "<expr>" [--tz <zone>] [--expiry <dur>] (--command "<shell>" [--timeout <s>] | --notify-body "<text>" [--notify-title "<title>"]) [--repo <owner/repo>] [--json]   # v2 (§8.7); ONE initial action as feature form; existing name = exit 2; PR schedules have no --mode
+pr-manager pr add-schedule-action <PRREF> <name> (--command "<shell>" [--timeout <s>] | --notify-body "<text>" [--notify-title "<title>"]) [--repo <owner/repo>] [--json]   # actions; identical present = noop exit 0; unknown schedule = exit 2
+pr-manager pr remove-schedule-action <PRREF> <name> [--index N] [--repo <owner/repo>] [--json]   # actions; --index rules as feature form
 pr-manager pr remove-schedule <PRREF> <name> [--repo <owner/repo>] [--json]   # v2; absent name = exit 2
 pr-manager pr list-schedules <PRREF> [--repo <owner/repo>] [--json]   # v2; next-due + last fired slot; bad stored cron/tz = per-entry error field, non-fatal
 
@@ -847,7 +868,8 @@ Notes:
 - `feature create --add` applies the same atomic rule per URL set.
 - `pr list` default output is the same tree as the TUI in plain text (respecting archived filtering, no colours when piped). `--json` returns the machine structure (§10.5).
 - `pr diff --json` emits the patch as a JSON string (callers must expect large output; no pagination in v1).
-- **v2 vars/hooks/schedules notes:** all `pr` commands above accept `--repo` (existing PRREF rule, §10.3). No confirm gates on the new removes (`requires_yes: false`, catalogued explicitly — confirm-gated ops are still exactly §10.6's list). `pr add --var/--as-list` vars land on **every** added PR; on the same-feature already-tracked noop-URL path they **apply** to that PR (set-var semantics) and output reports `vars_applied` per URL — never silently ignored; a different-feature duplicate stays exit 2 atomic (no vars applied anywhere). `hooks log` gains `--scope`/`--feature` (missing scope = global). `pr show`/`feature show` JSON gains additive `vars` (per scope), `hooks`, and `schedules` views. `daemon status` JSON gains `next_schedule` (§6). `list-schedules` next-due = `Next` after `max(now, last fired slot)`.
+- **v2 vars/hooks/schedules notes:** all `pr` commands above accept `--repo` (existing PRREF rule, §10.3). No confirm gates on the new removes (`requires_yes: false`, catalogued explicitly — confirm-gated ops are still exactly §10.6's list). `pr add --var/--as-list` vars land on **every** added PR; on the same-feature already-tracked noop-URL path they **apply** to that PR (set-var semantics) and output reports `vars_applied` per URL — never silently ignored; a different-feature duplicate stays exit 2 atomic (no vars applied anywhere). `hooks log` gains `--scope`/`--feature` (missing scope = global). `pr show`/`feature show` JSON gains additive `vars` (per scope), `hooks`, and `schedules` views. `daemon status` JSON gains `next_schedule` (§6). `list-schedules` next-due = `Next` after `max(now, last fired slot)`; an actions-less/old-shape schedule is **omitted** from `list-schedules` (tolerant list decode - no empty `actions:`, no error field), and `remove-schedule` on an old-shape/malformed node **succeeds** (recovery path); `add-schedule-action` on an old-shape/malformed node exits 2 (`<file>_invalid`, byte-identical file - remove + re-add to recover).
+- **Actions flag matrix + codes** (`add-hook`/`add-schedule`/`add-schedule-action`; all exit 2 unless ok): `--command` only = ok; `--command` + any `--notify-*` = `conflicting_hook_kinds`; `--notify-body` (+ optional `--notify-title`) = ok notify; `--notify-title` without body, or empty/whitespace body = `invalid_notify_body`; plain-grammar title error = `invalid_notify_title`; `--timeout` with notify kind or non-positive timeout = `invalid_timeout`; `--notify-title ""` = absent title (ok with body); neither kind = missing-command/`invalid_hook_command`/`invalid_schedule_command` bar. `remove-schedule-action` codes: `schedule_action_index_required` (>1 action, no `--index`), `schedule_action_not_found` (out-of-range), `last_schedule_action` (last remaining action). JSON shapes: `HookMutationResult`/`HookListEntry` gain `kind?/notify_title?/notify_body?` (`command` now `omitempty`; command-kind JSON unchanged); `ScheduleMutationResult` reports the **affected** action per command (add-schedule = initial, add-schedule-action = added, remove-schedule-action = removed, remove-schedule = first action as it stood before removal; zero-action old-shape removal = all affected fields empty, timeout omitted) with `timeout_seconds` omitted for notify; `ScheduleListEntry` replaces top-level command/timeout with `actions[]` entries `{kind?, command?, notify_title?, notify_body?, timeout_seconds}` where `timeout_seconds` is **always present** (`0` for notify - list views show stored state, result objects omit). `pr show`/`feature show` embed the hook fields via `HooksView`. Node writer contract: `hookEntryNode` writes kind key first (notify writes `title` only when non-empty, then `body`); `scheduleEntryNode` writes `cron, timezone?, mode?, expiry?, actions:`.
 
 ### 10.3 PRREF resolution
 
@@ -855,7 +877,7 @@ Accepted, in order: full PR URL; `<number>` with `--repo <owner/repo>`; `<owner/
 
 ### 10.4 Parity matrix (normative)
 
-`open→pr open`, `diff→pr diff`, `re-request→pr re-request`, `approve→pr approve`, `comment→pr comment`, `merge→pr merge`, `S→pr mark self-reviewed`, `T→pr mark team-asked`, `z→pr snooze/unsnooze`, `n→feature create (+pr add)`, `p→pr add`, `f→pr move-feature`, `x→pr untrack`, `A→feature archive/unarchive`, `[/]→pr stack`, `D→daemon *`, `L→hooks log`, `?→--help`. (§9.4 owner keybindings have no CLI parity requirement — they are arbitrary shell.) **CLI-only in v1: vars/hooks/schedules management (no TUI editor)** — `pr|feature|config set-var/unset-var/list-vars`, `pr|feature add-hook/remove-hook/list-hooks`, and **v2 `pr|feature add-schedule/remove-schedule/list-schedules` + `hooks test schedule`** (§8.6–§8.7, §8.4) have no TUI equivalent; the TUI shows the resulting state (unset-var notice, §8.6) but editing these blocks is CLI/hand-edit only. This is a named exception category, not a parity gap (parity rule is TUI→CLI; new core ops called CLI-only are declared here, not silent). `daemon status.next_schedule` is output-only (no TUI row required). Verified still accurate at v2 promotion: no TUI key or pane exists for vars/hooks/schedules editing.
+`open→pr open`, `diff→pr diff`, `re-request→pr re-request`, `approve→pr approve`, `comment→pr comment`, `merge→pr merge`, `S→pr mark self-reviewed`, `T→pr mark team-asked`, `z→pr snooze/unsnooze`, `n→feature create (+pr add)`, `p→pr add`, `f→pr move-feature`, `x→pr untrack`, `A→feature archive/unarchive`, `[/]→pr stack`, `D→daemon *`, `L→hooks log`, `?→--help`. (§9.4 owner keybindings have no CLI parity requirement — they are arbitrary shell.) **CLI-only in v1: vars/hooks/schedules management (no TUI editor)** — `pr|feature|config set-var/unset-var/list-vars`, `pr|feature add-hook/remove-hook/list-hooks`, and **v2 `pr|feature add-schedule/add-schedule-action/remove-schedule-action/remove-schedule/list-schedules` + `hooks test schedule`** (§8.6–§8.7, §8.4) have no TUI equivalent; the TUI shows the resulting state (unset-var notice, §8.6) but editing these blocks is CLI/hand-edit only. This is a named exception category, not a parity gap (parity rule is TUI→CLI; new core ops called CLI-only are declared here, not silent). `daemon status.next_schedule` is output-only (no TUI row required). Verified still accurate at v2 promotion: no TUI key or pane exists for vars/hooks/schedules editing.
 
 ### 10.5 Output and exit codes
 
@@ -866,6 +888,7 @@ Accepted, in order: full PR URL; `<number>` with `--repo <owner/repo>`; `<owner/
 ### 10.6 Idempotency and non-interactivity
 
 - Re-marking an already-set flag (`self-reviewed` when set, `team-asked` within the same minute, archive an archived feature, add an already-tracked URL *by the same command that would add it again*) → exit 0, `data.noop: true`. Different-feature duplicate URL on `pr add` is **not** a no-op: exit 2 naming the owning feature.
+- **Hook/schedule-action noop identity:** identity = (kind, payload, timeout, mode) with effective-title normalization - absent title, empty title, and explicit `pr-manager` are the same action (stored title omitted when empty), so re-adding an identical hook or schedule action (incl. `add-schedule-action`) is exit 0 with `data.noop: true`. `remove-schedule-action` mirrors `remove-hook` index rules (§10.2 codes).
 - When `--json` is set or stdin or stdout is not a TTY: never prompt. Missing `--yes` for a **confirm-gated** op → exit 4 `confirmation_required`. Confirm-gated ops are exactly: `pr merge`, `pr untrack`, `feature archive`. (Approve/comment/re-request are not confirm-gated — the explicit command/flags are the intent; the TUI composer/modal still guard them interactively.) Missing required flags → exit 2. Editor-based input never occurs; `--body/--body-file` only.
 - All mutating commands print the resulting entity (or its URL/name list) in `--json` mode, so callers never need a follow-up read to confirm effect.
 
@@ -921,7 +944,7 @@ Hard requirements, verified in acceptance testing (§17) with `/usr/bin/time -l`
 
 ## 14. Security and trust boundaries
 
-- `config.yaml` hook commands and keybindings execute with the owner's privileges, unattended, from the daemon. This is the tool's defining feature and its main risk surface; it is mitigated only by: placeholder shell-escaping (§8.2), bodies-never-interpolated (§11), `0600` temp files, a complete append-only action log (§8.5), and the fact that the config can be written only by someone who already has local file access as the owner. **Since stage (a) (§8.6), `tracking.yaml` is trusted-code-equivalent too:** per-entry `hooks:` there are daemon-executed shell commands and per-entry/global `vars:` feed them, so anyone who can write `tracking.yaml` (or run `add-hook`/`set-var`) controls code the daemon runs unattended — same trust class as `config.yaml` and shell rc files. **v2 schedules extend this:** per-entry `schedules:` commands in `tracking.yaml` are likewise daemon-executed unattended (anyone who can write `tracking.yaml` or run `add-schedule` plants them), and rendered var values land in `actions.log`, `daemon.log` command dumps, `hooks test` stdout, and `pr show` JSON (§8.6 secrets warning: var keys matching `token|password|secret|api_key|apikey|auth|session|webhook|bearer|credential|private` warn at validate — vars are **not** secrets, D10). Keybindings remain owner code in `config.yaml` (same class).
+- `config.yaml` hook actions (`command` via `sh -c`; `notify` direct to the OS notification surface) and keybindings execute with the owner's privileges, unattended, from the daemon. This is the tool's defining feature and its main risk surface; it is mitigated only by: placeholder shell-escaping (§8.2), bodies-never-interpolated (§11), `0600` temp files, a complete append-only action log (§8.5), and the fact that the config can be written only by someone who already has local file access as the owner. **Since stage (a) (§8.6), `tracking.yaml` is trusted-code-equivalent too:** per-entry `hooks:` there are daemon-executed actions (shell commands or OS notifications) and per-entry/global `vars:` feed them, so anyone who can write `tracking.yaml` (or run `add-hook`/`set-var`) controls code the daemon runs unattended — same trust class as `config.yaml` and shell rc files. **v2 schedules extend this:** per-entry `schedules:` actions in `tracking.yaml` are likewise daemon-executed unattended (anyone who can write `tracking.yaml` or run `add-schedule`/`add-schedule-action` - **including `--notify-*` forms: notify-only adds are NOT exempt from the owner-confirmation rule, and skill/agent safety text names the `--notify-*` forms explicitly** - plants them), and rendered var values land in `actions.log`, `daemon.log` command dumps, `hooks test` stdout, and `pr show` JSON (§8.6 secrets warning: var keys matching `token|password|secret|api_key|apikey|auth|session|webhook|bearer|credential|private` warn at validate - vars are **not** secrets, D10). **Notify renders var values to the OS notification surface:** title/body text (including rendered var values) may be visible in, and persisted by, the OS notification UI - the vars-not-secrets warning extends to notify text; never put a secret in a var referenced by a notify body/title. Keybindings remain owner code in `config.yaml` (same class).
 - Shipped defaults execute **nothing** external (hooks empty/commented). `pr-manager config init` prints this explicitly.
 - The tool never accepts PR URLs, titles, or any GitHub-sourced string as a command, path, or shell fragment except through the escaped-placeholder/env channels (§8.2).
 - No telemetry, no crash reporting, no network destination other than `gh`'s own GitHub API traffic and the owner's hook commands.

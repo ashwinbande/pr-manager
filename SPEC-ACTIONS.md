@@ -1,12 +1,12 @@
 # SPEC-ACTIONS (REVISED DRAFT): action kinds for hooks and schedules — `command` + `notify`
 
-> Status: REVISED after independent review (11 HIGH / 12 MEDIUM / 7 LOW), 2026-12-12. No code yet.
+> Status: IMPLEMENTED T1-T6 (2026-12-12). Commits: T1 `ad8f4f8`, T2 `0546e1c`, T3 `0c78e94`, T4 `8613602`, T5 `0bde1b3`; T6 docs/closeout in this same series (see `git log` for the T6 hash). Promoted into `SPEC.md` (actions amendment in its header; §1/§2/§3/§4.1/§4.2/§8.1-§8.7/§10.2/§10.4/§10.6/§14 amended); this file remains the design record until the series lands, `SPEC.md` is normative.
+> **On-device owner check PENDING:** no test has sent a real notification (fake notifier / fake PATH only). Owner command on macOS: configure a `notify` action, then run `pr-manager hooks test <event> --pr <PRREF> --execute` (or `hooks test schedule <name> --pr <PRREF> --execute`), confirm banner/alert behaviour under the owner's System Settings, and record the result here. Linux path verified by fake runner only unless a Linux host is available.
 > Branch: `feat/hook-variables-schedules`.
 > Base: SPEC.md v2.0 (§8.1 hooks, §8.4 schedule form, §8.6 snapshot/scopes, §8.7
-> schedules, §10.2 CLI). This file is the design record until promotion;
-> `SPEC.md` stays normative. Promotion amends SPEC.md — full section list in T6.
-> Supersedes, when promoted: SPEC-HOOKS-V2 D3 ("shell commands only") and the
-> schedule half of D21 ("schedules carry their own command").
+> schedules, §10.2 CLI).
+> Supersedes (promoted): SPEC-HOOKS-V2 D3 ("shell commands only") and the
+> schedule half of D21 ("schedules carry their own command") - marked superseded in the `SPEC-HOOKS-V2.md` header.
 
 ## 0. Locked decisions
 
@@ -395,8 +395,12 @@ Decode algorithm, per site (the two sites differ today and stay different):
   at poll load (`poll.go:191`) — a malformed `notify:` type fails the whole
   config load exactly like a malformed `command:` does today. Both/neither
   kind decodes fine and is caught by validate (§3) and the §4 snapshot guard.
-  Duplicate keys on the strict path: yaml struct decode is **last-wins**
-  (differs from tolerant first-wins above) — pinned, accepted.
+  Duplicate keys on the strict path: yaml.v3 struct decode **ERRORS** on
+  duplicate keys (`DecodeConfig` rejects the file; whole config load fails)
+  - differs from tolerant first-wins above, pinned, accepted.
+  **Correction (T1 finding, pinned by test):** an earlier draft of this
+  paragraph said last-wins; empirically yaml.v3 `DecodeConfig` errors on
+  duplicates. SPEC.md promotion states the error behaviour (§8.6).
 - **Both-present legacy items** (`command:` + valid `actions:`): the
   tolerant manual walk ignores unknown keys, so poll runs the actions and
   silently ignores the orphan. `config validate` flags the unknown key.

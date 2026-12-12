@@ -8,6 +8,7 @@ Local CLI/TUI for tracking stacked PRs per feature+repo, via the owner's `gh` lo
 - Run `pr-manager skills read pr-manager` before first nontrivial use; `pr-manager skills list --json` lists the built-in guides.
 - Always pass `--json` for machine reads, plus `--require-fresh` where supported; treat exit 5 as stale — check `pr-manager daemon status` / `pr-manager doctor` and never present stale state as current.
 - NEVER run `pr-manager pr approve`, `pr comment`, `pr merge`, or `pr re-request`, or `hooks test --execute`, without the owner explicitly asking for that action on that PR in the current conversation. `--yes`/`--override-stack` only on explicit owner confirmation. Explore/read freely; ask before outside changes.
+- NEVER run `add-hook`/`add-schedule`/`add-schedule-action` or `set-var`/`unset-var` (`pr`/`feature`/`config` forms, `--var` on add/create) without the owner explicitly asking for that specific action in the current conversation: `add-hook`/`add-schedule`/`add-schedule-action` (including `--notify-*` forms) plant daemon-executed actions — notify-only adds are NOT exempt from this owner-confirmation rule — and var commands change hook runtime inputs.
 - Errors carry a `hint` naming the next command to run; follow it instead of guessing.
 
 <!-- pr-manager:agent-setup:end -->

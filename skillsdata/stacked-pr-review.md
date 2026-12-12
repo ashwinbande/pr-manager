@@ -16,12 +16,15 @@ manual flags, the stack order, and the derived status. Always drive it with
 - Never run github-write commands (`pr approve`, `pr comment`, `pr merge`,
   `pr re-request`) or `hooks test --execute` unless the owner explicitly asked
   for that specific action on that specific PR in the current conversation.
-- Never run `add-hook`/`add-schedule` or `set-var`/`unset-var`
+- Never run `add-hook`/`add-schedule`/`add-schedule-action` (including
+  `--notify-*` forms) or `set-var`/`unset-var`
   (`pr`/`feature`/`config` forms, and `--var` on add/create) unless the owner
   explicitly asked for that specific action in the current conversation:
-  `add-hook`/`add-schedule` plant daemon-executed shell commands and the var
-  commands change the inputs hooks render with, so both change what the
-  daemon runs later, unattended.
+  `add-hook`/`add-schedule`/`add-schedule-action` (including `--notify-*`
+  forms) plant daemon-executed actions — notify-only adds are NOT exempt
+  from the owner-confirmation rule — and the var commands change the
+  inputs hooks render with, so both change what the daemon runs later,
+  unattended.
 - `--yes` and `--override-stack` only on explicit owner confirmation for that
   specific action on that specific PR — never add them on your own initiative.
 - Explore/read freely, ask before outside changes.
