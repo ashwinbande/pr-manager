@@ -189,9 +189,13 @@ schedule action is exactly one kind. `command:` is a shell command
 a built-in OS notification - `notify: {title: ..., body: ...}` (`body`
 required, `title` defaults to `pr-manager`; placeholders plain-render
 raw - quotes and `$` are literal text, no shell escaping). Platforms:
-macOS via `osascript`, Linux via `notify-send` if present (missing tool
-= logged error record, siblings still run; other platforms
-unsupported). **No `timeout_seconds:` on notify** - not in YAML, not via
+macOS via the bundled `pr-manager-notify.app` helper when present
+(own app icon; build with `./scripts/build-notify-app.sh <dir>`, keep
+the bundle in a stable folder like `~/Applications/` or beside the
+binary, and allow pr-manager in System Settings → Notifications on
+first run), else via `osascript` (Script Editor icon); Linux via
+`notify-send` if present (missing tool = logged error record,
+siblings still run; other platforms unsupported). **No `timeout_seconds:` on notify** - not in YAML, not via
 CLI `--timeout`, and `hook_defaults` never applies (an internal 10s
 safety cap only). Banner-vs-alert persistence is the OS's call (macOS
 System Settings per app); the tool cannot force a sticky notification.
