@@ -23,6 +23,14 @@ go build -o pr-manager-daemon ./cmd/pr-manager-daemon
 ./pr-manager --help
 ```
 
+Notifications: build the native notify bundle next to the binaries
+(own icon via UNUserNotificationCenter; without it the daemon falls
+back to osascript with a generic icon):
+
+```sh
+scripts/build-notify-app.sh ./pr-manager-notify.app   # requires swiftc + iconutil (Xcode CLT)
+```
+
 Install both binaries side by side (e.g. in `/opt/homebrew/bin/`):
 `pr-manager daemon install` points the launchd plist at the lean
 `pr-manager-daemon` sibling when present (same `daemon run` loop,

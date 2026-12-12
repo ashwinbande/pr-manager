@@ -34,6 +34,16 @@ install_one() {
 install_one pr-manager .
 install_one pr-manager-daemon ./cmd/pr-manager-daemon
 
+# Native notification bundle next to the binaries: the daemon's
+# notify path looks for pr-manager-notify.app beside its own
+# executable and otherwise falls back to osascript (generic icon,
+# mangled non-ASCII). Build it every install so the icon and
+# native UNUserNotification delivery survive reinstalls. Required:
+# a missing swiftc/iconutil aborts here, before the daemon reload
+# below, rather than silently degrading notifications.
+"$ROOT/scripts/build-notify-app.sh" "$PREFIX/pr-manager-notify.app"
+echo "installed $PREFIX/pr-manager-notify.app"
+
 # Smoke: both binaries answer --version (lean verdict proves the
 # exec path end-to-end; seeded-pidfile refusal is covered by
 # `go test ./cmd/pr-manager-daemon/`).
