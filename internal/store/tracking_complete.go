@@ -193,6 +193,25 @@ func stripTemplateLines(comment string, drop func(key, trimmed string) bool, fou
 	return strings.Join(kept, "\n")
 }
 
+// stripExactTemplateLines walks one dynamic subtree (value node and
+// descendants, never following alias targets) dropping lines for
+// which dropExact reports true from head/foot comments. Dropped
+// lines are discarded, not recorded as hand-written user lines: the
+// completer regenerates canonical template lines at this level.
+func stripExactTemplateLines(n *yaml.Node, dropExact func(key, trimmed string) bool, seen map[*yaml.Node]bool) {
+	if n == nil || seen[n] {
+		return
+	}
+	seen[n] = true
+	discarded := map[string]string{}
+	for _, c := range []*string{&n.HeadComment, &n.FootComment} {
+		*c = stripTemplateLines(*c, dropExact, discarded)
+	}
+	for _, child := range n.Content {
+		stripExactTemplateLines(child, dropExact, seen)
+	}
+}
+
 func commentSuffix(c string) string {
 	if c == "" {
 		return ""
@@ -203,7 +222,15 @@ func commentSuffix(c string) string {
 // commentedLinesFor renders the commented template lines for one absent
 // field, reusing a hand-written commented line for the same key when
 // present. Block fields render header plus indented child lines.
+// Dynamic fields render exactly one literal template line (section
+// 2.3): "# key:  # <Comment>".
 func commentedLinesFor(f TrackingField, user map[string]string) []string {
+	if f.Dynamic {
+		if u, ok := user[f.Key]; ok {
+			return []string{u}
+		}
+		return []string{"# " + f.Key + ":" + commentSuffix(f.Comment)}
+	}
 	if len(f.Children) == 0 {
 		if u, ok := user[f.Key]; ok {
 			return []string{u}
@@ -262,6 +289,44 @@ func completeMapping(mapping *yaml.Node, fields []TrackingField, extras ...*yaml
 		}
 		if v == nil && f.Mode == FieldActive && f.Default != nil {
 			MappingSet(mapping, f.Key, f.Default())
+		}
+	}
+
+	// Dynamic-map fields (vars/hooks/schedules) are opaque: never
+	// recurse, reorder, strip comments, or delete pairs inside.
+	// Only: an empty block deletes the key (template returns below,
+	// same rule as empty reminder:), and duplicate literal keys at
+	// the top level (var keys / schedule names / hook event keys)
+	// fail the save with nothing written.
+	for _, f := range fields {
+		if !f.Dynamic {
+			continue
+		}
+		v := MappingGet(mapping, f.Key)
+		if v == nil || isNullNodeVal(v) {
+			continue
+		}
+		// An alias value (vars: *shared) checks against its target
+		// for kind/length/duplicates only; the alias node itself
+		// stays untouched in the tree.
+		target := v
+		for target.Kind == yaml.AliasNode && target.Alias != nil {
+			target = target.Alias
+		}
+		if target.Kind != yaml.MappingNode {
+			return fmt.Errorf("tracking.yaml: line %d: %q must be a mapping (nothing was written)", v.Line, f.Key)
+		}
+		if len(target.Content) == 0 {
+			MappingDelete(mapping, f.Key)
+			continue
+		}
+		seenDyn := map[string]bool{}
+		for i := 0; i+1 < len(target.Content); i += 2 {
+			k := target.Content[i].Value
+			if seenDyn[k] {
+				return fmt.Errorf("tracking.yaml: line %d: duplicate key %q in %q (nothing was written)", target.Content[i].Line, k, f.Key)
+			}
+			seenDyn[k] = true
 		}
 	}
 
@@ -349,6 +414,26 @@ func completeMapping(mapping *yaml.Node, fields []TrackingField, extras ...*yaml
 		for _, c := range []*string{&h.HeadComment, &h.FootComment} {
 			*c = stripTemplateLines(*c, drop, user)
 		}
+	}
+
+	// On reparse, this level's generated template lines trailing a
+	// present dynamic block attach to nodes inside the (opaque)
+	// subtree instead of to this mapping's holders, and would
+	// duplicate on every save. Strip lines that exactly match a
+	// generated template line for this level from dynamic values'
+	// head/foot comments; owner comments (including lookalikes that
+	// are not exact generated lines) stay untouched. Alias values
+	// are not walked: their target may belong to another entry.
+	dropExact := func(_, trimmed string) bool { return exact[trimmed] }
+	for _, f := range fields {
+		if !f.Dynamic {
+			continue
+		}
+		v := MappingGet(mapping, f.Key)
+		if v == nil || v.Kind == yaml.AliasNode {
+			continue
+		}
+		stripExactTemplateLines(v, dropExact, map[*yaml.Node]bool{})
 	}
 
 	// Reorder pairs to spec order; unknown keys last, stable.

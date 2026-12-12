@@ -2,7 +2,10 @@ package store
 
 import (
 	"fmt"
+	"sort"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Typed read views of the YAML files. config.yaml and tracking.yaml are
@@ -54,9 +57,93 @@ type HookDefaultsConfig struct {
 }
 
 // HookConfig is one configured hook command (SPEC section 8.1).
+// Mode is the per-entry feature-hook mode (SPEC-HOOKS-V2 section 3):
+// ""/"per_pr" runs per PR, "feature" runs once per feature. It is
+// absent on global and PR-scope hooks.
 type HookConfig struct {
 	Command        string `yaml:"command"`
 	TimeoutSeconds *int   `yaml:"timeout_seconds,omitempty"`
+	Mode           string `yaml:"mode,omitempty"`
+}
+
+// ScheduleConfig is one per-entry schedule (SPEC-HOOKS-V2 sections
+// 2.2/6). Shape only in A1; cron parsing and evaluation land in
+// stage (d), which owns validation of Cron/Timezone/Expiry. Expiry
+// stays a string here so a bad value cannot fail struct decode
+// wholesale at this stage.
+type ScheduleConfig struct {
+	Cron           string `yaml:"cron"`
+	Timezone       string `yaml:"timezone,omitempty"`
+	Mode           string `yaml:"mode,omitempty"`
+	Command        string `yaml:"command"`
+	TimeoutSeconds *int   `yaml:"timeout_seconds,omitempty"`
+	Expiry         string `yaml:"expiry,omitempty"`
+}
+
+// VarMap is a vars block decoded verbatim: every value keeps its
+// yaml.Node (SPEC-HOOKS-V2 section 7 renders from nodes, so 007,
+// 1.0, and dates survive; a plain map[string]*yaml.Node field
+// fails decode on non-string scalars). Key order is file order on
+// decode into the source nodes, but a Go map loses it; rendering
+// sorts where the spec requires order.
+type VarMap map[string]*yaml.Node
+
+// UnmarshalYAML decodes a mapping node pair-by-pair into verbatim
+// value nodes. A null value decodes to a nil map; a duplicate
+// literal key, a non-scalar key, and a merge key (<<) are errors —
+// merges are not expanded, so a literal << is rejected rather than
+// silently carried as a var named "<<".
+func (m *VarMap) UnmarshalYAML(value *yaml.Node) error {
+	if value == nil || (value.Kind == yaml.ScalarNode && value.Tag == "!!null") {
+		*m = nil
+		return nil
+	}
+	for value.Kind == yaml.AliasNode && value.Alias != nil {
+		value = value.Alias
+	}
+	if value.Kind != yaml.MappingNode {
+		return fmt.Errorf("vars: cannot unmarshal %s into VarMap", describeKind(value.Kind))
+	}
+	out := make(VarMap, len(value.Content)/2)
+	for i := 0; i+1 < len(value.Content); i += 2 {
+		keyNode := value.Content[i]
+		for keyNode.Kind == yaml.AliasNode && keyNode.Alias != nil {
+			keyNode = keyNode.Alias
+		}
+		if keyNode.Kind != yaml.ScalarNode {
+			return fmt.Errorf("vars: non-scalar key at line %d", value.Content[i].Line)
+		}
+		key := keyNode.Value
+		if key == "<<" {
+			return fmt.Errorf("vars: merge key %q at line %d is not supported", key, value.Content[i].Line)
+		}
+		if _, dup := out[key]; dup {
+			return fmt.Errorf("vars: duplicate key %q", key)
+		}
+		out[key] = value.Content[i+1]
+	}
+	*m = out
+	return nil
+}
+
+// MarshalYAML encodes the map as a mapping node: values verbatim,
+// top-level keys sorted on marshal (a Go map has no file order) and
+// key-node comments not retained (keys are rebuilt fresh).
+func (m VarMap) MarshalYAML() (any, error) {
+	node := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		v := m[k]
+		if v == nil {
+			v = NullNode()
+		}
+		node.Content = append(node.Content, StringNode(k), v)
+	}
+	return node, nil
 }
 
 // Tracking is the read view of tracking.yaml (SPEC section 4.2).
@@ -66,19 +153,25 @@ type Tracking struct {
 }
 
 type TrackingFeature struct {
-	Name     string          `yaml:"name"`
-	Archived bool            `yaml:"archived,omitempty"`
-	Reminder *ReminderConfig `yaml:"reminder,omitempty"`
-	PRs      []TrackedPR     `yaml:"prs,omitempty"`
+	Name      string                    `yaml:"name"`
+	Archived  bool                      `yaml:"archived,omitempty"`
+	Vars      VarMap                    `yaml:"vars,omitempty"`
+	Hooks     map[string][]HookConfig   `yaml:"hooks,omitempty"`
+	Schedules map[string]ScheduleConfig `yaml:"schedules,omitempty"`
+	Reminder  *ReminderConfig           `yaml:"reminder,omitempty"`
+	PRs       []TrackedPR               `yaml:"prs,omitempty"`
 }
 
 type TrackedPR struct {
-	URL            string          `yaml:"url"`
-	Stack          int             `yaml:"stack,omitempty"`
-	SelfReviewedAt *time.Time      `yaml:"self_reviewed_at,omitempty"`
-	TeamAskedAt    *time.Time      `yaml:"team_asked_at,omitempty"`
-	SnoozedUntil   *time.Time      `yaml:"snoozed_until,omitempty"`
-	Reminder       *ReminderConfig `yaml:"reminder,omitempty"`
+	URL            string                    `yaml:"url"`
+	Stack          int                       `yaml:"stack,omitempty"`
+	Vars           VarMap                    `yaml:"vars,omitempty"`
+	Hooks          map[string][]HookConfig   `yaml:"hooks,omitempty"`
+	Schedules      map[string]ScheduleConfig `yaml:"schedules,omitempty"`
+	SelfReviewedAt *time.Time                `yaml:"self_reviewed_at,omitempty"`
+	TeamAskedAt    *time.Time                `yaml:"team_asked_at,omitempty"`
+	SnoozedUntil   *time.Time                `yaml:"snoozed_until,omitempty"`
+	Reminder       *ReminderConfig           `yaml:"reminder,omitempty"`
 }
 
 // State is state.yaml (SPEC section 4.3), written only by the daemon.

@@ -64,6 +64,45 @@ type TrackingField struct {
 	// each element mapping of a sequence value.
 	Children []TrackingField
 	Seq      bool
+	// Dynamic marks an opaque dynamic-map subtree (vars/hooks/
+	// schedules, SPEC-HOOKS-V2 section 2.3): the completer never
+	// recurses, reorders, or strips comments inside it. Dynamic
+	// fields are Commented: absent renders one literal template
+	// line, an empty block deletes the key, and duplicate literal
+	// keys at the top level fail the save.
+	Dynamic bool
+	// ElemSchema is the known-key schema derived for a Dynamic field
+	// (AllowAnyKeys with a per-scope element schema).
+	ElemSchema *Schema
+}
+
+// dynamicVarsSchema is the per-scope element schema for vars:
+// AllowAnyKeys, values opaque YAML of any shape.
+var dynamicVarsSchema = &Schema{AllowAnyKeys: true}
+
+func dynamicHooksSchema(withMode bool) *Schema {
+	fields := map[string]*Schema{
+		"command":         leafSchema(),
+		"timeout_seconds": leafSchema(),
+	}
+	if withMode {
+		fields["mode"] = leafSchema()
+	}
+	return &Schema{AllowAnyKeys: true, Elem: &Schema{Elem: fieldsSchema(fields)}}
+}
+
+func dynamicSchedulesSchema(withMode bool) *Schema {
+	fields := map[string]*Schema{
+		"cron":            leafSchema(),
+		"timezone":        leafSchema(),
+		"command":         leafSchema(),
+		"timeout_seconds": leafSchema(),
+		"expiry":          leafSchema(),
+	}
+	if withMode {
+		fields["mode"] = leafSchema()
+	}
+	return &Schema{AllowAnyKeys: true, Elem: fieldsSchema(fields)}
 }
 
 func emptySeqLite() *yaml.Node {
@@ -77,10 +116,19 @@ var TrackingReminderFields = []TrackingField{
 	{Key: "repeat_hours", Mode: FieldCommented, Example: "24", Comment: "hours between reminder_due repeats"},
 }
 
+const (
+	dynamicVarsComment      = "optional: custom variables passed to hook actions (PR > feature > global)"
+	dynamicHooksComment     = "optional: per-entry shell commands per event (run after global+feature scopes)"
+	dynamicSchedulesComment = "optional: cron jobs owned by this entry (see SPEC-HOOKS-V2 §6)"
+)
+
 // TrackingPRFields is the ordered spec for one features[].prs[] entry.
 var TrackingPRFields = []TrackingField{
 	{Key: "url", Mode: FieldActive},
 	{Key: "stack", Mode: FieldActive, Example: "1"},
+	{Key: "vars", Mode: FieldCommented, Dynamic: true, ElemSchema: dynamicVarsSchema, Comment: dynamicVarsComment},
+	{Key: "hooks", Mode: FieldCommented, Dynamic: true, ElemSchema: dynamicHooksSchema(false), Comment: dynamicHooksComment},
+	{Key: "schedules", Mode: FieldCommented, Dynamic: true, ElemSchema: dynamicSchedulesSchema(false), Comment: dynamicSchedulesComment},
 	{Key: "self_reviewed_at", Mode: FieldCommented, Example: "2026-01-01T00:00:00Z", Comment: "optional: when you finished self-review"},
 	{Key: "team_asked_at", Mode: FieldCommented, Example: "2026-01-01T00:00:00Z", Comment: "optional: when you asked/re-asked reviewers"},
 	{Key: "snoozed_until", Mode: FieldCommented, Example: "2026-01-01T00:00:00Z", Comment: "optional: suppress reminder_due until this time"},
@@ -91,6 +139,9 @@ var TrackingPRFields = []TrackingField{
 var TrackingFeatureFields = []TrackingField{
 	{Key: "name", Mode: FieldActive},
 	{Key: "archived", Mode: FieldActive, Default: func() *yaml.Node { return BoolNode(false) }},
+	{Key: "vars", Mode: FieldCommented, Dynamic: true, ElemSchema: dynamicVarsSchema, Comment: dynamicVarsComment},
+	{Key: "hooks", Mode: FieldCommented, Dynamic: true, ElemSchema: dynamicHooksSchema(true), Comment: dynamicHooksComment},
+	{Key: "schedules", Mode: FieldCommented, Dynamic: true, ElemSchema: dynamicSchedulesSchema(true), Comment: dynamicSchedulesComment},
 	{Key: "reminder", Mode: FieldCommented, Comment: "optional: reminder override for this feature", Children: TrackingReminderFields},
 	{Key: "prs", Mode: FieldActive, Seq: true, Children: TrackingPRFields, Default: emptySeqLite},
 }
@@ -105,6 +156,14 @@ var TrackingRootFields = []TrackingField{
 func schemaForTrackingFields(fields []TrackingField) *Schema {
 	m := make(map[string]*Schema, len(fields))
 	for _, f := range fields {
+		if f.Dynamic {
+			if f.ElemSchema != nil {
+				m[f.Key] = f.ElemSchema
+			} else {
+				m[f.Key] = &Schema{AllowAnyKeys: true}
+			}
+			continue
+		}
 		if len(f.Children) == 0 {
 			m[f.Key] = leafSchema()
 			continue

@@ -41,6 +41,17 @@ func TestConstructorsEmitEveryActiveField(t *testing.T) {
 	if got, want := mappingKeys(pr), activeFieldKeys(store.TrackingPRFields); !equalStrings(got, want) {
 		t.Errorf("pr keys = %v want %v", got, want)
 	}
+	// A1 dynamic fields are Commented: constructors never emit them;
+	// the completer adds their template lines on save.
+	for _, k := range []string{"vars", "hooks", "schedules"} {
+		for _, keys := range [][]string{mappingKeys(feat), mappingKeys(pr)} {
+			for _, got := range keys {
+				if got == k {
+					t.Errorf("constructor emitted commented dynamic field %q in %v", k, keys)
+				}
+			}
+		}
+	}
 }
 
 // Set then unset a manual flag through real ops: active line appears,

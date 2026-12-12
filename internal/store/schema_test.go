@@ -158,6 +158,65 @@ prs:
 	}
 }
 
+// A1: vars/hooks/schedules are dynamic maps — any var/schedule/event
+// key is known, entry keys are per-scope (mode only at feature
+// scope), and unknown entry keys inside them are still reported.
+func TestUnknownTrackingKeysDynamicMaps(t *testing.T) {
+	doc := parseDoc(t, `tracking_version: 1
+features:
+  - name: F
+    vars:
+      any_key: {nested: [1, 2]}
+      other-key: 007
+    hooks:
+      some_event:
+        - command: "echo ok"
+          mode: feature
+          bogus_hook_key: 1
+    schedules:
+      morning:
+        cron: "0 9 * * *"
+        mode: per_pr
+        bogus_sched_key: 2
+    prs:
+      - url: https://github.com/a/b/pull/1
+        stack: 1
+        vars: {free: form}
+        hooks:
+          ci_failed:
+            - command: "echo ok"
+              mode: per_pr
+        schedules:
+          daily:
+            cron: "0 9 * * *"
+            mode: feature
+`)
+	got := unknownPaths(UnknownTrackingKeys(doc))
+	for _, want := range []string{
+		"features[0].hooks.some_event[0].bogus_hook_key",
+		"features[0].schedules.morning.bogus_sched_key",
+		"features[0].prs[0].hooks.ci_failed[0].mode",
+		"features[0].prs[0].schedules.daily.mode",
+	} {
+		if _, ok := got[want]; !ok {
+			t.Errorf("unknown keys %v missing %q", got, want)
+		}
+	}
+	for _, unwanted := range []string{
+		"features[0].vars", "features[0].vars.any_key",
+		"features[0].hooks.some_event", "features[0].hooks.some_event[0].mode",
+		"features[0].schedules.morning", "features[0].schedules.morning.mode",
+		"features[0].prs[0].vars.free",
+	} {
+		if _, ok := got[unwanted]; ok {
+			t.Errorf("dynamic key %q wrongly reported unknown (%v)", unwanted, got)
+		}
+	}
+	if len(got) != 4 {
+		t.Errorf("unknown keys = %v want exactly the 4 per-scope/typo keys", got)
+	}
+}
+
 // The walker is generic: later validation can drive it with its own schema.
 func TestFindUnknownKeysWithCustomSchema(t *testing.T) {
 	schema := &Schema{Fields: map[string]*Schema{
