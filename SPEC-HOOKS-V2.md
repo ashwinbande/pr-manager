@@ -194,7 +194,10 @@ tracking hooks/schedules/vars from the node tree with explicit units — **decod
 var key/value pair, one hook command entry (per event key), or one schedule entry (per
 schedule name)**. Bad cron in schedule `daily_nudge` skips only that schedule; a malformed
 `hooks:` block (wrong type) skips only that entry's hooks; sibling schedules/hooks/vars on
-the same entry decode and run normally. Structural errors outside these blocks (YAML parse
+the same entry decode and run normally. Cron-string validation lands with the scheduler
+(stage (d)), which must skip+log bad-cron schedules per §7 — a bad cron *string* therefore
+decodes at this layer and is only rejected when the scheduler evaluates it.
+Structural errors outside these blocks (YAML parse
 failure, `features` not a list, PR entry not a mapping, missing `url`) keep today's wholesale
 poll abort. Each skipped unit logs **one `daemon.log` line** naming entry (feature/PR URL),
 block, item name/event, and reason; no `actions.log` record (nothing ran); skipped units are

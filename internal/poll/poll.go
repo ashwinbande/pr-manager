@@ -108,6 +108,11 @@ type Result struct {
 	// stored backoff bookkeeping (see store.State).
 	ConsecutivePollFailures int
 	NextPollDelaySeconds    int
+	// Skipped lists vars/hooks/schedules decode units dropped by the
+	// tolerant tracking decode this poll (SPEC-HOOKS-V2 section 4a).
+	// Poller has no logger: the daemon logs one daemon.log line per
+	// unit. No actions.log record exists for a skip (nothing ran).
+	Skipped []store.SkippedUnit
 }
 
 // OK reports whether the poll fully succeeded (no per-repo failures).
@@ -169,16 +174,22 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("poll: load tracking.yaml: %w", err)
 	}
-	tracking, err := store.DecodeTracking(trackingFile)
+	// Tolerant per-entry decode (SPEC-HOOKS-V2 section 4a): a bad
+	// vars/hooks/schedules unit is skipped and reported in
+	// Result.Skipped instead of aborting the poll; structural errors
+	// still abort here exactly as the strict decode did.
+	tracking, skipped, err := store.DecodeTrackingTolerant(trackingFile)
 	if err != nil {
-		return Result{}, fmt.Errorf("poll: decode tracking.yaml: %w", err)
+		// Skips collected before the structural abort ride along in
+		// Result so the daemon still logs one line per bad unit.
+		return Result{Skipped: skipped}, fmt.Errorf("poll: decode tracking.yaml: %w", err)
 	}
 	prior, err := p.Store.LoadState()
 	if err != nil {
-		return Result{}, fmt.Errorf("poll: load state.yaml: %w", err)
+		return Result{Skipped: skipped}, fmt.Errorf("poll: load state.yaml: %w", err)
 	}
 
-	result := Result{Failures: map[string]string{}, Events: []engine.Event{}}
+	result := Result{Failures: map[string]string{}, Events: []engine.Event{}, Skipped: skipped}
 
 	// fetchedThisPoll records every fresh snapshot stored this poll
 	// (by tracked URL) for the detection pass below; detection runs
@@ -189,19 +200,17 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 	}
 	fetchedThisPoll := map[string]fetchedInfo{}
 
-	// Tracked URLs in tracking order. Duplicates/empty URLs are
-	// structurally broken tracking (SPEC section 4.2 makes duplicates
-	// an error): abort before any fetch or write.
+	// Tracked URLs in tracking order. Duplicate URLs are structurally
+	// broken tracking (SPEC section 4.2 makes duplicates an error):
+	// abort before any fetch or write. (Empty URLs cannot reach
+	// here: the tolerant tracking decode aborts on a missing url.)
 	trackedSet := map[string]bool{}
 	var orderedURLs []string
 	for _, feature := range tracking.Features {
 		for _, tracked := range feature.PRs {
 			u := tracked.URL
-			if u == "" {
-				return Result{}, fmt.Errorf("poll: tracking.yaml has a PR entry with an empty url (feature %q)", feature.Name)
-			}
 			if trackedSet[u] {
-				return Result{}, fmt.Errorf("poll: tracking.yaml lists %s more than once (feature %q)", u, feature.Name)
+				return result, fmt.Errorf("poll: tracking.yaml lists %s more than once (feature %q)", u, feature.Name)
 			}
 			trackedSet[u] = true
 			orderedURLs = append(orderedURLs, u)

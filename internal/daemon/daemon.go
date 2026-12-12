@@ -359,6 +359,13 @@ func (l *Loop) Run(ctx context.Context, wake <-chan struct{}) error {
 // state write; hooks run on ctx so shutdown cancels them.
 func (l *Loop) runCycle(ctx context.Context) time.Duration {
 	result, err := l.runPoll(context.Background())
+	// One daemon.log line per tolerant-decode skipped unit
+	// (SPEC-HOOKS-V2 section 4a). PollOnce returns skips in Result
+	// on every path that collects them after decode — success,
+	// structural decode abort, and state-load abort alike.
+	for _, unit := range result.Skipped {
+		l.logf("%s", unit)
+	}
 	if err != nil {
 		l.logf("poll failed: %v", err)
 		cfg, _ := LoadConfigLenient(l.Store)

@@ -90,7 +90,10 @@ type ScheduleConfig struct {
 type VarMap map[string]*yaml.Node
 
 // UnmarshalYAML decodes a mapping node pair-by-pair into verbatim
-// value nodes. A null value decodes to a nil map; a duplicate
+// value nodes. Strict twin of decodeVarsTolerant
+// (tracking_tolerant.go), which skips bad pairs instead of erroring;
+// keep the two pair walks in sync. A null value decodes to a nil
+// map; a duplicate
 // literal key, a non-scalar key, and a merge key (<<) are errors —
 // merges are not expanded, so a literal << is rejected rather than
 // silently carried as a var named "<<".

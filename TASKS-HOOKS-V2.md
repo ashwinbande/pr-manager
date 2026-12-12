@@ -37,8 +37,9 @@
   Bad unit → skip + one `daemon.log` line (entry, block, item, reason); siblings unaffected.
   Structural errors (parse fail, `features` not list, PR not mapping, missing `url`) keep
   today's wholesale poll abort.
-- Tests: bad cron in one schedule skips only it; malformed `hooks:` skips only hooks;
-  missing `url` still aborts; log line shape asserted.
+- Tests: bad cron field type in one schedule skips only it; bad cron string decodes
+  (stage d validates); malformed `hooks:` skips only hooks; missing `url` still aborts;
+  log line shape asserted.
 
 ### A4. Poll-time snapshot + daemon no-reload
 
