@@ -187,15 +187,44 @@ func TestCommandsCatalogDrift(t *testing.T) {
 			t.Fatalf("catalog %q flags = %v, completionSpec flags = %v", n.path, cmd.Flags, n.flags)
 		}
 		for j, f := range n.flags {
-			if cmd.Flags[j].Name != f || cmd.Flags[j].TakesValue != flagTakesValueFor(f) {
-				t.Errorf("catalog %q flag[%d] = %+v, want %s takes_value=%v", n.path, j, cmd.Flags[j], f, flagTakesValueFor(f))
+			if cmd.Flags[j].Name != f || cmd.Flags[j].TakesValue != catalogTakesValue(n.path, f) {
+				t.Errorf("catalog %q flag[%d] = %+v, want %s takes_value=%v", n.path, j, cmd.Flags[j], f, catalogTakesValue(n.path, f))
 			}
 		}
 	}
 	// Spot-check takes_value against the real parsers.
-	for _, f := range []string{"--config-dir", "--body-file", "--for", "--until", "--method", "--file", "--dir"} {
+	for _, f := range []string{"--config-dir", "--body-file", "--for", "--until", "--method", "--file", "--dir",
+		"--var", "--command", "--timeout", "--mode", "--index", "--scope", "--as-list"} {
 		if !flagTakesValueFor(f) {
 			t.Errorf("flag %s must take a value", f)
+		}
+	}
+	// A10 audit: --as-list is a bool toggle on set-var commands but takes
+	// k=a,b on pr add / feature create; the catalog must say so per command.
+	for _, p := range []string{"pr set-var", "feature set-var", "config set-var"} {
+		if catalogTakesValue(p, "--as-list") {
+			t.Errorf("%s --as-list must NOT take a value", p)
+		}
+	}
+	for _, p := range []string{"pr add", "feature create"} {
+		if !catalogTakesValue(p, "--as-list") {
+			t.Errorf("%s --as-list must take a value", p)
+		}
+	}
+	// A10 audit: every value-taking flag must be skipped correctly by the
+	// bash completion cursor logic (completionValueFlags).
+	for f, takes := range flagTakesValue {
+		if !takes {
+			continue
+		}
+		found := false
+		for _, vf := range completionValueFlags {
+			if vf == f {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("flag %s takes a value but is missing from completionValueFlags", f)
 		}
 	}
 	for _, f := range []string{"--json", "--yes", "--force", "--dry-run", "--execute", "--help", "--override-stack"} {
@@ -210,8 +239,11 @@ func TestCommandsCatalogDrift(t *testing.T) {
 			t.Errorf("node %q requiresYes=%v, want %v", n.path, n.requiresYes, want)
 		}
 	}
-	// And the new surface is in the spec.
-	for _, path := range []string{"commands", "skills", "skills list", "skills search", "skills read", "skills add", "agent", "agent setup"} {
+	// And the new surface is in the spec. A10: every stage-(a) command too.
+	for _, path := range []string{"commands", "skills", "skills list", "skills search", "skills read", "skills add", "agent", "agent setup",
+		"pr set-var", "pr unset-var", "pr list-vars", "pr add-hook", "pr remove-hook", "pr list-hooks",
+		"feature set-var", "feature unset-var", "feature list-vars", "feature add-hook", "feature remove-hook", "feature list-hooks",
+		"config set-var", "config unset-var", "config list-vars"} {
 		if completionNodeFor(path) == nil {
 			t.Errorf("completionSpec missing new node %q", path)
 		}
@@ -682,6 +714,8 @@ func TestAgentSetupDefaultsAndRelativeFile(t *testing.T) {
 		"NEVER run `pr-manager pr approve`",
 		"`hooks test --execute`",
 		"without the owner explicitly asking for that action on that PR",
+		"`add-hook`/`add-schedule`",
+		"`set-var`/`unset-var`",
 	} {
 		if !strings.Contains(agentSetupBlockCore, want) {
 			t.Errorf("agent-setup block missing %q", want)

@@ -345,6 +345,7 @@ const agentSetupBlockCore = agentSetupStartMarker + "\n\n" +
 	"- Run `pr-manager skills read pr-manager` before first nontrivial use; `pr-manager skills list --json` lists the built-in guides.\n" +
 	"- Always pass `--json` for machine reads, plus `--require-fresh` where supported; treat exit 5 as stale — check `pr-manager daemon status` / `pr-manager doctor` and never present stale state as current.\n" +
 	"- NEVER run `pr-manager pr approve`, `pr comment`, `pr merge`, or `pr re-request`, or `hooks test --execute`, without the owner explicitly asking for that action on that PR in the current conversation. `--yes`/`--override-stack` only on explicit owner confirmation. Explore/read freely; ask before outside changes.\n" +
+	"- NEVER run `add-hook`/`add-schedule` or `set-var`/`unset-var` (`pr`/`feature`/`config` forms, `--var` on add/create) without the owner explicitly asking for that specific action in the current conversation: `add-hook` plants daemon-executed shell commands and var commands change hook runtime inputs.\n" +
 	"- Errors carry a `hint` naming the next command to run; follow it instead of guessing.\n\n" +
 	agentSetupEndMarker
 

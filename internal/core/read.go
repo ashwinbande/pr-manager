@@ -286,7 +286,11 @@ type PRShowView struct {
 	// Vars is the per-scope vars view (ticket A8, additive):
 	// present only when global, feature, or PR vars exist, so
 	// var-free output is byte-identical to the pre-A8 shape.
-	Vars           *VarsView          `json:"vars,omitempty"`
+	Vars *VarsView `json:"vars,omitempty"`
+	// Hooks is the per-scope hooks view (ticket A10 review M3,
+	// additive): present only when global, feature, or PR hooks
+	// exist (list-hooks shape), so hook-free output is byte-identical.
+	Hooks          *HooksView         `json:"hooks,omitempty"`
 	Snapshot       *SnapshotDetail    `json:"snapshot"`
 	Derivation     DerivationView     `json:"derivation"`
 	StackNeighbors StackNeighborsView `json:"stack_neighbors"`
@@ -779,12 +783,20 @@ func (s *Service) ShowPR(ref PRRef) (PRShowView, error) {
 	// vars, keeping var-free goldens byte-identical.
 	{
 		var featureVars store.VarMap
+		var featureHooks map[string][]store.HookConfig
 		if f, _, ok := findFeatureDecoded(inputs.tracking, target.featureName); ok {
 			featureVars = f.Vars
+			featureHooks = f.Hooks
 		}
 		if hasAnyVars(inputs.cfg.Vars, featureVars, target.tracked.Vars) {
 			vv := buildVarsView("pr", target.tracked.URL, target.featureName, inputs.cfg.Vars, featureVars, target.tracked.Vars)
 			view.Vars = &vv
+		}
+		// Additive hooks view (A10 M3): list-hooks shape, omitted
+		// entirely when no scope has hooks.
+		if hasAnyHooks(inputs.cfg.Hooks, featureHooks, target.tracked.Hooks) {
+			hv := hooksView("pr", target.tracked.URL, target.featureName, inputs.cfg.Hooks, featureHooks, target.tracked.Hooks)
+			view.Hooks = &hv
 		}
 	}
 

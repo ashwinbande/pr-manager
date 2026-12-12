@@ -122,12 +122,21 @@ type PR struct {
 // Freshness is populated only by the `feature show` CLI adapter (via
 // Service.Freshness, Task 7) so the read carries the same freshness
 // block as pr list/show; it stays nil (omitted) elsewhere.
+// Vars is the per-scope vars view (ticket A10, additive): populated
+// by ShowFeature only when global or feature vars exist (same shape
+// as pr show's vars field, feature depth: global/feature columns +
+// sources), so var-free output is byte-identical to the pre-A10 shape.
+// Hooks is the per-scope hooks view (ticket A10 review M3, additive):
+// populated by ShowFeature only when global or feature hooks exist
+// (list-hooks shape at feature depth), omitted otherwise.
 type Feature struct {
 	Name      string                `json:"name"`
 	Archived  bool                  `json:"archived"`
 	PRCount   int                   `json:"pr_count"`
 	PRs       []PR                  `json:"prs,omitempty"`
 	Reminder  *store.ReminderConfig `json:"reminder,omitempty"`
+	Vars      *VarsView             `json:"vars,omitempty"`
+	Hooks     *HooksView            `json:"hooks,omitempty"`
 	Freshness *Freshness            `json:"freshness,omitempty"`
 }
 

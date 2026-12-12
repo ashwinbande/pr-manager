@@ -149,11 +149,23 @@ Events: `review_approved`, `review_changes_requested`,
 `event-detected (no hooks configured)` lines in `actions.log`
 (`pr-manager hooks log`).
 
+Per-entry hooks and vars (stage a): a feature or PR entry in
+`tracking.yaml` may carry its own `hooks:` (run after the global ones,
+in global → feature → PR order) and `vars:` blocks; `config.yaml` may
+carry global `vars:`. Nearer vars win, and a hook referencing a var
+that is set nowhere is **skipped, never executed**
+(`outcome: skipped_unset_var` in `hooks log`). Manage them from the
+CLI — `pr|feature add-hook|remove-hook|list-hooks`,
+`pr|feature|config set-var|unset-var|list-vars`, plus `--var` on
+`pr add` / `feature create` — or by hand-editing `tracking.yaml`
+(trusted code: its hooks run unattended). `hooks test` gained
+`--feature` and `--scope`. Full design: `SPEC-HOOKS-V2.md`.
+
 ## CLI cheat-sheet
 
 `pr-manager --help`, plus `--help` on every subcommand, is the full surface:
-`config init|validate|path`, `doctor`, `feature create|list|show|archive|unarchive`,
-`pr list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|open|diff|re-request|approve|comment|comments|reply|merge`,
+`config init|validate|path|set-var|unset-var|list-vars`, `doctor`, `feature create|list|show|archive|unarchive|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks`,
+`pr list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|open|diff|re-request|approve|comment|comments|reply|merge`,
 `hooks list|test|log`, `daemon run|install|uninstall|restart|status`,
 `completion bash|zsh|fish`, `commands`, `skills list|search|read|add`,
 `agent setup`.
@@ -208,10 +220,12 @@ exit 0). `skills add` writes `<skills-root>/<name>/SKILL.md` — default root
 is `.claude/skills` when `./.claude` exists, else `.agents/skills` (override
 with `--dir`); an existing file is `already_exists` (exit 1) unless `--force`.
 
-Safety rules (in the snippet and both skills): never run the
+Safety rules (in the snippet and the pr-manager skill): never run the
 github-write commands (`pr approve`, `pr comment`, `pr merge`,
 `pr re-request`) or `hooks test --execute` unless the owner explicitly asked
-for that specific action on that specific PR in the current conversation;
+for that specific action on that specific PR in the current conversation,
+and never run `add-hook`/`set-var`/`unset-var`/`--var` (they plant daemon-executed commands /
+change hook inputs) without an explicit owner ask for that action;
 `--yes`/`--override-stack` only on explicit owner confirmation; explore/read
 freely, ask before outside changes. Errors carry a `hint` naming the next
 command — agents should follow it instead of guessing.

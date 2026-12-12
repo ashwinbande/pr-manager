@@ -538,3 +538,71 @@ func TestVarsSurviveCompleterSave(t *testing.T) {
 		}
 	}
 }
+
+// A10: `feature show` carries the additive vars view at feature depth
+// (global/feature columns + sources, no PR columns) only when global
+// or feature vars exist; var-free output is byte-identical (no `vars`
+// key in JSON, no vars lines in text).
+func TestFeatureShowVarsView(t *testing.T) {
+	dir := t.TempDir()
+	initViaCLI(t, dir)
+	mustRun(t, dir, "feature", "create", "Alpha")
+	mustRun(t, dir, "pr", "add", cliBackend7002, "--feature", "Alpha")
+
+	// Absent: no vars key, no text lines.
+	code, stdout, stderr := runCapture(argsFor(dir, "--json", "feature", "show", "Alpha")...)
+	if code != 0 {
+		t.Fatalf("feature show (no vars) exit=%d stderr=%q", code, stderr)
+	}
+	if strings.Contains(stdout, `"vars"`) {
+		t.Errorf("var-free feature show JSON gained a vars key:\n%s", stdout)
+	}
+	stdout, _ = mustRun(t, dir, "feature", "show", "Alpha")
+	if strings.Contains(stdout, "vars (effective") {
+		t.Errorf("var-free feature show text gained vars lines:\n%s", stdout)
+	}
+
+	// Present: global + feature vars (feature wins on overlap); a PR
+	// var must not leak into the feature-depth view.
+	mustRun(t, dir, "config", "set-var", "team", "G")
+	mustRun(t, dir, "config", "set-var", "only_g", "g1")
+	mustRun(t, dir, "feature", "set-var", "Alpha", "team", "F")
+	mustRun(t, dir, "pr", "set-var", cliBackend7002, "pr_only", "p1")
+
+	data := runVarsJSON(t, dir, "feature", "show", "Alpha")
+	vars := nestedMap(t, data, "vars")
+	if got := nestedMap(t, vars, "global")["team"]; got != "G" {
+		t.Errorf("show vars.global.team = %v, want G", got)
+	}
+	if got := nestedMap(t, vars, "feature_vars")["team"]; got != "F" {
+		t.Errorf("show vars.feature_vars.team = %v, want F", got)
+	}
+	eff := nestedMap(t, vars, "effective_feature")
+	if eff["team"] != "F" || eff["only_g"] != "g1" {
+		t.Errorf("show vars.effective_feature = %v, want team=F only_g=g1", eff)
+	}
+	if _, ok := eff["pr_only"]; ok {
+		t.Errorf("PR var leaked into feature-depth effective_feature: %v", eff)
+	}
+	if _, ok := vars["effective_pr"]; ok {
+		t.Errorf("feature-depth view gained PR columns: %v", vars)
+	}
+	if _, ok := vars["pr_vars"]; ok {
+		t.Errorf("feature-depth view gained pr_vars: %v", vars)
+	}
+	sources := nestedMap(t, vars, "sources")
+	if sources["team"] != "feature" || sources["only_g"] != "global" {
+		t.Errorf("show vars.sources = %v, want team=feature only_g=global", sources)
+	}
+
+	// Text: effective G+F lines with winning-scope annotations.
+	stdout, _ = mustRun(t, dir, "feature", "show", "Alpha")
+	if !strings.Contains(stdout, "vars (effective G+F):") ||
+		!strings.Contains(stdout, "team=F [feature]") ||
+		!strings.Contains(stdout, "only_g=g1 [global]") {
+		t.Errorf("text feature show missing effective vars lines:\n%s", stdout)
+	}
+	if strings.Contains(stdout, "pr_only") {
+		t.Errorf("text feature show leaked a PR var:\n%s", stdout)
+	}
+}

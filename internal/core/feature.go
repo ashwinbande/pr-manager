@@ -65,7 +65,25 @@ func (s *Service) ShowFeature(name string) (Feature, error) {
 	if !ok {
 		return Feature{}, featureNotFoundError(name, tr)
 	}
-	return featureView(f, true), nil
+	view := featureView(f, true)
+	// Additive vars/hooks views (A10, M3): vars at feature depth
+	// (same shape as pr show's vars field), attached only when
+	// global or feature vars exist; hooks likewise (list-hooks shape),
+	// attached only when global or feature hooks exist. Var-free and
+	// hook-free output is unchanged.
+	cfg, err := s.loadGlobalConfig()
+	if err != nil {
+		return Feature{}, err
+	}
+	if hasAnyVars(cfg.Vars, f.Vars) {
+		vv := buildVarsView("feature", "", name, cfg.Vars, f.Vars, nil)
+		view.Vars = &vv
+	}
+	if hasAnyHooks(cfg.Hooks, f.Hooks) {
+		hv := hooksView("feature", "", name, cfg.Hooks, f.Hooks, nil)
+		view.Hooks = &hv
+	}
+	return view, nil
 }
 
 // CreateFeature creates a feature, optionally with an atomic set of

@@ -196,6 +196,17 @@ func formatFeatureLine(f core.Feature, includePRs bool) []string {
 		state = " (archived)"
 	}
 	lines := []string{fmt.Sprintf("%s%s (%d PRs)", f.Name, state, f.PRCount)}
+	if f.Vars != nil && len(f.Vars.EffectiveFeature) > 0 {
+		lines = append(lines, "vars (effective G+F):")
+		for _, k := range sortedAnyKeys(f.Vars.EffectiveFeature) {
+			line := fmt.Sprintf("  %s=%s", k, formatVarValue(f.Vars.EffectiveFeature[k]))
+			if src := f.Vars.Sources[k]; src != "" {
+				line += fmt.Sprintf(" [%s]", src)
+			}
+			lines = append(lines, line)
+		}
+	}
+	lines = append(lines, formatHooksViewLines(f.Hooks)...)
 	if includePRs {
 		if len(f.PRs) == 0 {
 			lines = append(lines, "  (no PRs)")

@@ -335,6 +335,7 @@ func (c *cli) renderPRShowText(v core.PRShowView) []string {
 			lines = append(lines, line)
 		}
 	}
+	lines = append(lines, formatHooksViewLines(v.Hooks)...)
 
 	if v.Snapshot != nil {
 		s := v.Snapshot

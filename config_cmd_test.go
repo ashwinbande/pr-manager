@@ -358,3 +358,60 @@ func TestConfigCommandUsageErrors(t *testing.T) {
 		t.Errorf("config validate --help exit=%d stdout=%q", code, stdout)
 	}
 }
+
+// A10 schema audit: `config validate --strict` is clean (exit 0, no
+// unknown keys in either file) for a stage-(a) config carrying global
+// vars plus a tracking.yaml with entry vars/hooks. Locks ConfigSchema
+// vars (A2) and the derived TrackingSchema dynamic blocks (A1) against
+// orphan unknown-key strict errors.
+func TestConfigValidateStrictStageAFilesClean(t *testing.T) {
+	dir := t.TempDir()
+	configText := "config_version: 1\n" +
+		"poll_interval_seconds: 90\n" +
+		"repos:\n" +
+		"  - name: a/b\n" +
+		"    require_ci: true\n" +
+		"vars:\n" +
+		"  team: G\n" +
+		"hooks: {}\n"
+	trackingText := "tracking_version: 1\n" +
+		"features:\n" +
+		"  - name: Alpha\n" +
+		"    archived: false\n" +
+		"    vars:\n" +
+		"      ws: ws-1\n" +
+		"    hooks:\n" +
+		"      ci_failed:\n" +
+		"        - command: \"echo {{vars.ws}}\"\n" +
+		"    prs:\n" +
+		"      - url: https://github.com/a/b/pull/1\n" +
+		"        stack: 1\n" +
+		"        vars:\n" +
+		"          local: x\n" +
+		"        hooks:\n" +
+		"          ci_failed:\n" +
+		"            - command: \"echo hi\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(configText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tracking.yaml"), []byte(trackingText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runCapture(argsFor(dir, "--json", "config", "validate", "--strict")...)
+	if code != 0 {
+		t.Fatalf("validate --strict exit=%d stdout=%q stderr=%q, want 0 (clean)", code, stdout, stderr)
+	}
+	data := dataMap(t, decodeJSONEnvelope(t, stdout))
+	if !data["valid"].(bool) {
+		t.Errorf("validate data.valid = %v, want true (%v)", data["valid"], data)
+	}
+	if uk, _ := data["unknown_keys"].([]any); len(uk) != 0 {
+		t.Errorf("unknown_keys = %v, want empty", uk)
+	}
+	if uk, _ := data["unknown_tracking_keys"].([]any); len(uk) != 0 {
+		t.Errorf("unknown_tracking_keys = %v, want empty", uk)
+	}
+	if issues, _ := data["tracking_issues"].([]any); len(issues) != 0 {
+		t.Errorf("tracking_issues = %v, want empty", issues)
+	}
+}

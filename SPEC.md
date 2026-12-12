@@ -176,6 +176,7 @@ features:
 - Duplicate URL anywhere in tracking is an error at load/add time (a PR lives in exactly one feature).
 - **`pr move-feature` semantics:** the whole PR entry moves — `self_reviewed_at`, `team_asked_at`, `snoozed_until` and any per-PR reminder override are preserved (they describe the PR, not the feature). In the destination it is appended at `max+1` for its feature+repo; the source feature+repo renumbers contiguously. Its `state.yaml` snapshot/fired-keys carry over unchanged (keyed by URL, §5).
 - **Full-key completion on every save:** every entry the tool writes carries every v1 key — Active fields as real nodes, optional fields commented out when unset — so the owner never has to remember key names. This also covers hand-added entries and hand-deleted keys: the next tracking save restores missing keys (defaults for Active-with-default fields, commented template lines for optional fields, contiguous stack renumber). Keys with no default and no value (`name`, `url`) cannot be invented: a save that finds them missing fails precisely and writes nothing — for every tracking write, including unrelated ones, until the hand edit is fixed. Entries the current operation did not touch are completed too (keys added active-or-commented, pairs in spec order, stacks renumbered contiguous); non-template owner comments and values are preserved. Driven by one registry (`TrackingField` specs in `internal/store/schema.go`): entry constructors, the unknown-key schema, and the completer all derive from it, so adding a future key is one registry entry and the template rule cannot drift. Read-only commands and the daemon never rewrite the file; completion happens on the next CLI/TUI tracking write.
+- **Dynamic blocks `vars:` / `hooks:` / `schedules:` (stage a, SPEC-HOOKS-V2 §2.2–§2.3):** feature and PR entries may carry these opaque dynamic-map blocks (order: after `archived`/`stack`, before `reminder`/`prs`). The completer never recurses into, reorders, or strips comments inside them; absent renders one commented template line, an empty block deletes the key, duplicate literal keys inside fail the save. `schedules:` shape lands in stage (d); it decodes tolerantly until then (§8.6).
 
 ### 4.3 `state.yaml` schema (v1, daemon-owned exclusively)
 
@@ -335,7 +336,7 @@ Unknown placeholder in a command → config validation error at load (`pr-manage
 
 ### 8.4 `hooks test`
 
-`pr-manager hooks test <event> --pr <PRREF> [--execute]` — builds context from the PR's current snapshot (or, if never polled, an explicitly degraded context with empty GitHub fields listed in output), renders every command for the event, prints them. Without `--execute`: prints only, runs nothing, exit 0. With `--execute`: runs them exactly as the daemon would (logged to `actions.log` with `via: hooks-test`).
+`pr-manager hooks test <event> (--pr <PRREF> | --feature <name>) [--repo <owner/repo>] [--scope global|feature|pr|all] [--execute]` — `--pr` builds context from the PR's current snapshot (or, if never polled, an explicitly degraded context with empty GitHub fields listed in output; vars G+F+P, global+feature+pr scopes) and renders every command for the event; `--feature` is the pure feature context (no PR, PR placeholders empty, vars G+F) and is required for feature events; `--pr` and `--feature` together exit 2; `--scope` (default `all`) limits the run to one scope. Without `--execute`: prints only, runs nothing, exit 0. With `--execute`: runs them exactly as the daemon would (logged to `actions.log` with `via: hooks-test`).
 
 ### 8.5 Action log
 
@@ -343,6 +344,15 @@ Append-only JSONL, one object per command execution:
 `{ts, event, pr_url, rendered_command, exit_code, timed_out, duration_ms, stdout_tail, stderr_tail, via}` — tails capped at 4 KiB each. `pr-manager hooks log [--pr <PRREF>] [--tail N] [--json]` reads it **by reverse-chunked scanning from EOF** (last N matching lines without loading the whole file; no `grep`-subprocess dependency). The log is the audit trail for "what did my automation do at 3am".
 - **Rotation:** when `actions.log` exceeds 10 MB at append time, it is renamed to `actions.log.1` (shifting `.1→.2→.3`, oldest deleted) and a fresh file started. `hooks log` reads the live file only (rotated files are an owner `cat` away, deliberately out of the command surface).
 - **Locking:** every append **and** rotation is guarded by `actions.log.lock` using the §4 pattern (`O_EXCL`, recorded PID, broken only on dead PID). This covers daemon appends and `pr-manager hooks test --execute` appends alike — a manual test run can never race a daemon rotation mid-rename.
+
+### 8.6 Per-entry hooks, vars, and schedules (stage a summary)
+
+Stage (a) only — full v2 normative text is `SPEC-HOOKS-V2.md` (stages b–d pending; this section is not a v2 promotion). Summary:
+
+- **Scopes:** a hook for an event runs global (`config.yaml hooks:`) → feature (`hooks:` on the feature entry) → PR (`hooks:` on the PR entry), in that order. Feature-entry hooks carry `mode: per_pr` (default, stored without a field) or `mode: feature` (once per feature per poll, triggered by the first matching PR event; feature events always run once per feature (stage c; not yet fired in stage a)). PR entries bind PR events only; `schedule_due` binds nowhere until stage (d).
+- **Snapshot:** each poll resolves an immutable ordered snapshot of runs (scope, command, timeout, resolved vars) before executing any of them; the daemon executes the snapshot without reloading config, so a mid-poll tracking edit cannot change commands already resolved for that poll (at-most-once semantics, SPEC-HOOKS-V2 §4).
+- **Vars:** `vars:` blocks at global (`config.yaml`), feature, and PR level; nearer scope wins (G+F+P in PR context, G+F in feature context). Commands reference them as bare `{{vars.<key>}}` or `$PR_MANAGER_VAR_<KEY>` (expandable context only, §7 of SPEC-HOOKS-V2).
+- **Unset-var skip:** a run referencing a var defined in no scope is **skipped, never executed**, logged `outcome: skipped_unset_var`; siblings still run. A var set to `""`/`null` counts as set and renders empty. Keybindings get the same skip plus a transient TUI `unset var: <key>` notice.
 
 ---
 
@@ -429,14 +439,20 @@ pr-manager config path
 pr-manager daemon run | install | uninstall | restart | status [--json]
 
 pr-manager feature list [--archived] [--json]
-pr-manager feature create <name> [--add <url> ...] [--json]
+pr-manager feature create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--json]
 pr-manager feature show <name> [--json]
 pr-manager feature archive <name> [--yes] [--json]
 pr-manager feature unarchive <name> [--json]
+pr-manager feature set-var <name> <key> <value> [--as-list] [--json]   # stage (a), §8.6
+pr-manager feature unset-var <name> <key> [--json]
+pr-manager feature list-vars <name> [--json]
+pr-manager feature add-hook <name> <event> --command "<shell>" [--mode per_pr|feature] [--timeout <s>] [--json]
+pr-manager feature remove-hook <name> <event> [--index N] [--json]
+pr-manager feature list-hooks <name> [--json]
 
 pr-manager pr list [--feature <name>] [--repo <owner/repo>] [--status <s>] [--open-only] [--json]
 pr-manager pr show <PRREF> [--json]
-pr-manager pr add <url> ... [--feature <name>] [--json]     # feature required if stdin not a TTY
+pr-manager pr add <url> ... [--feature <name>] [--var k=v ...] [--as-list k=a,b ...] [--json]     # feature required if stdin not a TTY; vars land on every PR
 pr-manager pr untrack <PRREF> [--yes] [--json]
 pr-manager pr move-feature <PRREF> --feature <name> [--json]  # TUI 'f'
 pr-manager pr stack <PRREF> <position> [--json]
@@ -452,10 +468,20 @@ pr-manager pr comment <PRREF> (--body <text> | --body-file <path>) [--json]
 pr-manager pr comments <PRREF> [--json]     # live conversation, oldest first (drawer read parity)
 pr-manager pr reply <PRREF> --thread <id> (--body <text> | --body-file <path>) [--json]
 pr-manager pr merge <PRREF> [--method merge|squash|rebase] [--delete-branch] [--yes] [--override-stack] [--json]
+pr-manager pr set-var <PRREF> <key> <value> [--as-list] [--repo <owner/repo>] [--json]   # stage (a), §8.6
+pr-manager pr unset-var <PRREF> <key> [--repo <owner/repo>] [--json]
+pr-manager pr list-vars <PRREF> [--repo <owner/repo>] [--json]
+pr-manager pr add-hook <PRREF> <event> --command "<shell>" [--timeout <s>] [--repo <owner/repo>] [--json]
+pr-manager pr remove-hook <PRREF> <event> [--index N] [--repo <owner/repo>] [--json]
+pr-manager pr list-hooks <PRREF> [--repo <owner/repo>] [--json]
+
+pr-manager config set-var <key> <value> [--as-list] [--json]   # stage (a): global vars (§8.6)
+pr-manager config unset-var <key> [--json]
+pr-manager config list-vars [--json]
 
 pr-manager hooks list [--json]                   # configured events + their commands (owner's own config, shown in full)
-pr-manager hooks test <event> --pr <PRREF> [--execute] [--json]
-pr-manager hooks log [--pr <PRREF>] [--tail N] [--json]
+pr-manager hooks test <event> (--pr <PRREF> | --feature <name>) [--scope global|feature|pr|all] [--execute] [--json]
+pr-manager hooks log [--pr <PRREF>] [--scope <scope>] [--feature <name>] [--tail N] [--json]
 
 pr-manager completion <bash|zsh|fish>            # static shell completion script (Task 15 rename amendment); unknown shell exits 2
 ```
@@ -473,7 +499,7 @@ Accepted, in order: full PR URL; `<number>` with `--repo <owner/repo>`; `<owner/
 
 ### 10.4 Parity matrix (normative)
 
-`open→pr open`, `diff→pr diff`, `re-request→pr re-request`, `approve→pr approve`, `comment→pr comment`, `merge→pr merge`, `S→pr mark self-reviewed`, `T→pr mark team-asked`, `z→pr snooze/unsnooze`, `n→feature create (+pr add)`, `p→pr add`, `f→pr move-feature`, `x→pr untrack`, `A→feature archive/unarchive`, `[/]→pr stack`, `D→daemon *`, `L→hooks log`, `?→--help`. (§9.4 owner keybindings have no CLI parity requirement — they are arbitrary shell.)
+`open→pr open`, `diff→pr diff`, `re-request→pr re-request`, `approve→pr approve`, `comment→pr comment`, `merge→pr merge`, `S→pr mark self-reviewed`, `T→pr mark team-asked`, `z→pr snooze/unsnooze`, `n→feature create (+pr add)`, `p→pr add`, `f→pr move-feature`, `x→pr untrack`, `A→feature archive/unarchive`, `[/]→pr stack`, `D→daemon *`, `L→hooks log`, `?→--help`. (§9.4 owner keybindings have no CLI parity requirement — they are arbitrary shell.) **CLI-only in v1: vars/hooks management (no TUI editor)** — `pr|feature|config set-var/unset-var/list-vars` and `pr|feature add-hook/remove-hook/list-hooks` (§8.6, stage a) have no TUI equivalent; the TUI shows the resulting state (unset-var notice, §8.6) but editing these blocks is CLI/hand-edit only. This is a named exception category, not a parity gap.
 
 ### 10.5 Output and exit codes
 
@@ -539,7 +565,7 @@ Hard requirements, verified in acceptance testing (§17) with `/usr/bin/time -l`
 
 ## 14. Security and trust boundaries
 
-- `config.yaml` hook commands and keybindings execute with the owner's privileges, unattended, from the daemon. This is the tool's defining feature and its main risk surface; it is mitigated only by: placeholder shell-escaping (§8.2), bodies-never-interpolated (§11), `0600` temp files, a complete append-only action log (§8.5), and the fact that the config can be written only by someone who already has local file access as the owner.
+- `config.yaml` hook commands and keybindings execute with the owner's privileges, unattended, from the daemon. This is the tool's defining feature and its main risk surface; it is mitigated only by: placeholder shell-escaping (§8.2), bodies-never-interpolated (§11), `0600` temp files, a complete append-only action log (§8.5), and the fact that the config can be written only by someone who already has local file access as the owner. **Since stage (a) (§8.6), `tracking.yaml` is trusted-code-equivalent too:** per-entry `hooks:` there are daemon-executed shell commands and per-entry/global `vars:` feed them, so anyone who can write `tracking.yaml` (or run `add-hook`/`set-var`) controls code the daemon runs unattended — same trust class as `config.yaml` and shell rc files.
 - Shipped defaults execute **nothing** external (hooks empty/commented). `pr-manager config init` prints this explicitly.
 - The tool never accepts PR URLs, titles, or any GitHub-sourced string as a command, path, or shell fragment except through the escaped-placeholder/env channels (§8.2).
 - No telemetry, no crash reporting, no network destination other than `gh`'s own GitHub API traffic and the owner's hook commands.

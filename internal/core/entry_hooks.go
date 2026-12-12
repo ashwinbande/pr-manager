@@ -454,6 +454,20 @@ func hookScopeView(scope string, hooks map[string][]store.HookConfig) HookScopeV
 	return view
 }
 
+// hasAnyHooks reports whether any scope map configures at least one
+// hook command (ticket A10 review M3: gates the additive `hooks`
+// field on pr/feature show, same rule as hasAnyVars for `vars`).
+func hasAnyHooks(maps ...map[string][]store.HookConfig) bool {
+	for _, m := range maps {
+		for _, list := range m {
+			if len(list) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func hooksView(scope, url, feature string, global, featureHooks, prHooks map[string][]store.HookConfig) HooksView {
 	view := HooksView{
 		Scope:   scope,

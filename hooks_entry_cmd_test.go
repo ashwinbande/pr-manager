@@ -788,3 +788,95 @@ features:
 		t.Errorf("pr remove mode = %v, want raw stored feature", removed["mode"])
 	}
 }
+
+// A10 review M3: `pr show` / `feature show` carry the additive
+// `hooks` view (list-hooks shape) only when some scope configures
+// hooks; hook-free shows are byte-identical (no `hooks` key, no
+// text lines). PR show sees global+feature+pr scopes; feature show
+// sees global+feature only (PR hooks never leak in).
+func TestShowHooksViews(t *testing.T) {
+	dir := t.TempDir()
+	initViaCLI(t, dir)
+	mustRun(t, dir, "feature", "create", "Alpha")
+	mustRun(t, dir, "pr", "add", cliBackend7002, "--feature", "Alpha")
+
+	// Absent: no hooks key in either show, no text lines.
+	for _, rest := range [][]string{{"pr", "show", cliBackend7002}, {"feature", "show", "Alpha"}} {
+		code, stdout, _ := runCapture(argsFor(dir, append([]string{"--json"}, rest...)...)...)
+		if code != 0 {
+			t.Fatalf("%v exit=%d", rest, code)
+		}
+		if strings.Contains(stdout, `"hooks"`) {
+			t.Errorf("hook-free %v JSON gained a hooks key:\n%s", rest, stdout)
+		}
+		stdout, _ = mustRun(t, dir, rest...)
+		if strings.Contains(stdout, "hooks (") {
+			t.Errorf("hook-free %v text gained hooks lines:\n%s", rest, stdout)
+		}
+	}
+
+	// Global hook via config.yaml, feature hook, PR hook.
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfgBytes, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgText := strings.Replace(string(cfgBytes), "\nhooks: {}\n",
+		"\nhooks:\n  ci_failed:\n    - command: \"echo global-hook\"\n", 1)
+	if cfgText == string(cfgBytes) {
+		t.Fatalf("stock config missing hooks: {}:\n%s", cfgBytes)
+	}
+	if err := os.WriteFile(cfgPath, []byte(cfgText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustRun(t, dir, "feature", "add-hook", "Alpha", "ci_failed", "--command", "echo feature-hook")
+	mustRun(t, dir, "pr", "add-hook", cliBackend7002, "ci_failed", "--command", "echo pr-hook")
+
+	// pr show: all three scopes present with their commands.
+	data := runHookJSON(t, dir, "pr", "show", cliBackend7002)
+	scopes := hooksScopes(t, nestedMap(t, data, "hooks"))
+	if len(scopes) != 3 {
+		t.Fatalf("pr show hooks scopes = %d, want 3 (global/feature/pr): %v", len(scopes), scopes)
+	}
+	for i, want := range []struct{ scope, cmd string }{
+		{"global", "echo global-hook"}, {"feature", "echo feature-hook"}, {"pr", "echo pr-hook"},
+	} {
+		if scopes[i]["scope"] != want.scope {
+			t.Errorf("pr show hooks scopes[%d].scope = %v, want %s", i, scopes[i]["scope"], want.scope)
+		}
+		cmds := scopeCommands(t, scopes[i], "ci_failed")
+		if len(cmds) != 1 || cmds[0]["command"] != want.cmd {
+			t.Errorf("pr show hooks %s ci_failed = %v, want [%s]", want.scope, cmds, want.cmd)
+		}
+	}
+	stdout, _ := mustRun(t, dir, "pr", "show", cliBackend7002)
+	for _, want := range []string{
+		"hooks (global): ci_failed: echo global-hook",
+		"hooks (feature): ci_failed: echo feature-hook",
+		"hooks (pr): ci_failed: echo pr-hook",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("text pr show missing %q:\n%s", want, stdout)
+		}
+	}
+
+	// feature show: global+feature only; the PR hook must not appear.
+	data = runHookJSON(t, dir, "feature", "show", "Alpha")
+	scopes = hooksScopes(t, nestedMap(t, data, "hooks"))
+	if len(scopes) != 2 {
+		t.Fatalf("feature show hooks scopes = %d, want 2 (global/feature): %v", len(scopes), scopes)
+	}
+	for i, want := range []string{"global", "feature"} {
+		if scopes[i]["scope"] != want {
+			t.Errorf("feature show hooks scopes[%d].scope = %v, want %s", i, scopes[i]["scope"], want)
+		}
+	}
+	code, stdout, _ := runCapture(argsFor(dir, "--json", "feature", "show", "Alpha")...)
+	if code != 0 || strings.Contains(stdout, "echo pr-hook") {
+		t.Errorf("feature show leaked the PR hook:\n%s", stdout)
+	}
+	stdout, _ = mustRun(t, dir, "feature", "show", "Alpha")
+	if !strings.Contains(stdout, "hooks (feature): ci_failed: echo feature-hook") || strings.Contains(stdout, "echo pr-hook") {
+		t.Errorf("text feature show hooks wrong:\n%s", stdout)
+	}
+}

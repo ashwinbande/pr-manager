@@ -74,7 +74,7 @@ var completionSpec = []completionNode{
 		desc: "Remove one PR var (missing key = noop)", args: "<PRREF> <key>", effect: "local-write"},
 	{path: "pr list-vars", flags: withGlobals("--repo"),
 		desc: "List PR vars per scope (G / G+F / G+F+P effective, winning scope per key)", args: "<PRREF>", effect: "read"},
-	{path: "pr add-hook", flags: withGlobals("--repo", "--command", "--timeout", "--mode"),
+	{path: "pr add-hook", flags: withGlobals("--repo", "--command", "--timeout"),
 		desc: "Append a PR hook for a PR event (identical triple = noop; feature events/schedule_due rejected)", args: "<PRREF> <event>", effect: "local-write"},
 	{path: "pr remove-hook", flags: withGlobals("--repo", "--index"),
 		desc: "Remove one PR hook for an event (--index 0-based, required when >1)", args: "<PRREF> <event>", effect: "local-write"},
@@ -223,6 +223,18 @@ func flagTakesValueFor(flag string) bool {
 	return flagTakesValue[flag]
 }
 
+// catalogTakesValue is the per-command takes_value used by the catalog.
+// One flag is overloaded across parsers: --as-list takes a k=a,b value
+// on `pr add` / `feature create` (extractVarFlags) but is a bare bool
+// toggle on the `*-var set-var` commands (parseCmdFlags boolFlags), so
+// the global table alone would misreport the set-var commands (A10 audit).
+func catalogTakesValue(path, flag string) bool {
+	if flag == "--as-list" && strings.HasSuffix(path, "set-var") {
+		return false
+	}
+	return flagTakesValueFor(flag)
+}
+
 // --- `pr-manager commands` catalog (Task 16) -------------------------------
 
 type catalogFlag struct {
@@ -280,7 +292,7 @@ func buildCommandsCatalog() commandsCatalogData {
 	for _, n := range completionSpec {
 		flags := make([]catalogFlag, 0, len(n.flags))
 		for _, f := range n.flags {
-			flags = append(flags, catalogFlag{Name: f, TakesValue: flagTakesValueFor(f)})
+			flags = append(flags, catalogFlag{Name: f, TakesValue: catalogTakesValue(n.path, f)})
 		}
 		commands = append(commands, catalogCommand{
 			Path:        n.path,

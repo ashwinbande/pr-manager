@@ -60,6 +60,24 @@ func hookMutationLine(result core.HookMutationResult, verb string) string {
 	return fmt.Sprintf("%s hook %s [%s]%s on %s", verb, result.Command, result.Event, extra, target)
 }
 
+// formatHooksViewLines renders a show-view hooks block minimally
+// (one line per command): `hooks (<scope>): <event>: <command>`.
+// Nil/empty views render nothing (hook-free shows stay unchanged).
+func formatHooksViewLines(view *core.HooksView) []string {
+	if view == nil {
+		return nil
+	}
+	lines := []string{}
+	for _, scope := range view.Scopes {
+		for _, ev := range scope.Events {
+			for _, cmd := range ev.Commands {
+				lines = append(lines, fmt.Sprintf("hooks (%s): %s: %s", scope.Scope, ev.Event, cmd.Command))
+			}
+		}
+	}
+	return lines
+}
+
 func printHooksViewText(c *cli, view core.HooksView) {
 	if view.URL != "" {
 		fmt.Fprintf(c.stdout, "url: %s\n", view.URL)
@@ -93,7 +111,7 @@ func printHooksViewText(c *cli, view core.HooksView) {
 
 func (c *cli) cmdPRAddHook(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager pr add-hook <PRREF> <event> --command \"<shell>\" [--timeout <s>] [--mode <mode>] [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nAppend a hook command for a PR event to this PR. Identity is (command, timeout, mode); an identical hook is a noop (exit 0). Feature events and schedule_due cannot bind at PR scope. Unset vars are not checked here (runtime skips unset vars).\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr add-hook <PRREF> <event> --command \"<shell>\" [--timeout <s>] [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nAppend a hook command for a PR event to this PR. Identity is (command, timeout, mode); an identical hook is a noop (exit 0). Feature events and schedule_due cannot bind at PR scope. Unset vars are not checked here (runtime skips unset vars).\n")
 		return 0
 	}
 	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false, "command": false, "timeout": false, "mode": false}, map[string]*bool{})
