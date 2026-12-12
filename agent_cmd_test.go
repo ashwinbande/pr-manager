@@ -242,6 +242,8 @@ func TestCommandsCatalogDrift(t *testing.T) {
 	// And the new surface is in the spec. A10: every stage-(a) command too.
 	for _, path := range []string{"commands", "skills", "skills list", "skills search", "skills read", "skills add", "agent", "agent setup",
 		"pr set-var", "pr unset-var", "pr list-vars", "pr add-hook", "pr remove-hook", "pr list-hooks",
+		"pr add-schedule", "pr add-schedule-action", "pr remove-schedule-action", "pr remove-schedule", "pr list-schedules",
+		"feature add-schedule", "feature add-schedule-action", "feature remove-schedule-action", "feature remove-schedule", "feature list-schedules",
 		"feature set-var", "feature unset-var", "feature list-vars", "feature add-hook", "feature remove-hook", "feature list-hooks",
 		"config set-var", "config unset-var", "config list-vars"} {
 		if completionNodeFor(path) == nil {
@@ -714,7 +716,9 @@ func TestAgentSetupDefaultsAndRelativeFile(t *testing.T) {
 		"NEVER run `pr-manager pr approve`",
 		"`hooks test --execute`",
 		"without the owner explicitly asking for that action on that PR",
-		"`add-hook`/`add-schedule`",
+		"`add-hook`/`add-schedule`/`add-schedule-action`",
+		"(including `--notify-*` forms) plant daemon-executed actions",
+		"notify-only adds are NOT exempt",
 		"`set-var`/`unset-var`",
 	} {
 		if !strings.Contains(agentSetupBlockCore, want) {

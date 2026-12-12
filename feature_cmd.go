@@ -11,7 +11,7 @@ import (
 // adapter over internal/core: parsing, confirm prompt for archive,
 // envelope/text rendering.
 
-const featureUsage = `Usage: pr-manager feature <create|list|show|archive|unarchive|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|remove-schedule|list-schedules> [options]
+const featureUsage = `Usage: pr-manager feature <create|list|show|archive|unarchive|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules> [options]
 
 Commands:
   create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...]
@@ -28,8 +28,12 @@ Commands:
   remove-hook <name> <event> [--index N]
                                       Remove one feature hook (index required when >1)
   list-hooks <name>                 List effective hooks per scope (global/feature)
-  add-schedule <name> <sname> --cron "<expr>" [--mode feature|per_pr] [--tz <zone>] [--expiry <dur>] [--timeout <s>] --command "<shell>"
-                                       Add a named feature schedule (existing name = exit 2)
+  add-schedule <name> <sname> --cron "<expr>" [--mode feature|per_pr] [--tz <zone>] [--expiry <dur>] (--command "<shell>" [--timeout <s>] | --notify-body "<text>" [--notify-title "<title>"])
+                                       Add a named feature schedule with one initial action (existing name = exit 2)
+  add-schedule-action <name> <sname> (--command "<shell>" [--timeout <s>] | --notify-body "<text>" [--notify-title "<title>"])
+                                       Append an action to a feature schedule (identical action = noop)
+  remove-schedule-action <name> <sname> [--index N]
+                                       Remove one feature schedule action (index required when >1; last action rejected)
   remove-schedule <name> <sname>    Remove one feature schedule (absent = exit 2)
   list-schedules <name>             List feature schedules with next-due + last slot
 
@@ -38,7 +42,7 @@ Global flags: --config-dir <path>, --json, --yes
 
 func (c *cli) cmdFeature(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "pr-manager feature: missing subcommand (create, list, show, archive, unarchive, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, remove-schedule, list-schedules)", "Run 'pr-manager feature --help' for usage")
+		return c.fail("usage_error", "pr-manager feature: missing subcommand (create, list, show, archive, unarchive, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules)", "Run 'pr-manager feature --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -68,6 +72,10 @@ func (c *cli) cmdFeature(args []string) int {
 		return c.cmdFeatureListHooks(args[1:])
 	case "add-schedule":
 		return c.cmdFeatureAddSchedule(args[1:])
+	case "add-schedule-action":
+		return c.cmdFeatureAddScheduleAction(args[1:])
+	case "remove-schedule-action":
+		return c.cmdFeatureRemoveScheduleAction(args[1:])
 	case "remove-schedule":
 		return c.cmdFeatureRemoveSchedule(args[1:])
 	case "list-schedules":

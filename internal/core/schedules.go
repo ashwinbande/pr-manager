@@ -49,41 +49,89 @@ import (
 //     fail. The omitted unit is not shown with an error field
 //     because no partial config survives tolerant decode.
 
-// ScheduleInput is one add-schedule request.
+// ScheduleInput is one add-schedule request: the schedule fields
+// (cron/timezone/expiry/mode, add-schedule only) plus the initial
+// action payload (add-schedule) or the action to append
+// (add-schedule-action), following the SPEC-ACTIONS section 6 flag
+// matrix exactly like HookInput: --command XOR --notify-body
+// (+ optional --notify-title), --timeout on command actions only.
+// The *Set fields record flag presence (even empty) so the
+// present-vs-empty matrix cells decided in core match add-hook.
 type ScheduleInput struct {
 	Cron     string
 	Timezone string
 	Expiry   string // raw as given; "" or "0" = unset
 	Timeout  *int
 	Command  string
-	Mode     string
-	ModeSet  bool
+	// NotifyTitle/NotifyBody are the notify payload (XOR Command).
+	NotifyTitle string
+	NotifyBody  string
+	// CommandSet/NotifyBodySet/NotifyTitleSet record flag presence.
+	CommandSet     bool
+	NotifyBodySet  bool
+	NotifyTitleSet bool
+	Mode           string
+	ModeSet        bool
 }
 
-// ScheduleMutationResult is the outcome of one add/remove-schedule.
+// ScheduleMutationResult is the outcome of one
+// add/remove-schedule(-action). The kind/payload/timeout fields are
+// the affected-action view (SPEC-ACTIONS section 6): add-schedule
+// reports its initial action, add-schedule-action the added (or
+// identical, noop) action, remove-schedule-action the removed
+// action, and remove-schedule the schedule's first action as it
+// stood before removal. A zero-action (old-shape) schedule removed
+// via remove-schedule leaves every affected-action field empty
+// (TimeoutSeconds omitted). Command-kind results keep the
+// pre-notify JSON (kind/notify fields omitted).
 type ScheduleMutationResult struct {
-	Scope          string `json:"scope"` // feature|pr
-	Feature        string `json:"feature,omitempty"`
-	URL            string `json:"url,omitempty"`
-	Name           string `json:"name"`
-	Cron           string `json:"cron"`
-	Timezone       string `json:"timezone,omitempty"`
-	Expiry         string `json:"expiry,omitempty"`
+	Scope    string `json:"scope"` // feature|pr
+	Feature  string `json:"feature,omitempty"`
+	URL      string `json:"url,omitempty"`
+	Name     string `json:"name"`
+	Cron     string `json:"cron"`
+	Timezone string `json:"timezone,omitempty"`
+	Expiry   string `json:"expiry,omitempty"`
+	// Kind is "notify" for notify actions, "" (omitted) for command.
+	Kind string `json:"kind,omitempty"`
+	// Command is the affected command action's shell string
+	// (omitted for notify and for zero-action removals).
+	Command        string `json:"command,omitempty"`
+	NotifyTitle    string `json:"notify_title,omitempty"`
+	NotifyBody     string `json:"notify_body,omitempty"`
 	TimeoutSeconds *int   `json:"timeout_seconds,omitempty"`
-	Command        string `json:"command"`
 	// Mode is the stored mode ("per_pr"; "" = feature default
 	// omitted / PR scope).
 	Mode string `json:"mode,omitempty"`
+	// Noop is set when add-schedule-action found the identical
+	// action already present and wrote nothing.
+	Noop bool `json:"noop,omitempty"`
+}
+
+// ScheduleActionEntry is one action in a list-schedules view
+// (SPEC-ACTIONS section 6): kind/command/notify fields follow the
+// omitempty contract (command entries omit kind/notify, notify
+// entries omit command) while timeout_seconds is ALWAYS present
+// (0 for notify actions and unset command timeouts) — list views
+// show the stored state, unlike result objects which omit.
+type ScheduleActionEntry struct {
+	Kind           string `json:"kind,omitempty"` // "notify"; "" = command
+	Command        string `json:"command,omitempty"`
+	NotifyTitle    string `json:"notify_title,omitempty"`
+	NotifyBody     string `json:"notify_body,omitempty"`
+	TimeoutSeconds int    `json:"timeout_seconds"`
 }
 
 // ScheduleListEntry is one schedule in a list-schedules view.
 type ScheduleListEntry struct {
-	Name           string `json:"name"`
-	Cron           string `json:"cron"`
-	Timezone       string `json:"timezone,omitempty"`
-	Expiry         string `json:"expiry,omitempty"`
-	TimeoutSeconds *int   `json:"timeout_seconds,omitempty"`
-	Command        string `json:"command"`
+	Name     string `json:"name"`
+	Cron     string `json:"cron"`
+	Timezone string `json:"timezone,omitempty"`
+	Expiry   string `json:"expiry,omitempty"`
+	// Actions is every action of the schedule, in list order.
+	// Actions-less (old-shape) units never reach a listing (the
+	// tolerant decode drops them; see scheduleListEntries).
+	Actions []ScheduleActionEntry `json:"actions"`
 	// Mode is the effective mode at feature scope ("feature" when
 	// the file stores no mode field); omitted at PR scope.
 	Mode string `json:"mode,omitempty"`
@@ -129,16 +177,84 @@ func effectiveScheduleMode(mode string) string {
 	return mode
 }
 
+// scheduleActionFromInput validates one schedule action request
+// (the initial action of add-schedule, or the action appended by
+// add-schedule-action) against the SPEC-ACTIONS section 6 flag
+// matrix — the same cells validateHookInput applies to add-hook:
+// exactly one kind, command shell rules via ScanCommand, notify
+// plain grammar via ScanPlainText, no timeout on notify. It
+// returns the stored action (no mode: schedule actions never
+// carry one; the schedule-level mode governs fan-out).
+func scheduleActionFromInput(in ScheduleInput) (store.HookConfig, error) {
+	hi := HookInput{
+		Command: in.Command, NotifyTitle: in.NotifyTitle, NotifyBody: in.NotifyBody,
+		CommandSet: in.CommandSet, NotifyBodySet: in.NotifyBodySet, NotifyTitleSet: in.NotifyTitleSet,
+		Timeout: in.Timeout,
+	}
+	commandPresent, bodyPresent, titlePresent := hookKindPresence(hi)
+	notifyPresent := bodyPresent || titlePresent
+	switch {
+	case commandPresent && notifyPresent:
+		return store.HookConfig{}, usageError("conflicting_hook_kinds",
+			"--command and --notify-body/--notify-title are mutually exclusive (pass exactly one action kind)",
+			"Pass --command \"<shell>\" OR --notify-body \"<text>\" [--notify-title \"<title>\"]")
+	case notifyPresent:
+		if !bodyPresent {
+			return store.HookConfig{}, usageError("invalid_notify_body",
+				"--notify-title requires --notify-body (a notify action needs a body)",
+				"Pass --notify-body \"<text>\"")
+		}
+		if strings.TrimSpace(in.NotifyBody) == "" {
+			return store.HookConfig{}, usageError("invalid_notify_body",
+				"notify body must not be empty",
+				"Pass a non-empty --notify-body \"<text>\"")
+		}
+		if in.Timeout != nil {
+			return store.HookConfig{}, usageError("invalid_timeout",
+				"--timeout is not allowed on notify actions (notify has no timeout)",
+				"Drop --timeout for a --notify-body action")
+		}
+		if titlePresent {
+			if problems := config.ScanPlainText(in.NotifyTitle); len(problems) > 0 {
+				return store.HookConfig{}, usageError("invalid_notify_title",
+					fmt.Sprintf("invalid notify title %q: %s", in.NotifyTitle, joinProblems(problems)),
+					"Use plain {{placeholder}} tokens; quotes are literal text in notify")
+			}
+		}
+		if problems := config.ScanPlainText(in.NotifyBody); len(problems) > 0 {
+			return store.HookConfig{}, usageError("invalid_notify_body",
+				fmt.Sprintf("invalid notify body %q: %s", in.NotifyBody, joinProblems(problems)),
+				"Use plain {{placeholder}} tokens; quotes are literal text in notify")
+		}
+	default: // command kind (or neither: the empty-command bar below)
+		if strings.TrimSpace(in.Command) == "" {
+			return store.HookConfig{}, usageError("invalid_schedule_command",
+				"schedule command must not be empty",
+				"Pass --command \"<shell>\" or --notify-body \"<text>\"")
+		}
+		if problems := config.ScanCommand(in.Command); len(problems) > 0 {
+			return store.HookConfig{}, usageError("invalid_schedule_command",
+				fmt.Sprintf("invalid schedule command %q: %s", in.Command, joinProblems(problems)),
+				"Use bare {{placeholder}} tokens (never quoted) and known $PR_MANAGER_* env vars")
+		}
+		if in.Timeout != nil && *in.Timeout <= 0 {
+			return store.HookConfig{}, usageError("invalid_timeout",
+				fmt.Sprintf("schedule timeout must be positive, got %d", *in.Timeout),
+				"Pass --timeout <positive seconds> or omit --timeout")
+		}
+	}
+	return hookConfigFromInput(hi, ""), nil
+}
+
 // validateScheduleInput applies the add-schedule bars and returns the
-// ScheduleConfig to store. scope is "pr" or "feature".
+// ScheduleConfig to store (one initial action built from the matrix
+// flags; --timeout lands on that action, command kind only). scope
+// is "pr" or "feature".
 func validateScheduleInput(scope string, in ScheduleInput) (store.ScheduleConfig, error) {
 	cfg := store.ScheduleConfig{
 		Cron:     strings.TrimSpace(in.Cron),
 		Timezone: strings.TrimSpace(in.Timezone),
 	}
-	// T1 bridge (T5 owns the full node reader/writer + notify flags):
-	// the single --command initial action is built at the successful
-	// end of this function (see below).
 	if cfg.Cron == "" {
 		return cfg, usageError("invalid_schedule_cron",
 			"schedule cron must not be empty",
@@ -149,19 +265,9 @@ func validateScheduleInput(scope string, in ScheduleInput) (store.ScheduleConfig
 			fmt.Sprintf("invalid schedule cron/timezone: %v", err),
 			"Use a 5-field cron expression (no @every, no embedded CRON_TZ=) and a valid --tz zone")
 	}
-	if strings.TrimSpace(in.Command) == "" {
-		return cfg, usageError("invalid_schedule_command",
-			"schedule command must not be empty",
-			"Pass --command \"<shell>\"")
-	}
-	if problems := config.ScanCommand(in.Command); len(problems) > 0 {
-		messages := make([]string, len(problems))
-		for i, p := range problems {
-			messages[i] = p.Message
-		}
-		return cfg, usageError("invalid_schedule_command",
-			fmt.Sprintf("invalid schedule command %q: %s", in.Command, strings.Join(messages, "; ")),
-			"Use bare {{placeholder}} tokens (never quoted) and known $PR_MANAGER_* env vars")
+	action, aerr := scheduleActionFromInput(in)
+	if aerr != nil {
+		return cfg, aerr
 	}
 	if expiry := strings.TrimSpace(in.Expiry); expiry != "" {
 		d, err := time.ParseDuration(expiry)
@@ -174,11 +280,6 @@ func validateScheduleInput(scope string, in ScheduleInput) (store.ScheduleConfig
 			cfg.Expiry = expiry
 		}
 		// d == 0 ("0"): unset — omit the field.
-	}
-	if in.Timeout != nil && *in.Timeout <= 0 {
-		return cfg, usageError("invalid_timeout",
-			fmt.Sprintf("schedule timeout must be positive, got %d", *in.Timeout),
-			"Pass --timeout <positive seconds> or omit --timeout")
 	}
 	switch scope {
 	case "pr":
@@ -201,18 +302,73 @@ func validateScheduleInput(scope string, in ScheduleInput) (store.ScheduleConfig
 			}
 		}
 	}
-	cfg.Actions = []store.HookConfig{{Command: in.Command, TimeoutSeconds: in.Timeout}}
+	cfg.Actions = []store.HookConfig{action}
 	return cfg, nil
 }
 
-// firstScheduleAction is the T1 bridge accessor (T5 replaces the
-// result/list views with affected-action shapes): the schedule's
-// first action, or an empty action for an actions-less schedule.
-func firstScheduleAction(cfg store.ScheduleConfig) store.HookConfig {
-	if len(cfg.Actions) > 0 {
-		return cfg.Actions[0]
+// setScheduleMutationAction fills the affected-action fields of a
+// ScheduleMutationResult from one stored action (notify actions
+// leave Command/TimeoutSeconds empty; a zero action — the
+// zero-action remove-schedule case — leaves everything empty).
+func setScheduleMutationAction(result *ScheduleMutationResult, act store.HookConfig) {
+	result.Kind = ""
+	result.Command = ""
+	result.NotifyTitle = ""
+	result.NotifyBody = ""
+	result.TimeoutSeconds = nil
+	if act.Notify != nil {
+		result.Kind = "notify"
+		result.NotifyTitle = act.Notify.Title
+		result.NotifyBody = act.Notify.Body
+		return
 	}
-	return store.HookConfig{}
+	result.Command = act.Command
+	result.TimeoutSeconds = act.TimeoutSeconds
+}
+
+// scheduleActionListEntry builds the list view of one stored
+// action: timeout_seconds always present (0 for notify/unset).
+func scheduleActionListEntry(act store.HookConfig) ScheduleActionEntry {
+	entry := ScheduleActionEntry{}
+	if act.Notify != nil {
+		entry.Kind = "notify"
+		entry.NotifyTitle = act.Notify.Title
+		entry.NotifyBody = act.Notify.Body
+		return entry
+	}
+	entry.Command = act.Command
+	if act.TimeoutSeconds != nil {
+		entry.TimeoutSeconds = *act.TimeoutSeconds
+	}
+	return entry
+}
+
+// scheduleActionIdentityEqual reports whether two schedule actions
+// are the same identity (kind, payload, timeout_seconds) with the
+// SPEC-ACTIONS section 2 effective-title normalization (absent
+// title ≡ explicit "pr-manager"); timeout nil vs set differ.
+// Schedule actions carry no mode, so none is compared.
+func scheduleActionIdentityEqual(a, b store.HookConfig) bool {
+	if (a.Notify == nil) != (b.Notify == nil) {
+		return false
+	}
+	if a.Notify != nil {
+		if a.Notify.Body != b.Notify.Body {
+			return false
+		}
+		if effectiveNotifyTitle(a.Notify.Title) != effectiveNotifyTitle(b.Notify.Title) {
+			return false
+		}
+	} else if a.Command != b.Command {
+		return false
+	}
+	if (a.TimeoutSeconds == nil) != (b.TimeoutSeconds == nil) {
+		return false
+	}
+	if a.TimeoutSeconds != nil && *a.TimeoutSeconds != *b.TimeoutSeconds {
+		return false
+	}
+	return true
 }
 
 // --- Node-tree schedules-block helpers ---------------------------------------
@@ -245,9 +401,9 @@ func ensureSchedulesBlock(entry *yaml.Node) (*yaml.Node, error) {
 }
 
 // scheduleEntryNode builds the node for a stored schedule: cron,
-// timezone?, mode?, expiry?, then actions: (T1 bridge shape; T5 owns
-// the full writer contract). Each action writes command first, then
-// timeout_seconds when set.
+// timezone?, mode?, expiry?, then actions: — each action built by
+// hookEntryNode (kind key first; notify title only when non-empty),
+// with any mode stripped (schedule actions never carry mode:).
 func scheduleEntryNode(cfg store.ScheduleConfig) *yaml.Node {
 	item := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	add := func(key, value string) {
@@ -265,15 +421,179 @@ func scheduleEntryNode(cfg store.ScheduleConfig) *yaml.Node {
 	}
 	actions := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 	for _, act := range cfg.Actions {
-		actionItem := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		actionItem.Content = append(actionItem.Content, store.StringNode("command"), store.StringNode(act.Command))
-		if act.TimeoutSeconds != nil {
-			actionItem.Content = append(actionItem.Content, store.StringNode("timeout_seconds"), store.IntNode(int64(*act.TimeoutSeconds)))
-		}
-		actions.Content = append(actions.Content, actionItem)
+		act.Mode = ""
+		actions.Content = append(actions.Content, hookEntryNode(act))
 	}
 	item.Content = append(item.Content, store.StringNode("actions"), actions)
 	return item
+}
+
+// scheduleActionFromNode reads one schedule action node via
+// hookConfigFromNode (exactly one kind; notify mapping with scalar
+// title/body), then applies the schedule-action bars: no mode:
+// inside actions (the schedule-level mode governs), and no
+// timeout_seconds on a notify action. Malformed nodes are the
+// existing bad() shape: tracking_invalid, exit 2, nothing written.
+func scheduleActionFromNode(item *yaml.Node, ordinal int) (store.HookConfig, error) {
+	bad := func(msg string) (store.HookConfig, error) {
+		return store.HookConfig{}, usageError("tracking_invalid",
+			fmt.Sprintf("tracking.yaml: schedule action %d: %s", ordinal, msg),
+			"Fix the malformed schedule entry in tracking.yaml (remove and re-add the schedule); nothing was written")
+	}
+	act, err := hookConfigFromNode(item, "tracking")
+	if err != nil {
+		var ce *Error
+		if errors.As(err, &ce) {
+			return bad(strings.TrimPrefix(ce.Message, "tracking.yaml: "))
+		}
+		return bad(err.Error())
+	}
+	if act.Mode != "" {
+		return bad("mode is not allowed inside schedule actions (the schedule-level mode governs all its actions)")
+	}
+	if act.Notify != nil && act.TimeoutSeconds != nil {
+		return bad("timeout_seconds is not allowed on notify actions")
+	}
+	act.Mode = ""
+	return act, nil
+}
+
+// scheduleConfigFromNode reads one stored schedule node (the
+// node-reader contract of SPEC-ACTIONS section 6): scalar
+// cron/timezone/mode/expiry, plus the actions: list read per
+// action by scheduleActionFromNode. An old-shape node (top-level
+// command:/timeout_seconds:, no actions:) or any malformed action
+// is tracking_invalid (exit 2) — callers write nothing, so no
+// partial write and no orphaned command: can result. Recovery is
+// remove + re-add (remove-schedule stays tolerant, see
+// removeScheduleOnEntry).
+func scheduleConfigFromNode(item *yaml.Node) (store.ScheduleConfig, error) {
+	bad := func(msg string) (store.ScheduleConfig, error) {
+		return store.ScheduleConfig{}, usageError("tracking_invalid",
+			fmt.Sprintf("tracking.yaml: %s", msg),
+			"Fix the malformed schedule entry in tracking.yaml (remove and re-add the schedule); nothing was written")
+	}
+	if item == nil || item.Kind != yaml.MappingNode {
+		return bad("schedule entry must be a mapping with cron and actions")
+	}
+	for _, oldKey := range []string{"command", "timeout_seconds"} {
+		if n := store.MappingGet(item, oldKey); n != nil && !isNullNode(n) {
+			return bad(fmt.Sprintf("schedule entry carries top-level %s:, which is no longer valid (schedules carry an actions: list); remove and re-add the schedule", oldKey))
+		}
+	}
+	cfg := store.ScheduleConfig{
+		Cron:     scalarValue(item, "cron"),
+		Timezone: scalarValue(item, "timezone"),
+		Mode:     scalarValue(item, "mode"),
+		Expiry:   scalarValue(item, "expiry"),
+	}
+	actionsNode := store.MappingGet(item, "actions")
+	if actionsNode == nil || isNullNode(actionsNode) {
+		return bad("schedule entry must have an actions: list (old-shape schedules carry command: instead); remove and re-add the schedule")
+	}
+	if actionsNode.Kind != yaml.SequenceNode {
+		return bad("schedule actions must be a list")
+	}
+	if len(actionsNode.Content) == 0 {
+		return bad("schedule actions must not be empty (a schedule needs at least one action); remove and re-add the schedule")
+	}
+	for i, actionNode := range actionsNode.Content {
+		act, err := scheduleActionFromNode(actionNode, i)
+		if err != nil {
+			return store.ScheduleConfig{}, err
+		}
+		cfg.Actions = append(cfg.Actions, act)
+	}
+	return cfg, nil
+}
+
+// errScheduleActionNoop aborts an updateTracking mutation without
+// writing: add-schedule-action found the identical action already
+// present (validated against the node tree first, so a malformed
+// node still errors instead of nooping).
+var errScheduleActionNoop = errors.New("schedule action already present")
+
+// addScheduleActionOnEntry appends action to entry's
+// schedules[name] actions: list. An identical action already
+// present reports noop=true and appends nothing (the caller turns
+// that into errScheduleActionNoop so the file is not rewritten).
+// Unknown schedule, old-shape, or malformed nodes are exit 2 with
+// nothing written. Returns the schedule as read before the append.
+func addScheduleActionOnEntry(entry *yaml.Node, scope, name string, action store.HookConfig) (store.ScheduleConfig, bool, error) {
+	block, err := schedulesBlockOf(entry)
+	if err != nil {
+		return store.ScheduleConfig{}, false, err
+	}
+	node := (*yaml.Node)(nil)
+	if block != nil {
+		node = store.MappingGet(block, name)
+	}
+	if node == nil {
+		return store.ScheduleConfig{}, false, scheduleNotFoundError(scope, name, block)
+	}
+	cfg, err := scheduleConfigFromNode(node)
+	if err != nil {
+		return store.ScheduleConfig{}, false, err
+	}
+	for _, have := range cfg.Actions {
+		if scheduleActionIdentityEqual(have, action) {
+			return cfg, true, nil
+		}
+	}
+	seq := store.MappingGet(node, "actions")
+	seq.Style &^= yaml.FlowStyle
+	action.Mode = ""
+	seq.Content = append(seq.Content, hookEntryNode(action))
+	return cfg, false, nil
+}
+
+// removeScheduleActionOnEntry removes one action from entry's
+// schedules[name], mirroring removeHookOnEntry: --index is optional
+// iff the schedule has exactly 1 action, required when > 1, and
+// out-of-range is exit 2. Removing the schedule's last remaining
+// action is exit 2 (remove the schedule instead). Malformed /
+// old-shape nodes are exit 2 with nothing written.
+func removeScheduleActionOnEntry(entry *yaml.Node, scope, name string, index *int) (store.ScheduleConfig, store.HookConfig, error) {
+	notRange := func(idx int, n int) (store.ScheduleConfig, store.HookConfig, error) {
+		return store.ScheduleConfig{}, store.HookConfig{}, usageError("schedule_action_not_found",
+			fmt.Sprintf("schedule action index %d out of range for schedule %q (%d actions, 0-based)", idx, name, n),
+			"Run list-schedules on this entry to see its schedules and actions")
+	}
+	block, err := schedulesBlockOf(entry)
+	if err != nil {
+		return store.ScheduleConfig{}, store.HookConfig{}, err
+	}
+	node := (*yaml.Node)(nil)
+	if block != nil {
+		node = store.MappingGet(block, name)
+	}
+	if node == nil {
+		return store.ScheduleConfig{}, store.HookConfig{}, scheduleNotFoundError(scope, name, block)
+	}
+	cfg, err := scheduleConfigFromNode(node)
+	if err != nil {
+		return store.ScheduleConfig{}, store.HookConfig{}, err
+	}
+	idx := 0
+	if index != nil {
+		idx = *index
+	} else if len(cfg.Actions) > 1 {
+		return store.ScheduleConfig{}, store.HookConfig{}, usageError("schedule_action_index_required",
+			fmt.Sprintf("schedule %q has %d actions: --index N is required (0-based)", name, len(cfg.Actions)),
+			"Pass --index <0-based position in the schedule's actions>")
+	}
+	if idx < 0 || idx >= len(cfg.Actions) {
+		return notRange(idx, len(cfg.Actions))
+	}
+	if len(cfg.Actions) == 1 {
+		return store.ScheduleConfig{}, store.HookConfig{}, usageError("last_schedule_action",
+			fmt.Sprintf("schedule %q has only one action: removing the last action via remove-schedule-action is not allowed", name),
+			"Remove the schedule instead ('remove-schedule'), or add another action first")
+	}
+	removed := cfg.Actions[idx]
+	seq := store.MappingGet(node, "actions")
+	seq.Content = append(seq.Content[:idx], seq.Content[idx+1:]...)
+	return cfg, removed, nil
 }
 
 func scheduleNamesOfBlock(block *yaml.Node) []string {
@@ -378,14 +698,22 @@ func (s *Service) scheduleListEntries(scope string, schedules map[string]store.S
 	out := make([]ScheduleListEntry, 0, len(schedules))
 	for _, name := range sortedScheduleNames(schedules) {
 		cfg := schedules[name]
-		action := firstScheduleAction(cfg)
+		if len(cfg.Actions) == 0 {
+			// Actions-less (old-shape) units are omitted (SPEC-
+			// ACTIONS section 6); the tolerant list decode already
+			// drops them, this keeps the listing omission pinned
+			// at the view builder too.
+			continue
+		}
 		entry := ScheduleListEntry{
-			Name:           name,
-			Cron:           cfg.Cron,
-			Timezone:       cfg.Timezone,
-			Expiry:         cfg.Expiry,
-			TimeoutSeconds: action.TimeoutSeconds,
-			Command:        action.Command,
+			Name:     name,
+			Cron:     cfg.Cron,
+			Timezone: cfg.Timezone,
+			Expiry:   cfg.Expiry,
+			Actions:  make([]ScheduleActionEntry, 0, len(cfg.Actions)),
+		}
+		for _, act := range cfg.Actions {
+			entry.Actions = append(entry.Actions, scheduleActionListEntry(act))
 		}
 		if scope == "feature" {
 			entry.Mode = effectiveScheduleMode(cfg.Mode)
@@ -438,13 +766,13 @@ func featureScheduleSlots(st *store.State, name string) map[string]store.Schedul
 	return fs.Schedules
 }
 
-func scheduleMutationResult(scope, feature, url, name string, cfg store.ScheduleConfig) ScheduleMutationResult {
-	action := firstScheduleAction(cfg)
-	return ScheduleMutationResult{
+func scheduleMutationResult(scope, feature, url, name string, cfg store.ScheduleConfig, affected store.HookConfig) ScheduleMutationResult {
+	result := ScheduleMutationResult{
 		Scope: scope, Feature: feature, URL: url, Name: name,
-		Cron: cfg.Cron, Timezone: cfg.Timezone, Expiry: cfg.Expiry,
-		TimeoutSeconds: action.TimeoutSeconds, Command: action.Command, Mode: cfg.Mode,
+		Cron: cfg.Cron, Timezone: cfg.Timezone, Expiry: cfg.Expiry, Mode: cfg.Mode,
 	}
+	setScheduleMutationAction(&result, affected)
+	return result
 }
 
 // --- PR schedules --------------------------------------------------------------
@@ -481,7 +809,7 @@ func (s *Service) AddPRSchedule(ref PRRef, name string, in ScheduleInput) (Sched
 		}
 		return ScheduleMutationResult{}, scheduleExistsError("pr", name, block)
 	}
-	result := scheduleMutationResult("pr", resolved.Feature, resolved.PR.URL, name, cfg)
+	result := scheduleMutationResult("pr", resolved.Feature, resolved.PR.URL, name, cfg, cfg.Actions[0])
 	err = s.updateTracking(func(doc *yaml.Node) error {
 		if err := ensureTrackingDoc(doc); err != nil {
 			return err
@@ -540,10 +868,112 @@ func (s *Service) RemovePRSchedule(ref PRRef, name string) (ScheduleMutationResu
 		result.Cron = removed.Cron
 		result.Timezone = removed.Timezone
 		result.Expiry = removed.Expiry
-		action := firstScheduleAction(removed)
-		result.TimeoutSeconds = action.TimeoutSeconds
-		result.Command = action.Command
+		if len(removed.Actions) > 0 {
+			setScheduleMutationAction(&result, removed.Actions[0])
+		}
 		result.Mode = removed.Mode
+		return nil
+	})
+	if err != nil {
+		return ScheduleMutationResult{}, err
+	}
+	return result, nil
+}
+
+// AddPRScheduleAction appends one action to a PR schedule
+// (SPEC-ACTIONS section 6): matrix flags validated first, unknown
+// schedule and old-shape/malformed nodes exit 2 with nothing
+// written, and an identical action already present is a noop
+// (exit 0, file untouched). The result reports the added action.
+func (s *Service) AddPRScheduleAction(ref PRRef, name string, in ScheduleInput) (ScheduleMutationResult, error) {
+	if err := s.requireStore(); err != nil {
+		return ScheduleMutationResult{}, err
+	}
+	name, err := validateScheduleName(name)
+	if err != nil {
+		return ScheduleMutationResult{}, err
+	}
+	action, verr := scheduleActionFromInput(in)
+	if verr != nil {
+		return ScheduleMutationResult{}, verr
+	}
+	resolved, err := s.Resolve(ref)
+	if err != nil {
+		return ScheduleMutationResult{}, err
+	}
+	result := ScheduleMutationResult{Scope: "pr", Feature: resolved.Feature, URL: resolved.PR.URL, Name: name}
+	setScheduleMutationAction(&result, action)
+	err = s.updateTracking(func(doc *yaml.Node) error {
+		if err := ensureTrackingDoc(doc); err != nil {
+			return err
+		}
+		_, prNode, err := findPRNode(doc, resolved.PR.URL)
+		if err != nil {
+			return err
+		}
+		if prNode == nil {
+			return usageError("pr_not_found", fmt.Sprintf("no tracked PR matches %q (it may have been removed by a hand edit)", ref.Raw), "")
+		}
+		cfg, noop, aerr := addScheduleActionOnEntry(prNode, "pr", name, action)
+		if aerr != nil {
+			return aerr
+		}
+		result.Cron = cfg.Cron
+		result.Timezone = cfg.Timezone
+		result.Expiry = cfg.Expiry
+		result.Mode = cfg.Mode
+		if noop {
+			result.Noop = true
+			return errScheduleActionNoop
+		}
+		return nil
+	})
+	if errors.Is(err, errScheduleActionNoop) {
+		return result, nil
+	}
+	if err != nil {
+		return ScheduleMutationResult{}, err
+	}
+	return result, nil
+}
+
+// RemovePRScheduleAction removes one action from a PR schedule
+// (mirrors remove-hook's --index rules; the last remaining action
+// cannot be removed this way). The result reports the removed
+// action.
+func (s *Service) RemovePRScheduleAction(ref PRRef, name string, index *int) (ScheduleMutationResult, error) {
+	if err := s.requireStore(); err != nil {
+		return ScheduleMutationResult{}, err
+	}
+	name, err := validateScheduleName(name)
+	if err != nil {
+		return ScheduleMutationResult{}, err
+	}
+	resolved, err := s.Resolve(ref)
+	if err != nil {
+		return ScheduleMutationResult{}, err
+	}
+	result := ScheduleMutationResult{Scope: "pr", Feature: resolved.Feature, URL: resolved.PR.URL, Name: name}
+	err = s.updateTracking(func(doc *yaml.Node) error {
+		if err := ensureTrackingDoc(doc); err != nil {
+			return err
+		}
+		_, prNode, err := findPRNode(doc, resolved.PR.URL)
+		if err != nil {
+			return err
+		}
+		if prNode == nil {
+			return usageError("pr_not_found", fmt.Sprintf("no tracked PR matches %q (it may have been removed by a hand edit)", ref.Raw), "")
+		}
+		cfg, removed, rerr := removeScheduleActionOnEntry(prNode, "pr", name, index)
+		if rerr != nil {
+			return rerr
+		}
+		result.Cron = cfg.Cron
+		result.Timezone = cfg.Timezone
+		result.Expiry = cfg.Expiry
+		result.Mode = cfg.Mode
+		setScheduleMutationAction(&result, removed)
 		return nil
 	})
 	if err != nil {
@@ -613,7 +1043,7 @@ func (s *Service) AddFeatureSchedule(featureName, name string, in ScheduleInput)
 		}
 		return ScheduleMutationResult{}, scheduleExistsError("feature", name, block)
 	}
-	result := scheduleMutationResult("feature", featureName, "", name, cfg)
+	result := scheduleMutationResult("feature", featureName, "", name, cfg, cfg.Actions[0])
 	err = s.updateTracking(func(doc *yaml.Node) error {
 		if err := ensureTrackingDoc(doc); err != nil {
 			return err
@@ -682,10 +1112,117 @@ func (s *Service) RemoveFeatureSchedule(featureName, name string) (ScheduleMutat
 		result.Cron = removed.Cron
 		result.Timezone = removed.Timezone
 		result.Expiry = removed.Expiry
-		action := firstScheduleAction(removed)
-		result.TimeoutSeconds = action.TimeoutSeconds
-		result.Command = action.Command
+		if len(removed.Actions) > 0 {
+			setScheduleMutationAction(&result, removed.Actions[0])
+		}
 		result.Mode = removed.Mode
+		return nil
+	})
+	if err != nil {
+		return ScheduleMutationResult{}, err
+	}
+	return result, nil
+}
+
+// AddFeatureScheduleAction appends one action to a feature
+// schedule (see AddPRScheduleAction for the contract).
+func (s *Service) AddFeatureScheduleAction(featureName, name string, in ScheduleInput) (ScheduleMutationResult, error) {
+	if err := s.requireStore(); err != nil {
+		return ScheduleMutationResult{}, err
+	}
+	name, err := validateScheduleName(name)
+	if err != nil {
+		return ScheduleMutationResult{}, err
+	}
+	action, verr := scheduleActionFromInput(in)
+	if verr != nil {
+		return ScheduleMutationResult{}, verr
+	}
+	featureName, err = validateFeatureName(featureName)
+	if err != nil {
+		return ScheduleMutationResult{}, err
+	}
+	result := ScheduleMutationResult{Scope: "feature", Feature: featureName, Name: name}
+	setScheduleMutationAction(&result, action)
+	err = s.updateTracking(func(doc *yaml.Node) error {
+		if err := ensureTrackingDoc(doc); err != nil {
+			return err
+		}
+		seq, err := featuresSeq(doc)
+		if err != nil {
+			return err
+		}
+		node := findFeatureNode(seq, featureName)
+		if node == nil {
+			fresh, derr := decodeTrackingDoc(doc)
+			if derr != nil {
+				return derr
+			}
+			return featureNotFoundError(featureName, fresh)
+		}
+		cfg, noop, aerr := addScheduleActionOnEntry(node, "feature", name, action)
+		if aerr != nil {
+			return aerr
+		}
+		result.Cron = cfg.Cron
+		result.Timezone = cfg.Timezone
+		result.Expiry = cfg.Expiry
+		result.Mode = cfg.Mode
+		if noop {
+			result.Noop = true
+			return errScheduleActionNoop
+		}
+		return nil
+	})
+	if errors.Is(err, errScheduleActionNoop) {
+		return result, nil
+	}
+	if err != nil {
+		return ScheduleMutationResult{}, err
+	}
+	return result, nil
+}
+
+// RemoveFeatureScheduleAction removes one action from a feature
+// schedule (see RemovePRScheduleAction for the contract).
+func (s *Service) RemoveFeatureScheduleAction(featureName, name string, index *int) (ScheduleMutationResult, error) {
+	if err := s.requireStore(); err != nil {
+		return ScheduleMutationResult{}, err
+	}
+	name, err := validateScheduleName(name)
+	if err != nil {
+		return ScheduleMutationResult{}, err
+	}
+	featureName, err = validateFeatureName(featureName)
+	if err != nil {
+		return ScheduleMutationResult{}, err
+	}
+	result := ScheduleMutationResult{Scope: "feature", Feature: featureName, Name: name}
+	err = s.updateTracking(func(doc *yaml.Node) error {
+		if err := ensureTrackingDoc(doc); err != nil {
+			return err
+		}
+		seq, err := featuresSeq(doc)
+		if err != nil {
+			return err
+		}
+		node := findFeatureNode(seq, featureName)
+		if node == nil {
+			fresh, derr := decodeTrackingDoc(doc)
+			if derr != nil {
+				return derr
+			}
+			return featureNotFoundError(featureName, fresh)
+		}
+		cfg, removed, rerr := removeScheduleActionOnEntry(node, "feature", name, index)
+		if rerr != nil {
+			return rerr
+		}
+		result.Cron = cfg.Cron
+		result.Timezone = cfg.Timezone
+		result.Expiry = cfg.Expiry
+		result.Mode = cfg.Mode
+		setScheduleMutationAction(&result, removed)
 		return nil
 	})
 	if err != nil {
@@ -738,23 +1275,28 @@ func removeScheduleOnEntry(entry *yaml.Node, scope, name string) (store.Schedule
 		removed.Timezone = scalarValue(node, "timezone")
 		removed.Mode = scalarValue(node, "mode")
 		removed.Expiry = scalarValue(node, "expiry")
-		// T1 bridge: carry the first action's command/timeout (T5
-		// owns the full affected-action result). An old-shape node
-		// (no actions:) yields an empty action, as in section 6.
-		if actionsNode := store.MappingGet(node, "actions"); actionsNode != nil && actionsNode.Kind == yaml.SequenceNode && len(actionsNode.Content) > 0 {
-			if first := actionsNode.Content[0]; first != nil && first.Kind == yaml.MappingNode {
-				act := store.HookConfig{Command: scalarValue(first, "command")}
+		// Tolerant scalar read of every action (SPEC-ACTIONS
+		// section 6: remove-schedule succeeds on old-shape and
+		// malformed nodes — recovery depends on it). The result
+		// reports the first action as affected; an old-shape node
+		// (no actions:) yields zero actions.
+		if actionsNode := store.MappingGet(node, "actions"); actionsNode != nil && actionsNode.Kind == yaml.SequenceNode {
+			for _, item := range actionsNode.Content {
+				if item == nil || item.Kind != yaml.MappingNode {
+					continue
+				}
+				act := store.HookConfig{Command: scalarValue(item, "command")}
 				if act.Command == "" {
-					if notifyNode := store.MappingGet(first, "notify"); notifyNode != nil && notifyNode.Kind == yaml.MappingNode {
+					if notifyNode := store.MappingGet(item, "notify"); notifyNode != nil && notifyNode.Kind == yaml.MappingNode {
 						act.Notify = &store.NotifyConfig{Title: scalarValue(notifyNode, "title"), Body: scalarValue(notifyNode, "body")}
 					}
 				}
-				if tNode := store.MappingGet(first, "timeout_seconds"); tNode != nil {
+				if tNode := store.MappingGet(item, "timeout_seconds"); tNode != nil {
 					if n, cerr := parseScheduleTimeout(tNode.Value); cerr == nil {
 						act.TimeoutSeconds = &n
 					}
 				}
-				removed.Actions = []store.HookConfig{act}
+				removed.Actions = append(removed.Actions, act)
 			}
 		}
 	}

@@ -30,6 +30,20 @@ func scheduleList(t *testing.T, data map[string]any) []map[string]any {
 	return out
 }
 
+func scheduleActions(t *testing.T, entry map[string]any) []map[string]any {
+	t.Helper()
+	raw, _ := entry["actions"].([]any)
+	out := make([]map[string]any, 0, len(raw))
+	for _, a := range raw {
+		m, _ := a.(map[string]any)
+		if m == nil {
+			t.Fatalf("schedule action not a map: %v (entry %v)", a, entry)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
 func scheduleByName(t *testing.T, data map[string]any, name string) map[string]any {
 	t.Helper()
 	for _, s := range scheduleList(t, data) {
@@ -238,7 +252,7 @@ features:
 	if got := scheduleList(t, data); len(got) != 1 || got[0]["name"] != "good" {
 		t.Fatalf("pr list with bad-shaped sibling = %v, want only [good]", got)
 	}
-	if got := scheduleByName(t, data, "good"); got["command"] != "echo good" || got["timeout_seconds"].(float64) != 5 {
+	if got := scheduleByName(t, data, "good"); len(scheduleActions(t, got)) != 1 || scheduleActions(t, got)[0]["command"] != "echo good" || scheduleActions(t, got)[0]["timeout_seconds"].(float64) != 5 {
 		t.Errorf("good entry = %v", got)
 	}
 	// Feature list: same tolerant behaviour at feature scope.
@@ -925,5 +939,382 @@ features:
 	data2 := dataMap(t, decodeJSONEnvelope(t, stdout))
 	if _, present := data2["next_schedule"]; present {
 		t.Errorf("next_schedule present with no schedules: %v", data2["next_schedule"])
+	}
+}
+
+// --- SPEC-ACTIONS T5: schedule actions ----------------------------------------
+
+func TestScheduleActionsRoundTripPR(t *testing.T) {
+	dir := t.TempDir()
+	initViaCLI(t, dir)
+	mustRun(t, dir, "feature", "create", "Alpha")
+	mustRun(t, dir, "pr", "add", cliBackend7002, "--feature", "Alpha")
+
+	// create: one initial command action, timeout on the action.
+	data := runHookJSON(t, dir, "pr", "add-schedule", cliBackend7002, "daily", "--cron", "0 9 * * *", "--timeout", "5", "--command", "echo one")
+	if data["command"] != "echo one" || data["timeout_seconds"].(float64) != 5 {
+		t.Errorf("add-schedule data = %v, want affected command+timeout 5", data)
+	}
+	assertNoKey(t, data, "kind")
+	assertNoKey(t, data, "notify_title")
+	assertNoKey(t, data, "notify_body")
+
+	// append: notify action (affected-action view of the added one).
+	data = runHookJSON(t, dir, "pr", "add-schedule-action", cliBackend7002, "daily", "--notify-body", "hi {{pr_number}}", "--notify-title", "T")
+	if data["kind"] != "notify" || data["notify_title"] != "T" || data["notify_body"] != "hi {{pr_number}}" {
+		t.Errorf("add-schedule-action notify data = %v", data)
+	}
+	assertNoKey(t, data, "command")
+	assertNoKey(t, data, "timeout_seconds")
+	if _, has := data["noop"]; has {
+		t.Errorf("non-noop add carries noop key: %v", data)
+	}
+	// append: title-less notify, then command without timeout.
+	runHookJSON(t, dir, "pr", "add-schedule-action", cliBackend7002, "daily", "--notify-body", "plain body")
+	data = runHookJSON(t, dir, "pr", "add-schedule-action", cliBackend7002, "daily", "--command", "echo two")
+	if data["command"] != "echo two" {
+		t.Errorf("add command data = %v", data)
+	}
+	assertNoKey(t, data, "timeout_seconds")
+
+	// list: every action, timeout_seconds always present (0 notify/unset).
+	view := runHookJSON(t, dir, "pr", "list-schedules", cliBackend7002)
+	acts := scheduleActions(t, scheduleByName(t, view, "daily"))
+	if len(acts) != 4 {
+		t.Fatalf("list actions = %v, want 4", acts)
+	}
+	if _, ok := acts[0]["kind"]; ok || acts[0]["command"] != "echo one" || acts[0]["timeout_seconds"].(float64) != 5 {
+		t.Errorf("action0 = %v, want command echo one timeout 5, no kind", acts[0])
+	}
+	if acts[1]["kind"] != "notify" || acts[1]["notify_title"] != "T" || acts[1]["notify_body"] != "hi {{pr_number}}" || acts[1]["timeout_seconds"].(float64) != 0 {
+		t.Errorf("action1 = %v, want notify T timeout_seconds 0 present", acts[1])
+	}
+	assertNoKey(t, acts[1], "command")
+	if acts[2]["kind"] != "notify" || acts[2]["timeout_seconds"].(float64) != 0 {
+		t.Errorf("action2 = %v, want title-less notify timeout 0", acts[2])
+	}
+	assertNoKey(t, acts[2], "notify_title")
+	if acts[3]["command"] != "echo two" || acts[3]["timeout_seconds"].(float64) != 0 {
+		t.Errorf("action3 = %v, want command timeout_seconds 0 present", acts[3])
+	}
+	// Text list shows the notify form, never an empty command.
+	stdout, _ := mustRun(t, dir, "pr", "list-schedules", cliBackend7002)
+	if !strings.Contains(stdout, "notify: T — hi {{pr_number}}") || !strings.Contains(stdout, "notify: pr-manager — plain body") {
+		t.Errorf("text list-schedules missing notify lines:\n%s", stdout)
+	}
+
+	// identical action = noop exit 0 (incl. title normalization
+	// "" ≡ "pr-manager" and command+timeout identity).
+	data = runHookJSON(t, dir, "pr", "add-schedule-action", cliBackend7002, "daily", "--notify-body", "plain body", "--notify-title", "pr-manager")
+	if data["noop"] != true {
+		t.Errorf("title-normalized identical add data = %v, want noop true", data)
+	}
+	data = runHookJSON(t, dir, "pr", "add-schedule-action", cliBackend7002, "daily", "--command", "echo one", "--timeout", "5")
+	if data["noop"] != true {
+		t.Errorf("identical command add data = %v, want noop true", data)
+	}
+	if got := scheduleActions(t, scheduleByName(t, runHookJSON(t, dir, "pr", "list-schedules", cliBackend7002), "daily")); len(got) != 4 {
+		t.Fatalf("actions after noops = %v, want still 4", got)
+	}
+	// Same payload, different timeout = a new action.
+	runHookJSON(t, dir, "pr", "add-schedule-action", cliBackend7002, "daily", "--command", "echo one", "--timeout", "9")
+	if got := scheduleActions(t, scheduleByName(t, runHookJSON(t, dir, "pr", "list-schedules", cliBackend7002), "daily")); len(got) != 5 {
+		t.Fatalf("actions after diff-timeout add = %v, want 5", got)
+	}
+	runHookJSON(t, dir, "pr", "remove-schedule-action", cliBackend7002, "daily", "--index", "4")
+
+	// unknown schedule = exit 2 for add and remove.
+	env := runHookExpect2(t, dir, "pr", "add-schedule-action", cliBackend7002, "nope", "--command", "echo x")
+	if env.Error.Code != "schedule_not_found" {
+		t.Errorf("add-action unknown code = %q, want schedule_not_found", env.Error.Code)
+	}
+	runHookExpect2(t, dir, "pr", "remove-schedule-action", cliBackend7002, "nope", "--index", "0")
+
+	// --index mirroring remove-hook: required when >1, out-of-range 2.
+	env = runHookExpect2(t, dir, "pr", "remove-schedule-action", cliBackend7002, "daily")
+	if env.Error.Code != "schedule_action_index_required" {
+		t.Errorf("missing --index code = %q, want schedule_action_index_required", env.Error.Code)
+	}
+	env = runHookExpect2(t, dir, "pr", "remove-schedule-action", cliBackend7002, "daily", "--index", "9")
+	if env.Error.Code != "schedule_action_not_found" {
+		t.Errorf("out-of-range code = %q, want schedule_action_not_found", env.Error.Code)
+	}
+	runHookExpect2(t, dir, "pr", "remove-schedule-action", cliBackend7002, "daily", "--index", "-1")
+	runHookExpect2(t, dir, "pr", "remove-schedule-action", cliBackend7002, "daily", "--index", "abc")
+
+	// remove reports the removed (affected) action.
+	data = runHookJSON(t, dir, "pr", "remove-schedule-action", cliBackend7002, "daily", "--index", "1")
+	if data["kind"] != "notify" || data["notify_body"] != "hi {{pr_number}}" {
+		t.Errorf("remove-action data = %v, want removed notify", data)
+	}
+	data = runHookJSON(t, dir, "pr", "remove-schedule-action", cliBackend7002, "daily", "--index", "0")
+	if data["command"] != "echo one" || data["timeout_seconds"].(float64) != 5 {
+		t.Errorf("remove-action0 data = %v, want removed echo one timeout 5", data)
+	}
+	// Down to 2 actions, then 1: last-action removal rejected both ways.
+	runHookJSON(t, dir, "pr", "remove-schedule-action", cliBackend7002, "daily", "--index", "1")
+	env = runHookExpect2(t, dir, "pr", "remove-schedule-action", cliBackend7002, "daily")
+	if env.Error.Code != "last_schedule_action" || !strings.Contains(env.Error.Hint, "remove-schedule") {
+		t.Errorf("last-action (no index) code=%q hint=%q, want last_schedule_action hinting remove-schedule", env.Error.Code, env.Error.Hint)
+	}
+	env = runHookExpect2(t, dir, "pr", "remove-schedule-action", cliBackend7002, "daily", "--index", "0")
+	if env.Error.Code != "last_schedule_action" {
+		t.Errorf("last-action (--index 0) code = %q, want last_schedule_action", env.Error.Code)
+	}
+	if got := scheduleActions(t, scheduleByName(t, runHookJSON(t, dir, "pr", "list-schedules", cliBackend7002), "daily")); len(got) != 1 {
+		t.Fatalf("actions after last-removal rejections = %v, want 1", got)
+	}
+
+	// remove-schedule reports the first action as it stood (the
+	// title-less notify is the sole remaining action).
+	data = runHookJSON(t, dir, "pr", "remove-schedule", cliBackend7002, "daily")
+	if data["kind"] != "notify" || data["notify_body"] != "plain body" {
+		t.Errorf("remove-schedule data = %v, want first action plain notify", data)
+	}
+	assertNoKey(t, data, "command")
+}
+
+func TestScheduleActionsRoundTripFeature(t *testing.T) {
+	dir := t.TempDir()
+	initViaCLI(t, dir)
+	mustRun(t, dir, "feature", "create", "Alpha")
+
+	// Notify initial action at feature scope.
+	data := runHookJSON(t, dir, "feature", "add-schedule", "Alpha", "nudge", "--cron", "0 9 * * *", "--mode", "per_pr", "--notify-body", "wait {{feature}}")
+	if data["kind"] != "notify" || data["notify_body"] != "wait {{feature}}" || data["mode"] != "per_pr" {
+		t.Errorf("feature add-schedule notify data = %v", data)
+	}
+	assertNoKey(t, data, "command")
+	assertNoKey(t, data, "timeout_seconds")
+	// Explicit stored-title form: no title key in the file.
+	content, _ := os.ReadFile(filepath.Join(dir, "tracking.yaml"))
+	if strings.Contains(string(content), "title:") {
+		t.Errorf("title-less notify stored a title:\n%s", content)
+	}
+	runHookJSON(t, dir, "feature", "add-schedule-action", "Alpha", "nudge", "--command", "echo f", "--timeout", "3")
+	view := runHookJSON(t, dir, "feature", "list-schedules", "Alpha")
+	acts := scheduleActions(t, scheduleByName(t, view, "nudge"))
+	if len(acts) != 2 || acts[0]["kind"] != "notify" || acts[1]["command"] != "echo f" || acts[1]["timeout_seconds"].(float64) != 3 {
+		t.Fatalf("feature list actions = %v, want [notify, echo f timeout 3]", acts)
+	}
+	if got := scheduleByName(t, view, "nudge")["mode"]; got != "per_pr" {
+		t.Errorf("feature schedule mode = %v, want per_pr", got)
+	}
+	// Unknown schedule + index rules at feature scope.
+	runHookExpect2(t, dir, "feature", "add-schedule-action", "Alpha", "nope", "--command", "echo x")
+	runHookExpect2(t, dir, "feature", "remove-schedule-action", "Alpha", "nudge")
+	runHookExpect2(t, dir, "feature", "remove-schedule-action", "Alpha", "nudge", "--index", "5")
+	data = runHookJSON(t, dir, "feature", "remove-schedule-action", "Alpha", "nudge", "--index", "1")
+	if data["command"] != "echo f" || data["timeout_seconds"].(float64) != 3 {
+		t.Errorf("feature remove-action data = %v, want removed echo f", data)
+	}
+	runHookExpect2(t, dir, "feature", "remove-schedule-action", "Alpha", "nudge")
+	// remove-schedule reports the remaining first (notify) action.
+	data = runHookJSON(t, dir, "feature", "remove-schedule", "Alpha", "nudge")
+	if data["kind"] != "notify" || data["notify_body"] != "wait {{feature}}" {
+		t.Errorf("feature remove-schedule data = %v, want notify first action", data)
+	}
+}
+
+func TestScheduleActionFlagMatrix(t *testing.T) {
+	dir := t.TempDir()
+	initViaCLI(t, dir)
+	mustRun(t, dir, "feature", "create", "Alpha")
+	mustRun(t, dir, "pr", "add", cliBackend7002, "--feature", "Alpha")
+	runHookJSON(t, dir, "pr", "add-schedule", cliBackend7002, "base", "--cron", "0 9 * * *", "--command", "echo base")
+
+	reject := func(rest ...string) {
+		t.Helper()
+		before, _ := os.ReadFile(filepath.Join(dir, "tracking.yaml"))
+		runHookExpect2(t, dir, rest...)
+		after, _ := os.ReadFile(filepath.Join(dir, "tracking.yaml"))
+		if string(before) != string(after) {
+			t.Errorf("args %v wrote the file on rejection", rest)
+		}
+	}
+	// add-schedule matrix cells.
+	reject("pr", "add-schedule", cliBackend7002, "m1", "--cron", "0 9 * * *", "--command", "echo x", "--notify-body", "hi")
+	reject("pr", "add-schedule", cliBackend7002, "m1", "--cron", "0 9 * * *", "--command", "echo x", "--notify-title", "T")
+	reject("pr", "add-schedule", cliBackend7002, "m1", "--cron", "0 9 * * *", "--notify-title", "T")
+	reject("pr", "add-schedule", cliBackend7002, "m1", "--cron", "0 9 * * *", "--notify-body", "")
+	reject("pr", "add-schedule", cliBackend7002, "m1", "--cron", "0 9 * * *", "--notify-body", "   ")
+	reject("pr", "add-schedule", cliBackend7002, "m1", "--cron", "0 9 * * *", "--notify-body", "hi", "--timeout", "5")
+	reject("pr", "add-schedule", cliBackend7002, "m1", "--cron", "0 9 * * *", "--notify-body", "hi", "--timeout", "0")
+	reject("pr", "add-schedule", cliBackend7002, "m1", "--cron", "0 9 * * *")
+	reject("pr", "add-schedule", cliBackend7002, "m1", "--cron", "0 9 * * *", "--command", "echo x", "--timeout", "0")
+	reject("feature", "add-schedule", "Alpha", "m1", "--cron", "0 9 * * *", "--command", "echo x", "--notify-body", "hi")
+	// --notify-title "" is treated as absent (ok with command or body).
+	data := runHookJSON(t, dir, "pr", "add-schedule", cliBackend7002, "m2", "--cron", "0 9 * * *", "--command", "echo x", "--notify-title", "", "--timeout", "5")
+	if data["command"] != "echo x" || data["timeout_seconds"].(float64) != 5 {
+		t.Errorf("empty-title command add = %v", data)
+	}
+	data = runHookJSON(t, dir, "pr", "add-schedule", cliBackend7002, "m3", "--cron", "0 9 * * *", "--notify-body", "hi '{{pr_number}}'", "--notify-title", "")
+	if data["kind"] != "notify" || data["notify_body"] != "hi '{{pr_number}}'" {
+		t.Errorf("quoted-placeholder notify add = %v, want ok (plain grammar)", data)
+	}
+	assertNoKey(t, data, "notify_title")
+	// add-schedule-action matrix cells.
+	reject("pr", "add-schedule-action", cliBackend7002, "base", "--command", "echo x", "--notify-body", "hi")
+	reject("pr", "add-schedule-action", cliBackend7002, "base", "--notify-title", "T")
+	reject("pr", "add-schedule-action", cliBackend7002, "base", "--notify-body", "")
+	reject("pr", "add-schedule-action", cliBackend7002, "base", "--notify-body", "hi", "--timeout", "5")
+	reject("pr", "add-schedule-action", cliBackend7002, "base")
+	reject("feature", "add-schedule-action", "Alpha", "nope", "--command", "echo x", "--notify-body", "hi")
+	// Unterminated plain token in notify body = exit 2.
+	reject("pr", "add-schedule-action", cliBackend7002, "base", "--notify-body", "hi {{pr_number}")
+	// timeout lands on the appended command action only.
+	data = runHookJSON(t, dir, "pr", "add-schedule-action", cliBackend7002, "base", "--command", "echo t", "--timeout", "7")
+	if data["timeout_seconds"].(float64) != 7 {
+		t.Errorf("appended command data = %v, want timeout 7 on the action", data)
+	}
+}
+
+func TestScheduleActionsOldShapeAndMalformed(t *testing.T) {
+	dir := t.TempDir()
+	writeTextFile(t, filepath.Join(dir, "config.yaml"), "config_version: 1\n")
+	writeTextFile(t, filepath.Join(dir, "tracking.yaml"), `tracking_version: 1
+features:
+  - name: Alpha
+    archived: false
+    prs:
+      - url: `+cliBackend7002+`
+        stack: 1
+        schedules:
+          good: {cron: "0 9 * * *", timezone: UTC, actions: [{command: "echo good"}]}
+          oldshape: {cron: "0 9 * * *", timeout_seconds: 3, command: "echo old"}
+          modein: {cron: "0 9 * * *", actions: [{command: "echo x", mode: feature}]}
+          notifyto: {cron: "0 9 * * *", actions: [{notify: {body: "hi"}, timeout_seconds: 5}]}
+          bothkinds: {cron: "0 9 * * *", actions: [{command: "echo x", notify: {body: "hi"}}]}
+`)
+	trackingPath := filepath.Join(dir, "tracking.yaml")
+	before, _ := os.ReadFile(trackingPath)
+	unchanged := func(what string) {
+		t.Helper()
+		after, _ := os.ReadFile(trackingPath)
+		if string(before) != string(after) {
+			t.Errorf("%s rewrote tracking.yaml:\n%s", what, after)
+		}
+	}
+	// add-schedule-action on old-shape / malformed nodes: exit 2,
+	// file byte-identical, no orphaned command: left behind.
+	for _, name := range []string{"oldshape", "modein", "notifyto", "bothkinds"} {
+		env := runHookExpect2(t, dir, "pr", "add-schedule-action", cliBackend7002, name, "--command", "echo new")
+		if env.Error.Code != "tracking_invalid" {
+			t.Errorf("add-action on %s code = %q, want tracking_invalid (%q)", name, env.Error.Code, env.Error.Message)
+		}
+		unchanged("add-schedule-action on " + name)
+	}
+	// remove-schedule-action on the old-shape node: also exit 2.
+	runHookExpect2(t, dir, "pr", "remove-schedule-action", cliBackend7002, "oldshape", "--index", "0")
+	unchanged("remove-schedule-action on oldshape")
+
+	// list-schedules omits the actions-less old-shape unit (the
+	// §6 tolerant list decode). Structurally readable items
+	// (mode-in-action, timeout-on-notify, both kinds) survive the
+	// tolerant walk per §5 — poll's §4 guard / validate own those;
+	// the targeted core reader above is the strict one.
+	view := runHookJSON(t, dir, "pr", "list-schedules", cliBackend7002)
+	names := []string{}
+	for _, s := range scheduleList(t, view) {
+		names = append(names, s["name"].(string))
+	}
+	if strings.Join(names, ",") != "bothkinds,good,modein,notifyto" {
+		t.Fatalf("list names = %v, want bothkinds,good,modein,notifyto (oldshape omitted)", names)
+	}
+
+	// remove-schedule succeeds on the old-shape node (recovery
+	// path); zero-action removal leaves affected fields empty.
+	data := runHookJSON(t, dir, "pr", "remove-schedule", cliBackend7002, "oldshape")
+	if data["name"] != "oldshape" || data["cron"] != "0 9 * * *" {
+		t.Errorf("remove oldshape data = %v", data)
+	}
+	for _, key := range []string{"kind", "command", "notify_title", "notify_body", "timeout_seconds"} {
+		assertNoKey(t, data, key)
+	}
+	// and on a malformed (mode-in-action) node: first action read
+	// tolerantly.
+	data = runHookJSON(t, dir, "pr", "remove-schedule", cliBackend7002, "modein")
+	if data["command"] != "echo x" {
+		t.Errorf("remove modein data = %v, want tolerant first action echo x", data)
+	}
+	runHookJSON(t, dir, "pr", "remove-schedule", cliBackend7002, "notifyto")
+	runHookJSON(t, dir, "pr", "remove-schedule", cliBackend7002, "bothkinds")
+	if got := scheduleList(t, runHookJSON(t, dir, "pr", "list-schedules", cliBackend7002)); len(got) != 1 || got[0]["name"] != "good" {
+		t.Fatalf("list after removals = %v, want only [good]", got)
+	}
+}
+
+func TestScheduleActionsCatalogCompletionHelp(t *testing.T) {
+	for _, path := range []string{"pr add-schedule", "pr add-schedule-action", "pr remove-schedule-action", "feature add-schedule", "feature add-schedule-action", "feature remove-schedule-action"} {
+		node := completionNodeFor(path)
+		if node == nil {
+			t.Fatalf("completionSpec missing %q", path)
+		}
+		if node.effect != "local-write" || node.desc == "" {
+			t.Errorf("node %q effect/desc = %q/%q", path, node.effect, node.desc)
+		}
+	}
+	for _, path := range []string{"pr add-schedule", "pr add-schedule-action", "feature add-schedule", "feature add-schedule-action"} {
+		node := completionNodeFor(path)
+		for _, f := range []string{"--notify-body", "--notify-title", "--command", "--timeout"} {
+			found := false
+			for _, have := range node.flags {
+				if have == f {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("%s flags missing %s: %v", path, f, node.flags)
+			}
+		}
+	}
+	for _, path := range []string{"pr remove-schedule-action", "feature remove-schedule-action"} {
+		found := false
+		for _, have := range completionNodeFor(path).flags {
+			if have == "--index" {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s flags missing --index", path)
+		}
+	}
+	// Catalog derives from completionSpec: new commands + flags list.
+	catalogPaths := map[string][]string{}
+	for _, cmd := range buildCommandsCatalog().Commands {
+		names := []string{}
+		for _, f := range cmd.Flags {
+			names = append(names, f.Name)
+		}
+		catalogPaths[cmd.Path] = names
+	}
+	for _, want := range []string{"pr add-schedule-action", "pr remove-schedule-action", "feature add-schedule-action", "feature remove-schedule-action"} {
+		if _, ok := catalogPaths[want]; !ok {
+			t.Errorf("catalog missing %q", want)
+		}
+	}
+	if script := bashCompletionScript(); !strings.Contains(script, "add-schedule-action") || !strings.Contains(script, "remove-schedule-action") {
+		t.Errorf("bash completion missing schedule-action commands")
+	}
+	if !strings.Contains(prUsage, "add-schedule-action") || !strings.Contains(featureUsage, "remove-schedule-action") || !strings.Contains(usage, "add-schedule-action") {
+		t.Errorf("group usage missing schedule-action commands")
+	}
+	dir := t.TempDir()
+	for _, rest := range [][]string{
+		{"pr", "add-schedule-action", "--help"}, {"pr", "remove-schedule-action", "--help"},
+		{"feature", "add-schedule-action", "--help"}, {"feature", "remove-schedule-action", "--help"},
+	} {
+		code, stdout, _ := runCapture(argsFor(dir, rest...)...)
+		if code != 0 || !strings.Contains(stdout, "Usage:") || !strings.Contains(stdout, "--notify-body") && rest[1] == "add-schedule-action" {
+			t.Errorf("args %v exit=%d stdout=%q, want help naming --notify-body on add", rest, code, stdout)
+		}
+	}
+	// Dispatch: unknown schedule via the new commands exits 2, not
+	// "unknown subcommand".
+	initViaCLI(t, dir)
+	mustRun(t, dir, "feature", "create", "Alpha")
+	env := runHookExpect2(t, dir, "feature", "add-schedule-action", "Alpha", "nope", "--command", "echo x")
+	if env.Error.Code != "schedule_not_found" {
+		t.Errorf("feature add-schedule-action dispatch code = %q, want schedule_not_found", env.Error.Code)
 	}
 }
