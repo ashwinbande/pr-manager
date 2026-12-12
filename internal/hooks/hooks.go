@@ -616,7 +616,7 @@ func (r *Runner) RunEvent(ctx context.Context, ev engine.Event, via string) Even
 		entry := LogEntry{
 			Ts: r.now(), Event: eventName, PRURL: ectx.PRURL,
 			RenderedCommand: NoHooksRenderedCommand, ExitCode: ExitCodeNotRun,
-			Via: via, Scope: "none", Feature: ectx.Feature,
+			Via: via, Scope: "none", Feature: ectx.Feature, Schedule: ectx.Schedule,
 		}
 		if err := r.logWriter().Append(entry); err != nil {
 			result.Error = fmt.Sprintf("log append: %v", err)
@@ -659,7 +659,7 @@ func (r *Runner) runSnapshotEvent(ctx context.Context, ev engine.Event, via stri
 		entry := LogEntry{
 			Ts: r.now(), Event: eventName, PRURL: ectx.PRURL,
 			RenderedCommand: NoHooksRenderedCommand, ExitCode: ExitCodeNotRun,
-			Via: via, Scope: "none", Feature: ectx.Feature,
+			Via: via, Scope: "none", Feature: ectx.Feature, Schedule: ectx.Schedule,
 		}
 		if err := r.logWriter().Append(entry); err != nil {
 			result.Error = fmt.Sprintf("log append: %v", err)

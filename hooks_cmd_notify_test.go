@@ -349,7 +349,7 @@ func TestHooksTestScheduleNotifyTimeoutZero(t *testing.T) {
 	_, stdout, _ := runPinned(argsFor(dir, "--json", "hooks", "test", "schedule", "daily", "--pr", "delightiq/diq-backend#7002")...)
 	cmds := jsonCommands(t, stdout)
 	if len(cmds) != 1 {
-		t.Fatalf("schedule commands = %v, want 1 (first-action bridge)", cmds)
+		t.Fatalf("schedule commands = %v, want 1 (the fixture schedule's only action)", cmds)
 	}
 	if cmds[0]["kind"] != "notify" || cmds[0]["timeout_seconds"].(float64) != 0 {
 		t.Errorf("schedule command = %v, want notify timeout 0", cmds[0])

@@ -1,10 +1,13 @@
 package poll
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"pr-manager/internal/cronparse"
+	"pr-manager/internal/engine"
+	"pr-manager/internal/github"
 	"pr-manager/internal/store"
 )
 
@@ -210,6 +213,155 @@ func TestEvaluateScheduleDSTFallBothSlotsFire(t *testing.T) {
 	if got1.Superseded != 0 || got2.Superseded != 0 {
 		t.Errorf("superseded = %d/%d, want 0/0 (one slot per poll)", got1.Superseded, got2.Superseded)
 	}
+}
+
+// TestScheduleDegradedGuardsMultiAction pins the SPEC-ACTIONS
+// section 4 degraded never-polled cases (a fetched PR with no
+// derived result this poll) with multi-action schedules, driving
+// the scheduler inputs directly (PollOnce always derives fetched
+// PRs, so the guard is only reachable white-box):
+//   - PR schedule: guard before evaluation — slot NOT spent,
+//     reconsidered (and fired) on the next poll;
+//   - feature mode:feature: no PR-derived guard — fires normally;
+//   - feature mode:per_pr: shared slot already advanced — only
+//     the degraded PR's actions are skipped, others run.
+func TestScheduleDegradedGuardsMultiAction(t *testing.T) {
+	base := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	url1 := "https://github.com/o/r/pull/1"
+	url2 := "https://github.com/o/r/pull/2"
+	multi := store.ScheduleConfig{Cron: "* * * * *", Timezone: "UTC", Actions: []store.HookConfig{
+		{Command: "echo cmd"},
+		{Notify: &store.NotifyConfig{Body: "hi"}},
+	}}
+
+	newInputs := func(tracking store.Tracking, next, prior *store.State, now time.Time, derived map[string]engine.Derived, fetched map[string]github.PR) (schedulePollInputs, *[]engine.Event, *snapshotBuilder) {
+		t.Helper()
+		events := []engine.Event{}
+		dropped := []ScheduleDropped{}
+		b := newSnapshotBuilder(store.Config{}, nil)
+		return schedulePollInputs{
+			tracking: tracking, next: next, prior: prior, now: now,
+			fetchedPRs:          fetched,
+			derivedByURL:        derived,
+			unarchivingPRs:      map[string]bool{},
+			unarchivingFeatures: map[string]bool{},
+			snapshot:            b,
+			events:              &events,
+			dropped:             &dropped,
+		}, &events, b
+	}
+	open := github.PR{State: "OPEN"}
+	stored := func() store.ScheduleState { return storedSlotD3(base, "* * * * *", "UTC") }
+	wantKinds := func(t *testing.T, ev engine.Event) {
+		t.Helper()
+		if len(ev.Runs) != 2 || ev.Runs[0].Kind != "command" || ev.Runs[1].Kind != "notify" {
+			t.Fatalf("runs = %+v, want command+notify in list order", ev.Runs)
+		}
+	}
+	countDegraded := func(b *snapshotBuilder, prURL string) int {
+		n := 0
+		for _, s := range b.skipped {
+			if s.PRURL == prURL && s.Block == "schedules" && strings.Contains(s.Reason, "degraded never-polled") {
+				n++
+			}
+		}
+		return n
+	}
+
+	t.Run("PR schedule guard before evaluation slot unspent", func(t *testing.T) {
+		cfg := multi
+		tracked := store.TrackedPR{URL: url1, Schedules: map[string]store.ScheduleConfig{"multi": cfg}}
+		feature := store.TrackingFeature{Name: "Feature", PRs: []store.TrackedPR{tracked}}
+		tracking := store.Tracking{Features: []store.TrackingFeature{feature}}
+		next := &store.State{PRs: map[string]store.StatePR{url1: {Schedules: map[string]store.ScheduleState{"multi": stored()}}}, Features: map[string]store.StateFeature{}}
+		prior := &store.State{PRs: map[string]store.StatePR{url1: {}}, Features: map[string]store.StateFeature{}}
+
+		in, events, b := newInputs(tracking, next, prior, base.Add(5*time.Minute), map[string]engine.Derived{}, map[string]github.PR{url1: open})
+		in.evaluatePRSchedules(feature, tracked)
+		if len(*events) != 0 {
+			t.Fatalf("degraded PR schedule events = %+v, want none", *events)
+		}
+		if got := next.PRs[url1].Schedules["multi"]; got.LastFiredSlot == nil || !got.LastFiredSlot.Equal(base) {
+			t.Fatalf("slot after degraded poll = %v, want unspent %v", got.LastFiredSlot, base)
+		}
+		if n := countDegraded(b, url1); n != 1 {
+			t.Fatalf("degraded skips = %d, want 1 (%v)", n, b.skipped)
+		}
+
+		// Reconsidered next poll: with a derived result the same
+		// due slot fires all actions.
+		in2, events2, _ := newInputs(tracking, next, prior, base.Add(6*time.Minute), map[string]engine.Derived{url1: {}}, map[string]github.PR{url1: open})
+		in2.evaluatePRSchedules(feature, tracked)
+		if len(*events2) != 1 {
+			t.Fatalf("reconsidered events = %+v, want 1 fire", *events2)
+		}
+		wantKinds(t, (*events2)[0])
+		if got := next.PRs[url1].Schedules["multi"]; got.LastFiredSlot == nil || !got.LastFiredSlot.Equal(base.Add(6*time.Minute)) {
+			t.Fatalf("slot after reconsidered poll = %v, want %v", got.LastFiredSlot, base.Add(6*time.Minute))
+		}
+	})
+
+	t.Run("feature mode fire unaffected by degraded PR", func(t *testing.T) {
+		cfg := multi // mode "" = feature
+		tracked := store.TrackedPR{URL: url1}
+		feature := store.TrackingFeature{Name: "Feature", Schedules: map[string]store.ScheduleConfig{"multi": cfg}, PRs: []store.TrackedPR{tracked}}
+		tracking := store.Tracking{Features: []store.TrackingFeature{feature}}
+		st := stored()
+		next := &store.State{PRs: map[string]store.StatePR{url1: {}}, Features: map[string]store.StateFeature{"Feature": {Schedules: map[string]store.ScheduleState{"multi": st}}}}
+		prior := &store.State{PRs: map[string]store.StatePR{}, Features: map[string]store.StateFeature{}}
+
+		in, events, b := newInputs(tracking, next, prior, base.Add(5*time.Minute), map[string]engine.Derived{}, map[string]github.PR{url1: open})
+		in.evaluateFeatureSchedules(feature)
+		if len(*events) != 1 {
+			t.Fatalf("feature-mode events = %+v, want 1 (degraded PR must not guard)", *events)
+		}
+		wantKinds(t, (*events)[0])
+		if (*events)[0].Context.PRURL != "" {
+			t.Errorf("feature context PRURL = %q, want pure feature context", (*events)[0].Context.PRURL)
+		}
+		if got := next.Features["Feature"].Schedules["multi"]; got.LastFiredSlot == nil || !got.LastFiredSlot.Equal(base.Add(5*time.Minute)) {
+			t.Fatalf("slot = %v, want spent at %v", got.LastFiredSlot, base.Add(5*time.Minute))
+		}
+		if n := countDegraded(b, url1); n != 0 {
+			t.Errorf("degraded skips = %d, want 0 (%v)", n, b.skipped)
+		}
+	})
+
+	t.Run("per_pr slot spent only degraded PR skipped", func(t *testing.T) {
+		cfg := multi
+		cfg.Mode = "per_pr"
+		tracked1 := store.TrackedPR{URL: url1}
+		tracked2 := store.TrackedPR{URL: url2}
+		feature := store.TrackingFeature{Name: "Feature", Schedules: map[string]store.ScheduleConfig{"multi": cfg}, PRs: []store.TrackedPR{tracked1, tracked2}}
+		tracking := store.Tracking{Features: []store.TrackingFeature{feature}}
+		st := stored()
+		next := &store.State{
+			PRs:      map[string]store.StatePR{url1: {}, url2: {}},
+			Features: map[string]store.StateFeature{"Feature": {Schedules: map[string]store.ScheduleState{"multi": st}}},
+		}
+		prior := &store.State{PRs: map[string]store.StatePR{}, Features: map[string]store.StateFeature{}}
+
+		in, events, b := newInputs(tracking, next, prior, base.Add(5*time.Minute),
+			map[string]engine.Derived{url2: {}}, // url1 degraded
+			map[string]github.PR{url1: open, url2: open})
+		in.evaluateFeatureSchedules(feature)
+		if len(*events) != 1 {
+			t.Fatalf("per_pr events = %+v, want only the derived PR", *events)
+		}
+		if (*events)[0].Context.PRURL != url2 {
+			t.Errorf("event PRURL = %q, want %s (degraded PR skipped)", (*events)[0].Context.PRURL, url2)
+		}
+		wantKinds(t, (*events)[0])
+		if got := next.Features["Feature"].Schedules["multi"]; got.LastFiredSlot == nil || !got.LastFiredSlot.Equal(base.Add(5*time.Minute)) {
+			t.Fatalf("shared slot = %v, want spent at %v despite degraded PR", got.LastFiredSlot, base.Add(5*time.Minute))
+		}
+		if n := countDegraded(b, url1); n != 1 {
+			t.Errorf("degraded skips for url1 = %d, want 1 (%v)", n, b.skipped)
+		}
+		if n := countDegraded(b, url2); n != 0 {
+			t.Errorf("degraded skips for url2 = %d, want 0", n)
+		}
+	})
 }
 
 func TestParseScheduleExpiry(t *testing.T) {

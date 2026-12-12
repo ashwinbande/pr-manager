@@ -776,16 +776,20 @@ func parseScheduleTimeout(raw string) (int, error) {
 
 // --- hooks test schedule resolution ---------------------------------------------
 
-// scheduleTestRun builds one HookTestRun for a schedule config.
-func scheduleTestRun(scope, feature, name string, cfg store.ScheduleConfig, global store.Config, ctx engine.EventContext, vars store.VarMap) HookTestRun {
-	// T1 bridge: first action only (T3 expands all actions; T2 pins
-	// notify timeout to 0 via hookTestTimeout).
-	hook := firstScheduleAction(cfg)
-	return HookTestRun{
-		Scope: scope, Feature: feature, Hook: hook,
-		TimeoutSeconds: hookTestTimeout(hook, global),
-		Context:        ctx, Vars: vars,
+// scheduleTestRuns builds one HookTestRun per schedule action
+// (SPEC-ACTIONS section 5): actions expand in list order inside
+// the one context the caller built; notify timeouts pin to 0 via
+// hookTestTimeout.
+func scheduleTestRuns(scope, feature, name string, cfg store.ScheduleConfig, global store.Config, ctx engine.EventContext, vars store.VarMap) []HookTestRun {
+	runs := make([]HookTestRun, 0, len(cfg.Actions))
+	for _, hook := range cfg.Actions {
+		runs = append(runs, HookTestRun{
+			Scope: scope, Feature: feature, Hook: hook,
+			TimeoutSeconds: hookTestTimeout(hook, global),
+			Context:        ctx, Vars: vars,
+		})
 	}
+	return runs
 }
 
 func scheduleNotFoundFor(prURL, feature, name string, schedules map[string]store.ScheduleConfig) error {
@@ -865,7 +869,7 @@ func (s *Service) HookTestScheduleForPR(ref PRRef, name string) (HookTestRuns, s
 	ctx.Schedule = name
 	out := HookTestRuns{
 		Context: ctx, Degraded: built.Degraded, EmptyFields: built.EmptyFields,
-		Runs:               []HookTestRun{scheduleTestRun("pr", resolved.Feature, name, cfg, cfgGlobal, ctx, mergedTestVars(cfgGlobal.Vars, f.Vars, prEntry.Vars))},
+		Runs:               scheduleTestRuns("pr", resolved.Feature, name, cfg, cfgGlobal, ctx, mergedTestVars(cfgGlobal.Vars, f.Vars, prEntry.Vars)),
 		FeaturePRCount:     ctx.FeaturePRCount,
 		FeatureOpenCount:   ctx.FeatureOpenCount,
 		FeatureMergedCount: ctx.FeatureMergedCount,
@@ -933,7 +937,7 @@ func (s *Service) HookTestScheduleForFeature(featureName, name string) (HookTest
 		Runs:                  []HookTestRun{},
 	}
 	if mode == "feature" {
-		out.Runs = append(out.Runs, scheduleTestRun("feature", featureName, name, cfg, cfgGlobal, featureCtx, mergedTestVars(cfgGlobal.Vars, f.Vars)))
+		out.Runs = append(out.Runs, scheduleTestRuns("feature", featureName, name, cfg, cfgGlobal, featureCtx, mergedTestVars(cfgGlobal.Vars, f.Vars))...)
 		return out, name, nil
 	}
 	// per_pr fan-out over universe A from stored snapshots.
@@ -949,7 +953,7 @@ func (s *Service) HookTestScheduleForFeature(featureName, name string) (HookTest
 		ctx := built.Context
 		ctx.Event = engine.EventScheduleDue
 		ctx.Schedule = name
-		out.Runs = append(out.Runs, scheduleTestRun("feature", featureName, name, cfg, cfgGlobal, ctx, mergedTestVars(cfgGlobal.Vars, f.Vars, pr.Vars)))
+		out.Runs = append(out.Runs, scheduleTestRuns("feature", featureName, name, cfg, cfgGlobal, ctx, mergedTestVars(cfgGlobal.Vars, f.Vars, pr.Vars))...)
 	}
 	return out, name, nil
 }

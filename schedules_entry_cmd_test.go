@@ -595,6 +595,200 @@ features:
 	}
 }
 
+// writeMultiActionScheduleFixture builds on the D5 fixture
+// (snapshots: 7002 + 7003 OPEN) with multi-action schedules and a
+// draft 7005 snapshot, so per_pr fan-out must include exactly
+// 7002 and 7003 (7004 never polled, 7005 draft) with every action
+// expanded per context (SPEC-ACTIONS section 5).
+func writeMultiActionScheduleFixture(t *testing.T, dir string) {
+	t.Helper()
+	writeScheduleHooksFixture(t, dir)
+	writeTextFile(t, filepath.Join(dir, "tracking.yaml"), `tracking_version: 1
+features:
+  - name: Alpha
+    archived: false
+    schedules:
+      feat_multi:
+        cron: "0 9 * * *"
+        actions:
+          - command: "echo first"
+          - notify:
+              title: "FT"
+              body: "feat notify"
+      perpr_multi:
+        cron: "0 9 * * *"
+        mode: per_pr
+        actions:
+          - command: "echo {{pr_number}} a"
+          - notify:
+              body: "perpr {{pr_number}}"
+    prs:
+      - url: `+cliBackend7002+`
+        stack: 1
+        schedules:
+          multi:
+            cron: "0 9 * * *"
+            actions:
+              - notify:
+                  title: "T {{pr_number}}"
+                  body: "hi {{pr_number}}"
+              - command: "echo second {{schedule_name}}"
+      - url: `+cliBackend7003+`
+        stack: 2
+      - url: https://github.com/delightiq/diq-backend/pull/7004
+        stack: 3
+      - url: https://github.com/delightiq/diq-backend/pull/7005
+        stack: 4
+`)
+	statePath := filepath.Join(dir, "state.yaml")
+	raw, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatalf("read state: %v", err)
+	}
+	writeTextFile(t, statePath, string(raw)+`  "https://github.com/delightiq/diq-backend/pull/7005":
+    snapshot:
+      number: 7005
+      title: "draft PR"
+      url: "https://github.com/delightiq/diq-backend/pull/7005"
+      state: OPEN
+      isDraft: true
+      mergeable: MERGEABLE
+      headRefOid: head7005
+      baseRefOid: base7005
+      baseRefName: main
+      headRefName: feat/five
+      updatedAt: 2026-12-11T08:30:00Z
+      latestReviews: []
+      reviewRequests: []
+`)
+}
+
+func TestHooksTestScheduleMultiActionExpansionOrder(t *testing.T) {
+	dir := t.TempDir()
+	writeMultiActionScheduleFixture(t, dir)
+
+	// PR form: every action, list order, notify timeout 0.
+	data := hooksTestJSON(t, dir, "hooks", "test", "schedule", "multi", "--pr", "delightiq/diq-backend#7002")
+	cmds := testCommands(t, data)
+	if len(cmds) != 2 {
+		t.Fatalf("PR multi commands = %v, want 2", cmds)
+	}
+	if cmds[0]["kind"] != "notify" || cmds[0]["timeout_seconds"].(float64) != 0 || cmds[0]["rendered_command"] != "hi 7002" || cmds[0]["rendered_notify_title"] != "T 7002" {
+		t.Errorf("cmd0 = %v, want notify hi 7002 timeout 0", cmds[0])
+	}
+	if _, ok := cmds[1]["kind"]; ok {
+		t.Errorf("cmd1 carries kind key: %v, want command kind omitted", cmds[1])
+	}
+	if cmds[1]["rendered_command"] != "echo second 'multi'" {
+		t.Errorf("cmd1 rendered = %v, want echo second multi", cmds[1]["rendered_command"])
+	}
+
+	// Feature form, mode feature: one context, actions in order.
+	data = hooksTestJSON(t, dir, "hooks", "test", "schedule", "feat_multi", "--feature", "Alpha")
+	cmds = testCommands(t, data)
+	if len(cmds) != 2 {
+		t.Fatalf("feat_multi commands = %v, want 2", cmds)
+	}
+	if _, ok := cmds[0]["kind"]; ok || cmds[1]["kind"] != "notify" || cmds[1]["timeout_seconds"].(float64) != 0 {
+		t.Errorf("feat_multi kinds = %v / %v, want command then notify(timeout 0)", cmds[0]["kind"], cmds[1]["kind"])
+	}
+	for _, c := range cmds {
+		if c["pr_url"] != "" || c["scope"] != "feature" || c["schedule"] != "feat_multi" {
+			t.Errorf("feat_multi cmd = %v, want feature-scope pure context", c)
+		}
+	}
+
+	// Feature form, mode per_pr: contexts (tracking order, universe
+	// A only — 7004 never-polled and 7005 draft excluded silently)
+	// x actions (list order inside each).
+	data = hooksTestJSON(t, dir, "hooks", "test", "schedule", "perpr_multi", "--feature", "Alpha")
+	cmds = testCommands(t, data)
+	if len(cmds) != 4 {
+		t.Fatalf("perpr_multi commands = %d, want 4 (2 contexts x 2 actions): %v", len(cmds), cmds)
+	}
+	wantSeq := []struct {
+		prURL, kind string
+	}{
+		{cliBackend7002, ""}, {cliBackend7002, "notify"},
+		{cliBackend7003, ""}, {cliBackend7003, "notify"},
+	}
+	for i, want := range wantSeq {
+		kind, _ := cmds[i]["kind"].(string) // command kind omits the key
+		if cmds[i]["pr_url"] != want.prURL || kind != want.kind {
+			t.Errorf("cmd%d = pr_url %v kind %v, want %v/%q", i, cmds[i]["pr_url"], cmds[i]["kind"], want.prURL, want.kind)
+		}
+		if cmds[i]["scope"] != "feature" || cmds[i]["schedule"] != "perpr_multi" {
+			t.Errorf("cmd%d = %v, want scope feature schedule perpr_multi", i, cmds[i])
+		}
+	}
+	if cmds[1]["rendered_command"] != "perpr 7002" || cmds[3]["rendered_command"] != "perpr 7003" {
+		t.Errorf("perpr rendered bodies = %v / %v, want perpr 7002 / perpr 7003", cmds[1]["rendered_command"], cmds[3]["rendered_command"])
+	}
+}
+
+func TestHooksTestScheduleDegradedPRMultiActionExecute(t *testing.T) {
+	dir := t.TempDir()
+	writeScheduleHooksFixture(t, dir)
+	// Never-polled PR (7004 has no snapshot) with a notify+command
+	// schedule: PR-form degraded rendering lists empty_fields and
+	// --execute executes the degraded actions (fake notifier only).
+	writeTextFile(t, filepath.Join(dir, "tracking.yaml"), `tracking_version: 1
+features:
+  - name: Alpha
+    archived: false
+    prs:
+      - url: https://github.com/delightiq/diq-backend/pull/7004
+        stack: 1
+        schedules:
+          lonely:
+            cron: "0 9 * * *"
+            actions:
+              - notify:
+                  body: "degraded {{schedule_name}} {{title}}"
+              - command: "echo {{schedule_name}}"
+`)
+	data := hooksTestJSON(t, dir, "hooks", "test", "schedule", "lonely", "--pr", "delightiq/diq-backend#7004")
+	if data["degraded"] != true {
+		t.Fatalf("degraded = %v, want true", data["degraded"])
+	}
+	emptyFields, _ := data["empty_fields"].([]any)
+	foundTitle := false
+	for _, f := range emptyFields {
+		if f == "title" {
+			foundTitle = true
+		}
+	}
+	if !foundTitle {
+		t.Errorf("empty_fields = %v, want title", emptyFields)
+	}
+	cmds := testCommands(t, data)
+	if len(cmds) != 2 {
+		t.Fatalf("degraded commands = %v, want 2 actions", cmds)
+	}
+	if cmds[0]["kind"] != "notify" || cmds[0]["timeout_seconds"].(float64) != 0 || cmds[0]["rendered_command"] != "degraded lonely " {
+		t.Errorf("degraded notify = %v, want rendered with empty title field", cmds[0])
+	}
+	if cmds[1]["rendered_command"] != "echo 'lonely'" {
+		t.Errorf("degraded command rendered = %v, want echo 'lonely'", cmds[1]["rendered_command"])
+	}
+	if _, err := os.Stat(filepath.Join(dir, "notify-calls.txt")); !os.IsNotExist(err) {
+		t.Errorf("dry-run reached a notifier")
+	}
+
+	out := installFakeNotifier(t, dir)
+	stdout, _ := mustRunPinned(t, dir, "hooks", "test", "schedule", "lonely", "--pr", "delightiq/diq-backend#7004", "--execute")
+	if !strings.Contains(stdout, "timeout=0s") || !strings.Contains(stdout, "notify: pr-manager — degraded lonely ") {
+		t.Errorf("execute text:\n%s", stdout)
+	}
+	calls, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("fake notifier calls: %v\nstdout:\n%s", err, stdout)
+	}
+	if !strings.Contains(string(calls), "body=degraded lonely ") {
+		t.Errorf("fake notifier calls = %q, want degraded body with empty title", calls)
+	}
+}
+
 func TestScheduleHelpSurfaces(t *testing.T) {
 	dir := t.TempDir()
 	for _, rest := range [][]string{
