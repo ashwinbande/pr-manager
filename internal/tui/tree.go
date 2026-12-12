@@ -402,6 +402,59 @@ func ciStyleFor(cat string, selected bool) lipgloss.Style {
 	}
 }
 
+// formatPRAge formats PR age for the STATE cell. Thresholds:
+// <60m -> "5m", <48h -> "8H", <60d -> "3D", else months (d/30) -> "1M".
+func formatPRAge(now, created time.Time) string {
+	d := now.Sub(created)
+	if d < 0 {
+		d = 0
+	}
+	switch {
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dH", int(d/time.Hour))
+	case d < 60*24*time.Hour:
+		return fmt.Sprintf("%dD", int(d/(24*time.Hour)))
+	default:
+		return fmt.Sprintf("%dM", int(d/(30*24*time.Hour)))
+	}
+}
+
+// ageTier buckets PR age for colour: fresh <7d, aging <30d, old <60d, stale >=60d.
+func ageTier(d time.Duration) string {
+	switch {
+	case d < 7*24*time.Hour:
+		return "fresh"
+	case d < 30*24*time.Hour:
+		return "aging"
+	case d < 60*24*time.Hour:
+		return "old"
+	default:
+		return "stale"
+	}
+}
+
+// ageStyleFor colours PR age green (fresh) -> amber -> orange -> red (stale).
+func ageStyleFor(created, now time.Time, selected bool) lipgloss.Style {
+	d := now.Sub(created)
+	if d < 0 {
+		d = 0
+	}
+	var c lipgloss.TerminalColor
+	switch ageTier(d) {
+	case "fresh":
+		c = lipgloss.AdaptiveColor{Light: "28", Dark: "42"}
+	case "aging":
+		c = lipgloss.AdaptiveColor{Light: "130", Dark: "228"}
+	case "old":
+		c = lipgloss.AdaptiveColor{Light: "166", Dark: "214"}
+	default:
+		c = lipgloss.AdaptiveColor{Light: "160", Dark: "203"}
+	}
+	return styleForSelected(lipgloss.NewStyle().Foreground(c).Bold(true), selected)
+}
+
 func formatAge(now, t time.Time) string {
 	d := now.Sub(t)
 	if d < 0 {
@@ -999,8 +1052,11 @@ func (m Model) groupTableLine(r row, avail int, selected bool) string {
 }
 
 // reviewersCellText is the REVIEWERS cell content: names capped
-// at 6 letters, space-separated.
+// at 6 letters, space-separated; "[NONE]" when there are none.
 func reviewersCellText(pr *core.PRListEntry) string {
+	if pr == nil || len(pr.Reviewers) == 0 {
+		return "[NONE]"
+	}
 	capped := make([]string, len(pr.Reviewers))
 	for i, name := range pr.Reviewers {
 		capped[i] = capReviewerName(name)
@@ -1191,10 +1247,14 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 		return ""
 	}
 	plainSt := styleForSelected(lipgloss.NewStyle(), selected)
-	// STATE cell: CI circle first, then flag icons (legend in
-	// help): ☾ snoozed · ✓ self-reviewed · → team-asked ·
-	// ◷ waiting · ? no-snapshot.
-	state := ciStyleFor(pr.CICategory, selected).Render("●")
+	// STATE cell: PR age first (when known), then CI circle, then
+	// flag icons (legend in help): ☾ snoozed · ✓ self-reviewed ·
+	// → team-asked · ◷ waiting · ? no-snapshot.
+	state := ""
+	if pr.CreatedAt != nil && !pr.CreatedAt.IsZero() {
+		state = ageStyleFor(*pr.CreatedAt, now, selected).Render(formatPRAge(now, *pr.CreatedAt)) + plainSt.Render(" ")
+	}
+	state += ciStyleFor(pr.CICategory, selected).Render("●")
 	addIcon := func(s string, st lipgloss.Style) {
 		state += plainSt.Render(" ") + st.Render(s)
 	}

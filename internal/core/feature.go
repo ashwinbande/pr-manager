@@ -190,6 +190,9 @@ func (s *Service) CreateFeatureWithVars(name string, addURLs []string, vars []Va
 	if err != nil {
 		return FeatureResult{}, err
 	}
+	if len(canonicals) > 0 {
+		s.SignalDaemon() // prompt first poll for the new PRs (see AddPRs)
+	}
 
 	tr2, err := s.loadTrackingDecoded()
 	if err != nil {

@@ -139,6 +139,7 @@ type PRListEntry struct {
 	SnoozedUntil    *time.Time `json:"snoozed_until,omitempty"`
 	Snoozed         bool       `json:"snoozed"`
 	WaitingSince    *time.Time `json:"waiting_since,omitempty"`
+	CreatedAt       *time.Time `json:"created_at,omitempty"`
 }
 
 // RepoListEntry is one repo group in the list tree (post-filter rollup).
@@ -216,6 +217,7 @@ type SnapshotDetail struct {
 	BaseRefOid      string              `json:"base_ref_oid"`
 	BaseRefName     string              `json:"base_ref_name"`
 	HeadRefName     string              `json:"head_ref_name"`
+	CreatedAt       *time.Time          `json:"created_at,omitempty"`
 	UpdatedAt       *time.Time          `json:"updated_at,omitempty"`
 	Additions       int                 `json:"additions"`
 	Deletions       int                 `json:"deletions"`
@@ -425,6 +427,10 @@ func (d derivedPR) listEntry() PRListEntry {
 		WaitingSince:    d.snap.entry.WaitingSince,
 	}
 	if d.snap.present {
+		if !d.snap.pr.CreatedAt.IsZero() {
+			t := d.snap.pr.CreatedAt.UTC().Truncate(time.Second)
+			e.CreatedAt = &t
+		}
 		e.CICategory = string(d.derived.CI)
 		e.UnresolvedCount = d.snap.pr.UnresolvedThreadCount
 		e.StackBlocked = d.derived.StackBlocked
@@ -892,6 +898,10 @@ func snapshotDetail(pr github.PR, ciCategory string, failing []string) *Snapshot
 		LatestReviews:   []ReviewView{},
 		ReviewRequests:  []ReviewRequestView{},
 		UnresolvedCount: pr.UnresolvedThreadCount,
+	}
+	if !pr.CreatedAt.IsZero() {
+		t := pr.CreatedAt.UTC().Truncate(time.Second)
+		sd.CreatedAt = &t
 	}
 	if !pr.UpdatedAt.IsZero() {
 		t := pr.UpdatedAt.UTC().Truncate(time.Second)

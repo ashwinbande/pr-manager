@@ -56,6 +56,9 @@ func TestFetchBasicScenario(t *testing.T) {
 	if !pr.UpdatedAt.Equal(parseTime(t, "2026-12-11T10:00:00Z")) {
 		t.Errorf("updatedAt = %v", pr.UpdatedAt)
 	}
+	if !pr.CreatedAt.Equal(parseTime(t, "2026-12-10T10:00:00Z")) {
+		t.Errorf("createdAt = %v", pr.CreatedAt)
+	}
 
 	if len(pr.Checks) != 2 {
 		t.Fatalf("checks = %d, want 2: %+v", len(pr.Checks), pr.Checks)

@@ -28,9 +28,12 @@ type PR struct {
 	BaseRefName    string    `yaml:"baseRefName"`
 	HeadRefName    string    `yaml:"headRefName"`
 	UpdatedAt      time.Time `yaml:"updatedAt"`
-	Additions      int       `yaml:"additions"`
-	Deletions      int       `yaml:"deletions"`
-	ChangedFiles   int       `yaml:"changedFiles"`
+	// CreatedAt is the PR creation time (TUI age; zero for snapshots
+	// recorded before this field existed).
+	CreatedAt    time.Time `yaml:"createdAt,omitempty"`
+	Additions    int       `yaml:"additions"`
+	Deletions    int       `yaml:"deletions"`
+	ChangedFiles int       `yaml:"changedFiles"`
 
 	// Checks is the normalised statusCheckRollup of the head commit.
 	// A null rollup (0-check commit) normalises to an empty, non-nil slice.

@@ -388,6 +388,12 @@ func (s *Service) AddPRsWithVars(featureName string, rawURLs []string, vars []Va
 	if err != nil {
 		return AddPRResult{}, err
 	}
+	// state.yaml is daemon-only (SPEC 3-5): signal SIGUSR1 so the
+	// daemon polls now instead of at the next interval (up to 5 min),
+	// making the new PR's snapshot appear promptly (GitHub issue #4).
+	// Tradeoff: async — takes seconds, and with no daemon running the
+	// snapshot still waits for the next poll/start.
+	s.SignalDaemon()
 	var varsApplied map[string][]string
 	if len(vars) > 0 {
 		keys := make([]string, 0, len(vars))
@@ -467,6 +473,7 @@ func (s *Service) UntrackPR(ref PRRef, confirmed bool) (PRResult, error) {
 	if err != nil {
 		return PRResult{}, err
 	}
+	s.SignalDaemon() // prompt daemon GC of the orphaned snapshot
 	return PRResult{PR: resolved.PR}, nil
 }
 

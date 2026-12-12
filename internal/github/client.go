@@ -134,6 +134,7 @@ func (c *Client) initialPR(ctx context.Context, owner, name string, raw *rawPR) 
 		BaseRefOid:     raw.BaseRefOid,
 		BaseRefName:    raw.BaseRefName,
 		HeadRefName:    raw.HeadRefName,
+		CreatedAt:      raw.CreatedAt,
 		UpdatedAt:      raw.UpdatedAt,
 		Additions:      raw.Additions,
 		Deletions:      raw.Deletions,
@@ -403,7 +404,7 @@ func (c *Client) fetchFollowUp(ctx context.Context, owner, name string, num int,
 // --- query construction ----------------------------------------------------
 
 const scalarFields = "number title url author { login } state isDraft mergeable reviewDecision " +
-	"headRefOid baseRefOid baseRefName headRefName updatedAt additions deletions changedFiles"
+	"headRefOid baseRefOid baseRefName headRefName createdAt updatedAt additions deletions changedFiles"
 
 // checkNodes selects the StatusCheckRollupContext union (SPEC section 5).
 const checkNodes = "__typename " +
@@ -550,6 +551,7 @@ type rawPR struct {
 	BaseRefOid     string    `json:"baseRefOid"`
 	BaseRefName    string    `json:"baseRefName"`
 	HeadRefName    string    `json:"headRefName"`
+	CreatedAt      time.Time `json:"createdAt"`
 	UpdatedAt      time.Time `json:"updatedAt"`
 	Additions      int       `json:"additions"`
 	Deletions      int       `json:"deletions"`
