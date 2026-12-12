@@ -32,21 +32,26 @@ import (
 // the runner at execution time; the snapshot carries the raw
 // template, the resolved vars nodes, and the per-run context.
 //
-// A4 scope: PR events only (schedules are stage (d)). Feature
-// events (stage (c), C2) ride the same list via resolveFeature
-// below: an interim global+feature resolution with G+F vars and
-// the pure feature context DetectFeatures built. C3 owns the full
-// feature-event wiring (per_pr rejection at validate/add-hook,
-// count/prs placeholders); the per_pr skip recorded there is
-// interim. The ResolvedRun shape already carries Scope, Feature,
-// and Schedule fields, so stage (d) schedule runs from PollOnce's
-// scheduler extend this same list without a new mechanism.
+// Feature events (stage (c)) ride the same list via
+// resolveFeature below: global and feature scopes only, always
+// once per feature, G+F vars, and the pure feature context
+// DetectFeatures built (SPEC-HOOKS-V2 section 3, D21; per_pr on a
+// feature-event hook is rejected at validate/add-hook and
+// skipped+recorded here for hand-written entries). Schedules
+// (stage (d)) extend this same list without a new mechanism.
 
 // snapshotBuilder carries the per-poll dedup state for
 // mode: feature runs across all PRs/features of one poll.
 type snapshotBuilder struct {
 	cfg   store.Config
 	fired map[string]bool // (feature, event, ordinal) already included
+	// counts is the action's per-feature FeatureCounts for this
+	// poll (FIX-A, SPEC section 7): poll.go computes it from the
+	// next-state snapshots before resolution; resolve stamps it
+	// onto every PR-event context (Detect builds contexts without
+	// counts) and onto mode:feature feature contexts. Feature
+	// events arrive stamped by DetectFeatures (same helper).
+	counts map[string]engine.FeatureCounts
 	// skipped collects semantic-validation drops (A6: invalid vars
 	// dropped from merged sets, invalid feature-hook modes) as
 	// SkippedUnits for Result.Skipped (daemon.log). reported dedupes
@@ -56,8 +61,17 @@ type snapshotBuilder struct {
 }
 
 // newSnapshotBuilder starts one poll's snapshot resolution.
-func newSnapshotBuilder(cfg store.Config) *snapshotBuilder {
-	return &snapshotBuilder{cfg: cfg, fired: map[string]bool{}, reported: map[string]bool{}}
+func newSnapshotBuilder(cfg store.Config, counts map[string]engine.FeatureCounts) *snapshotBuilder {
+	return &snapshotBuilder{cfg: cfg, counts: counts, fired: map[string]bool{}, reported: map[string]bool{}}
+}
+
+// countsFor returns the poll's counts for one feature (zero when
+// the builder was constructed without counts, e.g. legacy tests).
+func (b *snapshotBuilder) countsFor(featureName string) engine.FeatureCounts {
+	if b.counts == nil {
+		return engine.FeatureCounts{Prs: []string{}}
+	}
+	return b.counts[featureName]
 }
 
 // addSkip records one skipped unit once per poll.
@@ -96,7 +110,7 @@ func (b *snapshotBuilder) mergedChecked(featureName, prURL string, scopes ...sto
 // key that can never bind at its scope — schedule_due anywhere, an
 // unknown event name, or a feature event on a PR hook — gets one
 // SkippedUnit (deduped by addSkip). Feature events at global/feature
-// scope are valid (stage (c) fires them later) and are not skipped.
+// scope are valid and are not skipped here.
 func (b *snapshotBuilder) scanBindable(cfg store.Config, tracking store.Tracking) {
 	scan := func(scope string, featureName, prURL string, hooks map[string][]store.HookConfig) {
 		events := make([]string, 0, len(hooks))
@@ -133,6 +147,11 @@ func (b *snapshotBuilder) scanBindable(cfg store.Config, tracking store.Tracking
 // (the same decode detection used); ev is the event Detect built.
 func (b *snapshotBuilder) resolve(ev engine.Event, feature store.TrackingFeature, tracked store.TrackedPR) engine.Event {
 	eventName := string(ev.Name)
+	// FIX-A (SPEC section 7 unconditional): stamp the feature
+	// counts/prs onto the PR-event context — every run below and
+	// the returned event carry them, so PR-context hooks render
+	// {{feature_pr_count}}/{{prs}} with real values.
+	ev.Context = b.countsFor(feature.Name).Stamp(ev.Context)
 	mergedPR := b.mergedChecked(feature.Name, tracked.URL, b.cfg.Vars, feature.Vars, tracked.Vars)
 	runs := []engine.ResolvedRun{}
 	appendRun := func(scope engine.HookScope, hook store.HookConfig, ctx engine.EventContext, vars store.VarMap) {
@@ -181,8 +200,9 @@ func (b *snapshotBuilder) resolve(ev engine.Event, feature store.TrackingFeature
 			b.fired[key] = true
 			// Pure feature context: no single PR identity
 			// (SPEC-HOOKS-V2 section 3); PR placeholders render
-			// empty from the zero fields.
-			fctx := engine.EventContext{Event: ev.Name, Feature: feature.Name}
+			// empty from the zero fields, feature counts/prs are
+			// still stamped (FIX-A, section 7 unconditional).
+			fctx := b.countsFor(feature.Name).Stamp(engine.EventContext{Event: ev.Name, Feature: feature.Name})
 			appendRun(engine.ScopeFeature, hook, fctx, b.mergedChecked(feature.Name, "", b.cfg.Vars, feature.Vars))
 			continue
 		}
@@ -207,23 +227,32 @@ func (b *snapshotBuilder) resolve(ev engine.Event, feature store.TrackingFeature
 	return ev
 }
 
-// resolveFeature attaches the interim snapshot run list to one
-// feature event (C2): global and feature scopes only (never a PR
-// scope — the event has no PR), G+F vars (D4 feature context), and
-// the feature context DetectFeatures built (empty PRURL, counts,
-// universe-A Prs). Global hooks carrying a mode and feature hooks
-// with an invalid mode or mode: per_pr are skipped with one
-// recorded SkippedUnit per poll (C3 replaces the interim per_pr
-// handling with the full bindable-matrix wiring). Runs is always
-// non-nil, so the runner's no-hooks record applies when no hook
-// is bound, exactly as for PR events.
+// resolveFeature attaches the snapshot run list to one feature
+// event (SPEC-HOOKS-V2 section 3, D21): global and feature scopes
+// only (never a PR scope — the event has no PR; the builder is
+// dispatched by call site in PollOnce), G+F vars (D4 feature
+// context), and the feature context DetectFeatures built (empty
+// PRURL/status, counts, universe-A Prs) carried into every run's
+// Context unchanged. Global hooks fire once per feature event and
+// carry no mode (any mode on a global hook is skip+recorded);
+// feature hooks fire once per feature whether mode is absent
+// (effective mode feature on feature events) or explicit
+// mode: feature; mode: per_pr and invalid modes are
+// skip+recorded (one SkippedUnit per poll via addSkip). Runs is
+// always non-nil, so the runner's no-hooks record applies when
+// no hook is bound, exactly as for PR events.
 func (b *snapshotBuilder) resolveFeature(ev engine.Event, feature store.TrackingFeature) engine.Event {
 	eventName := string(ev.Name)
-	// Drop invalid G+F vars silently here: mergedChecked would record a
-	// second SkippedUnit for the same var (PRURL "" differs from the
-	// PR-context unit this poll already recorded — one drop record per
-	// bad var per poll is the contract pinned by poll_snapshot_test).
-	// The runner's unset-var skip still logs at execution time.
+	// Drop invalid G+F vars silently here (dedupe contract):
+	// mergedChecked would record a second SkippedUnit for the same
+	// var (PRURL "" differs from the PR-context unit a PR event
+	// this poll already recorded — exactly one drop record per bad
+	// var per poll, pinned by TestSnapshotDropsInvalidVars in
+	// poll_snapshot_test.go). Feature-context drops stay silent;
+	// PR-context drops record. If the feature event is the only
+	// event for the feature this poll, a bad feature var therefore
+	// drops with no SkippedUnit — acceptable per contract: the
+	// runner's unset-var skip still logs at execution time (D13).
 	mergedFeature, _ := config.DropInvalidVars(mergedVars(b.cfg.Vars, feature.Vars))
 	runs := []engine.ResolvedRun{}
 	appendRun := func(scope engine.HookScope, hook store.HookConfig) {

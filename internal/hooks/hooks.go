@@ -127,6 +127,10 @@ var placeholderEnvPairs = []struct{ placeholder, env string }{
 	{"config_dir", "PR_MANAGER_CONFIG_DIR"},
 	{"from_status", "PR_MANAGER_FROM_STATUS"},
 	{"to_status", "PR_MANAGER_TO_STATUS"},
+	{"feature_pr_count", "PR_MANAGER_FEATURE_PR_COUNT"},
+	{"feature_open_count", "PR_MANAGER_FEATURE_OPEN_COUNT"},
+	{"feature_merged_count", "PR_MANAGER_FEATURE_MERGED_COUNT"},
+	{"prs", "PR_MANAGER_PRS"},
 }
 
 // PlaceholderValues returns the raw (unescaped) value of every SPEC
@@ -166,6 +170,14 @@ func PlaceholderValues(ctx engine.EventContext) map[string]string {
 		// event renders them empty.
 		"from_status": string(ctx.FromStatus),
 		"to_status":   string(ctx.ToStatus),
+		// Feature counts / prs (C3/FIX-A, SPEC-HOOKS-V2 section 7
+		// unconditional): stamped on PR and feature contexts alike
+		// (engine.FeatureCounts); zero/empty only on unstamped
+		// legacy contexts. prs joins universe-A URLs with ",".
+		"feature_pr_count":     strconv.Itoa(ctx.FeaturePRCount),
+		"feature_open_count":   strconv.Itoa(ctx.FeatureOpenCount),
+		"feature_merged_count": strconv.Itoa(ctx.FeatureMergedCount),
+		"prs":                  strings.Join(ctx.Prs, ","),
 	}
 }
 

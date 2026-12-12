@@ -75,7 +75,7 @@ func TestPollAllCIPassedFiresOnLastGreenAfterPREvents(t *testing.T) {
 		t.Errorf("Prs = %v, want universe A in tracking order", ctx.Prs)
 	}
 	if feat.Runs == nil {
-		t.Error("feature event Runs = nil, want interim snapshot (non-nil)")
+		t.Error("feature event Runs = nil, want snapshot (non-nil)")
 	}
 	if agg := featureAggregates(t, st, "Feature"); !agg["all_ci_passed"] {
 		t.Fatalf("poll3 persisted all_ci_passed = false, want true (%v)", agg)

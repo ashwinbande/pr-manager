@@ -55,6 +55,11 @@ func (s *Service) HookContextForTest(ref PRRef, eventName string) (HookTestConte
 		StackPosition: view.Stack,
 		ConfigDir:     s.Store.Dir,
 	}
+	// FIX-A (SPEC section 7 unconditional): stamp the feature
+	// counts/prs onto the PR test context too, from the stored
+	// snapshots of the whole feature — same values the poll
+	// snapshot stamps on the daemon path.
+	ctx = s.featureCountsForName(view.Feature).Stamp(ctx)
 	if view.WaitingSince != nil && now.After(*view.WaitingSince) {
 		ctx.WaitingHours = int(now.Sub(*view.WaitingSince) / time.Hour)
 	}

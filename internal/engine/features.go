@@ -122,6 +122,75 @@ type FeatureDetection struct {
 // fetching archived PRs and reseeds on unarchive; until then an
 // archived feature whose PRs keep being fetched still seeds
 // nothing and fires nothing here).
+// FeaturePRSnapshot is one tracked PR's snapshot state for count
+// computation (SPEC-HOOKS-V2 section 7, FIX-A): URL plus the raw
+// GitHub state/draft flag. A PR with no usable snapshot is passed
+// with empty State: it counts toward PRCount only.
+type FeaturePRSnapshot struct {
+	URL     string
+	State   string
+	IsDraft bool
+}
+
+// FeatureCounts is the shared count/prs computation behind the
+// {{feature_pr_count}}/{{feature_open_count}}/
+// {{feature_merged_count}}/{{prs}} placeholders: PRCount = all
+// tracked PRs in the feature, OpenCount = universe B (snapshot
+// OPEN incl. drafts), MergedCount = snapshots state MERGED, Prs =
+// universe-A URLs (OPEN non-draft) in tracking order. SPEC
+// section 7 makes these unconditional: every PR-event and
+// feature-event context carries them (poll snapshot, DetectFeatures,
+// core test contexts all stamp from this one helper).
+type FeatureCounts struct {
+	PRCount     int
+	OpenCount   int
+	MergedCount int
+	Prs         []string
+}
+
+// FeatureCountsFor computes FeatureCounts from per-PR snapshot
+// states in tracking order.
+func FeatureCountsFor(prs []FeaturePRSnapshot) FeatureCounts {
+	out := FeatureCounts{PRCount: len(prs), Prs: []string{}}
+	for _, pr := range prs {
+		switch {
+		case pr.State == "MERGED":
+			out.MergedCount++
+		case pr.State == "OPEN":
+			out.OpenCount++
+			if !pr.IsDraft {
+				out.Prs = append(out.Prs, pr.URL)
+			}
+		}
+	}
+	return out
+}
+
+// FeatureCountsForInputs is FeatureCountsFor over DetectFeatures
+// inputs (nil snapshot => empty state).
+func FeatureCountsForInputs(prs []FeaturePRInput) FeatureCounts {
+	snaps := make([]FeaturePRSnapshot, 0, len(prs))
+	for _, pr := range prs {
+		snap := FeaturePRSnapshot{URL: pr.URL}
+		if pr.Snapshot != nil {
+			snap.State = pr.Snapshot.State
+			snap.IsDraft = pr.Snapshot.IsDraft
+		}
+		snaps = append(snaps, snap)
+	}
+	return FeatureCountsFor(snaps)
+}
+
+// Stamp writes the counts/prs into ctx's feature fields (event,
+// feature, and every PR field untouched) and returns it.
+func (c FeatureCounts) Stamp(ctx EventContext) EventContext {
+	ctx.FeaturePRCount = c.PRCount
+	ctx.FeatureOpenCount = c.OpenCount
+	ctx.FeatureMergedCount = c.MergedCount
+	ctx.Prs = append([]string{}, c.Prs...)
+	return ctx
+}
+
 func DetectFeatures(in FeatureInput) FeatureDetection {
 	if in.Archived {
 		return FeatureDetection{Suppressed: true, Events: []Event{}}
@@ -142,18 +211,12 @@ func DetectFeatures(in FeatureInput) FeatureDetection {
 		return pr.Snapshot != nil && pr.Snapshot.State == "OPEN"
 	}
 	var universeA, universeB []FeaturePRInput
-	urlsA := []string{}
-	mergedCount := 0
 	for _, pr := range in.PRs {
 		if isA(pr) {
 			universeA = append(universeA, pr)
-			urlsA = append(urlsA, pr.URL)
 		}
 		if isB(pr) {
 			universeB = append(universeB, pr)
-		}
-		if pr.Snapshot != nil && pr.Snapshot.State == "MERGED" {
-			mergedCount++
 		}
 	}
 
@@ -221,14 +284,10 @@ func DetectFeatures(in FeatureInput) FeatureDetection {
 		if present && cur && !prior {
 			events = append(events, Event{
 				Name: name,
-				Context: EventContext{
-					Event:              name,
-					Feature:            in.Name,
-					FeaturePRCount:     len(in.PRs),
-					FeatureOpenCount:   len(universeB),
-					FeatureMergedCount: mergedCount,
-					Prs:                append([]string{}, urlsA...),
-				},
+				Context: FeatureCountsForInputs(in.PRs).Stamp(EventContext{
+					Event:   name,
+					Feature: in.Name,
+				}),
 			})
 		}
 	}

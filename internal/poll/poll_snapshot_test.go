@@ -495,6 +495,11 @@ func TestSnapshotModeFeatureOncePerPoll(t *testing.T) {
 		if run.Context.PRURL != "" || run.Context.Feature != "Feature" || string(run.Context.Event) != "ci_failed" {
 			t.Errorf("mode:feature context = %+v, want feature-only ci_failed context", run.Context)
 		}
+		// FIX-A: feature counts/prs stamped on the mode:feature
+		// feature context too (both PRs OPEN non-draft here).
+		if run.Context.FeaturePRCount != 2 || run.Context.FeatureOpenCount != 2 || run.Context.FeatureMergedCount != 0 || !reflect.DeepEqual(run.Context.Prs, []string{backend7002, backend7003}) {
+			t.Errorf("mode:feature counts/prs = %+v, want 2/2/0 [7002 7003]", run.Context)
+		}
 		// Feature context vars = G+F only (D4): PR vars absent.
 		if got := varValue(t, run, "shared"); got != "F" {
 			t.Errorf("mode:feature vars.shared = %q, want F (no PR scope in feature context)", got)

@@ -218,14 +218,16 @@ type EventContext struct {
 	ApprovingReviewers        []string `json:"approving_reviewers,omitempty"`
 	ChangesRequestedReviewers []string `json:"changes_requested_reviewers,omitempty"`
 
-	// Feature aggregate fields (C2, SPEC-HOOKS-V2 sections 3/5.3):
-	// populated only on feature events by DetectFeatures, zero on
-	// PR events. FeaturePRCount counts every tracked PR in the
-	// feature, FeatureOpenCount is universe B (open incl. drafts),
-	// FeatureMergedCount counts snapshots state==MERGED, and Prs
-	// lists universe-A URLs in tracking order ({{prs}} in stage
-	// (c)/C3 rendering). omitempty keeps PR-event context JSON
-	// unchanged when the counts are zero.
+	// Feature aggregate fields (C2, SPEC-HOOKS-V2 sections 3/5.3;
+	// FIX-A section 7 unconditional): stamped onto feature-event
+	// contexts by DetectFeatures and onto PR-event contexts at
+	// poll snapshot resolution / core test-context build, all via
+	// FeatureCountsFor. FeaturePRCount counts every tracked PR in
+	// the feature, FeatureOpenCount is universe B (open incl.
+	// drafts), FeatureMergedCount counts snapshots state==MERGED,
+	// and Prs lists universe-A URLs in tracking order ({{prs}}).
+	// omitempty keeps context JSON unchanged when counts are zero
+	// (unstamped legacy/hand-built contexts only).
 	FeaturePRCount     int      `json:"feature_pr_count,omitempty"`
 	FeatureOpenCount   int      `json:"feature_open_count,omitempty"`
 	FeatureMergedCount int      `json:"feature_merged_count,omitempty"`

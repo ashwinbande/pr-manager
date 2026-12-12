@@ -401,7 +401,27 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 	// 4, snapshot.go) resolved from this same decode, in tracking
 	// order — that ordering is what makes mode: feature's
 	// first-matching-PR trigger deterministic.
-	snapshot := newSnapshotBuilder(cfg)
+	// Per-feature counts/prs for PR-event contexts (FIX-A, SPEC
+	// section 7): computed once from the next-state snapshots
+	// (fetched this poll or retained) via the shared engine helper;
+	// the snapshot builder stamps them onto every resolved PR
+	// event, so {{feature_pr_count}}/{{prs}} render on PR hooks too.
+	countsByFeature := map[string]engine.FeatureCounts{}
+	for _, feature := range tracking.Features {
+		snaps := make([]engine.FeaturePRSnapshot, 0, len(feature.PRs))
+		for _, tracked := range feature.PRs {
+			snap := engine.FeaturePRSnapshot{URL: tracked.URL}
+			if entry, ok := next.PRs[tracked.URL]; ok {
+				if pr, decodable := SnapshotPR(entry.Snapshot); decodable {
+					snap.State = pr.State
+					snap.IsDraft = pr.IsDraft
+				}
+			}
+			snaps = append(snaps, snap)
+		}
+		countsByFeature[feature.Name] = engine.FeatureCountsFor(snaps)
+	}
+	snapshot := newSnapshotBuilder(cfg, countsByFeature)
 	// Static bindable-matrix scan (A6 review MED-2): once per poll,
 	// unbindable hook event keys at every scope become skip records
 	// even when no detected event would ever match them.

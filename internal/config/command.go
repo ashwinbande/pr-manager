@@ -20,6 +20,10 @@ var KnownPlaceholders = []string{
 	// previous / current derived status, populated only for
 	// status_changed events and empty otherwise.
 	"from_status", "to_status",
+	// feature_pr_count / feature_open_count / feature_merged_count /
+	// prs (SPEC-HOOKS-V2 section 7, C3/FIX-A unconditional): counts
+	// and universe-A URLs stamped on PR and feature contexts.
+	"feature_pr_count", "feature_open_count", "feature_merged_count", "prs",
 }
 
 // KnownEnvVars are the PR_MANAGER_* environment variables mirroring the
@@ -30,6 +34,8 @@ var KnownEnvVars = []string{
 	"PR_MANAGER_FAILING_CHECKS", "PR_MANAGER_UNRESOLVED_COUNT", "PR_MANAGER_WAITING_HOURS",
 	"PR_MANAGER_STATUS", "PR_MANAGER_STACK_POSITION", "PR_MANAGER_BLOCKED_BY",
 	"PR_MANAGER_CONFIG_DIR", "PR_MANAGER_FROM_STATUS", "PR_MANAGER_TO_STATUS",
+	"PR_MANAGER_FEATURE_PR_COUNT", "PR_MANAGER_FEATURE_OPEN_COUNT",
+	"PR_MANAGER_FEATURE_MERGED_COUNT", "PR_MANAGER_PRS",
 	// PR_MANAGER_SCOPE (SPEC-HOOKS-V2 section 7, D26) is env-only: there
 	// is deliberately no {{scope}} placeholder. The runner sets it per
 	// run ("global"/"feature"/"pr" for hook runs, "keybinding" for TUI

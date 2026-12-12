@@ -757,9 +757,9 @@ type HookTestRun struct {
 // order, the primary context for the output header, degraded
 // reporting, and the feature counts (from state snapshots; a
 // never-polled PR counts in the total but in neither open nor
-// merged, and marks the feature form degraded). The count
-// placeholders {{feature_pr_count}} etc. are stage-(c) rendering
-// surface; here they ride as output fields only.
+// merged, and marks the feature form degraded). The feature form
+// also puts the counts and universe-A {{prs}} into the run
+// context, so {{feature_pr_count}} etc. render in test runs.
 // HookTestSkipped is one hook dropped during test resolution
 // (LOW-2): the daemon poll snapshot skips the same hooks silently
 // (daemon.log via SkippedUnits there); `hooks test` reports them
@@ -792,22 +792,40 @@ func mergedTestVars(scopes ...store.VarMap) store.VarMap {
 	return kept
 }
 
-func (s *Service) featureCounts(f store.TrackingFeature) (total, open, merged int, degraded bool) {
-	total = len(f.PRs)
+// featureCounts computes the shared engine.FeatureCounts for a
+// tracking feature from stored snapshots (FIX-A): a PR with no
+// usable snapshot contributes an empty-state entry (counts toward
+// the total only) and marks the result degraded.
+func (s *Service) featureCounts(f store.TrackingFeature) (engine.FeatureCounts, bool) {
+	snaps := make([]engine.FeaturePRSnapshot, 0, len(f.PRs))
+	degraded := false
 	for _, pr := range f.PRs {
+		snapState := engine.FeaturePRSnapshot{URL: pr.URL}
 		snap, present, err := s.loadSnapshotForURL(pr.URL)
 		if err != nil || !present {
 			degraded = true
-			continue
+		} else {
+			snapState.State = snap.State
+			snapState.IsDraft = snap.IsDraft
 		}
-		switch snap.State {
-		case "OPEN":
-			open++
-		case "MERGED":
-			merged++
-		}
+		snaps = append(snaps, snapState)
 	}
-	return total, open, merged, degraded
+	return engine.FeatureCountsFor(snaps), degraded
+}
+
+// featureCountsForName is featureCounts by tracking feature name
+// (zero counts when the feature is not tracked).
+func (s *Service) featureCountsForName(name string) engine.FeatureCounts {
+	tr, err := s.loadTrackingDecoded()
+	if err != nil {
+		return engine.FeatureCounts{Prs: []string{}}
+	}
+	f, _, ok := findFeatureDecoded(tr, name)
+	if !ok {
+		return engine.FeatureCounts{Prs: []string{}}
+	}
+	counts, _ := s.featureCounts(f)
+	return counts
 }
 
 // snapshotState is retained for tests/callers that hold a raw
@@ -876,10 +894,13 @@ func (s *Service) HookTestRunsForPR(ref PRRef, eventName, scope string) (HookTes
 	varsPR := mergedTestVars(cfg.Vars, f.Vars, prEntry.Vars)
 	varsFeature := mergedTestVars(cfg.Vars, f.Vars)
 	prCtx := built.Context
-	featureCtx := engine.EventContext{Event: engine.EventName(eventName), Feature: featureName, ConfigDir: s.Store.Dir}
+	counts, countsDegraded := s.featureCounts(f)
+	// FIX-A parity with poll: built.Context is stamped by
+	// HookContextForTest; stamp the mode:feature context too.
+	featureCtx := counts.Stamp(engine.EventContext{Event: engine.EventName(eventName), Feature: featureName, ConfigDir: s.Store.Dir})
 
 	out := HookTestRuns{Context: prCtx, Degraded: built.Degraded, EmptyFields: built.EmptyFields}
-	out.FeaturePRCount, out.FeatureOpenCount, out.FeatureMergedCount, out.FeatureCountsDegraded = s.featureCounts(f)
+	out.FeaturePRCount, out.FeatureOpenCount, out.FeatureMergedCount, out.FeatureCountsDegraded = counts.PRCount, counts.OpenCount, counts.MergedCount, countsDegraded
 
 	want := func(sc string) bool { return scope == "" || scope == "all" || scope == sc }
 	if want("global") {
@@ -952,10 +973,15 @@ func (s *Service) HookTestRunsForFeature(name, eventName, scope string) (HookTes
 	if !ok {
 		return HookTestRuns{}, featureNotFoundError(name, tr)
 	}
-	ctx := engine.EventContext{Event: engine.EventName(eventName), Feature: name, ConfigDir: s.Store.Dir}
+	counts, countsDegraded := s.featureCounts(f)
+	ctx := counts.Stamp(engine.EventContext{
+		Event:     engine.EventName(eventName),
+		Feature:   name,
+		ConfigDir: s.Store.Dir,
+	})
 	vars := mergedTestVars(cfg.Vars, f.Vars)
 	out := HookTestRuns{Context: ctx, EmptyFields: []string{}}
-	out.FeaturePRCount, out.FeatureOpenCount, out.FeatureMergedCount, out.FeatureCountsDegraded = s.featureCounts(f)
+	out.FeaturePRCount, out.FeatureOpenCount, out.FeatureMergedCount, out.FeatureCountsDegraded = counts.PRCount, counts.OpenCount, counts.MergedCount, countsDegraded
 	out.Degraded = out.FeatureCountsDegraded
 	want := func(sc string) bool { return scope == "" || scope == "all" || scope == sc }
 	if want("global") {
@@ -971,6 +997,14 @@ func (s *Service) HookTestRunsForFeature(name, eventName, scope string) (HookTes
 		for ordinal, hook := range f.Hooks[eventName] {
 			if hook.Mode != "" && hook.Mode != "per_pr" && hook.Mode != "feature" {
 				out.Skipped = append(out.Skipped, HookTestSkipped{Scope: "feature", Event: eventName, Command: hook.Command, Reason: fmt.Sprintf("invalid hook mode %q at ordinal %d: hook skipped", hook.Mode, ordinal)})
+				continue
+			}
+			if hook.Mode == "per_pr" && config.IsFeatureEvent(eventName) {
+				// Parity with poll snapshot resolution
+				// (resolveFeature): per_pr on a feature-event
+				// hook never runs (SPEC section 3 cut);
+				// hand-written entries skip+record here.
+				out.Skipped = append(out.Skipped, HookTestSkipped{Scope: "feature", Event: eventName, Command: hook.Command, Reason: fmt.Sprintf("feature hook with mode %q at ordinal %d on a feature event: per_pr is not valid on feature-event hooks; hook skipped", hook.Mode, ordinal)})
 				continue
 			}
 			// Absent mode on a feature-event hook resolves (and
