@@ -244,6 +244,61 @@ hooks:
 	}
 }
 
+func TestHooksTestVarsLegacyRenderAndUnsetSkip(t *testing.T) {
+	dir := t.TempDir()
+	writeHooksFixture(t, dir, `config_version: 1
+vars:
+  greeting: hello
+hooks:
+  ci_failed:
+    - command: "printf %s {{vars.greeting}} > greet.txt"
+    - command: "touch {{vars.missing}}/marker"
+`)
+
+	// Dry-run: set var renders, unset var is reported, nothing runs.
+	stdout, _ := mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002")
+	if !strings.Contains(stdout, "printf %s 'hello' > greet.txt") {
+		t.Errorf("dry-run missing vars-rendered command:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "unset var: missing") {
+		t.Errorf("dry-run missing unset-var report:\n%s", stdout)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "greet.txt")); !os.IsNotExist(err) {
+		t.Fatalf("dry-run created greet.txt (executed!)")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "actions.log")); !os.IsNotExist(err) {
+		t.Fatalf("dry-run wrote actions.log")
+	}
+
+	// --execute: set var runs, unset var skips+logs via=hooks-test.
+	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002", "--execute")
+	if !strings.Contains(stdout, "unset_var=missing") {
+		t.Errorf("execute output missing skip status:\n%s", stdout)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "greet.txt"))
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("greet.txt = %q err=%v, want hello\nstdout:\n%s", got, err, stdout)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "marker")); !os.IsNotExist(err) {
+		t.Errorf("marker exists: unset-var command executed via CLI (err=%v)", err)
+	}
+	logData, err := os.ReadFile(filepath.Join(dir, "actions.log"))
+	if err != nil {
+		t.Fatalf("read actions.log: %v", err)
+	}
+	lines := strings.Split(strings.TrimRight(string(logData), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("actions.log lines = %d, want 2 (ran + skipped)\n%s", len(lines), logData)
+	}
+	var skip map[string]any
+	if err := json.Unmarshal([]byte(lines[1]), &skip); err != nil {
+		t.Fatalf("skip log line not JSON: %v", err)
+	}
+	if skip["outcome"] != "skipped_unset_var" || skip["var"] != "missing" || skip["via"] != "hooks-test" || skip["command"] != "touch {{vars.missing}}/marker" || skip["rendered_command"] != "" {
+		t.Errorf("skip log entry = %v, want skipped_unset_var/missing via hooks-test with empty rendered_command", skip)
+	}
+}
+
 func TestHooksLogTailFilterAndMissing(t *testing.T) {
 	dir := t.TempDir()
 	writeHooksFixture(t, dir, hooksTestConfig)

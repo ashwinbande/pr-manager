@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -185,14 +186,26 @@ func (c *cli) cmdHooksTest(args []string) int {
 	ectx := built.Context
 	hookList := cfg.Hooks[eventName]
 
-	// Pre-render every command: a render failure anywhere fails the
-	// whole test run (exit 2) with nothing executed — the fail-safe
-	// of SPEC section 8.2 applied to the manual path. (The daemon
-	// runner renders per command instead; see internal/hooks.)
+	// Pre-render every command: an ordinary render failure anywhere
+	// fails the whole test run (exit 2) with nothing executed — the
+	// fail-safe of SPEC section 8.2 applied to the manual path. An
+	// unset referenced var is NOT that failure (A5/D13): it is
+	// recorded per command here, and --execute lets the runner skip
+	// that command, log skipped_unset_var via=hooks-test, and still
+	// run its siblings. (The daemon runner renders per command
+	// instead; see internal/hooks.)
 	rendered := make([]string, len(hookList))
+	unsetVars := make([]string, len(hookList))
 	for i, hook := range hookList {
-		r, rerr := hooks.Render(hook.Command, ectx)
+		// Legacy vars path (A5): hooks test resolves vars from
+		// Config.Vars only until A9 builds per-entry contexts.
+		r, rerr := hooks.Render(hook.Command, ectx, cfg.Vars)
 		if rerr != nil {
+			var unset *hooks.UnsetVarError
+			if errors.As(rerr, &unset) {
+				unsetVars[i] = unset.Var
+				continue
+			}
 			return c.fail("hook_render_failed", rerr.Error(), "Fix the command in config.yaml (bare placeholders only) and re-run")
 		}
 		rendered[i] = r
@@ -210,10 +223,15 @@ func (c *cli) cmdHooksTest(args []string) int {
 		Commands:    []hooksTestCommand{},
 	}
 	for i, hook := range hookList {
+		cr := hooks.CommandResult{
+			Command: hook.Command, RenderedCommand: rendered[i], ExitCode: hooks.ExitCodeNotRun,
+		}
+		if unsetVars[i] != "" {
+			cr.Outcome = hooks.OutcomeSkippedUnsetVar
+			cr.Var = unsetVars[i]
+		}
 		data.Commands = append(data.Commands, hooksTestCommand{
-			CommandResult: hooks.CommandResult{
-				Command: hook.Command, RenderedCommand: rendered[i], ExitCode: hooks.ExitCodeNotRun,
-			},
+			CommandResult:  cr,
 			TimeoutSeconds: hooks.EffectiveTimeoutSeconds(hook, cfg),
 		})
 	}
@@ -271,6 +289,10 @@ func (c *cli) printHooksTestText(data hooksTestData, execute bool) {
 	}
 	for i, cmd := range data.Commands {
 		if !execute {
+			if cmd.Outcome == hooks.OutcomeSkippedUnsetVar {
+				fmt.Fprintf(c.stdout, "%d. %s (unset var: %s — would skip)\n", i+1, cmd.Command, cmd.Var)
+				continue
+			}
 			fmt.Fprintf(c.stdout, "%d. %s\n", i+1, cmd.RenderedCommand)
 			continue
 		}
@@ -278,7 +300,12 @@ func (c *cli) printHooksTestText(data hooksTestData, execute bool) {
 		if cmd.TimedOut {
 			status += " timed_out=true"
 		}
-		fmt.Fprintf(c.stdout, "%d. %s [%s]\n", i+1, cmd.RenderedCommand, status)
+		display := cmd.RenderedCommand
+		if cmd.Outcome == hooks.OutcomeSkippedUnsetVar {
+			display = cmd.Command
+			status += fmt.Sprintf(" unset_var=%s", cmd.Var)
+		}
+		fmt.Fprintf(c.stdout, "%d. %s [%s]\n", i+1, display, status)
 		if cmd.StdoutTail != "" {
 			fmt.Fprintf(c.stdout, "   stdout: %s\n", indentTail(cmd.StdoutTail))
 		}

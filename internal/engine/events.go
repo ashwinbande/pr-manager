@@ -174,9 +174,9 @@ const (
 // this list and never re-reads files for it. Vars are resolved per
 // context kind, not per scope (D4): a PR-context run carries G+F+P
 // (nearer wins), a feature-context run G+F. Command is the raw
-// template — fixed-placeholder rendering happens in the runner at
-// execution time from Context; {{vars.*}} rendering and the
-// unset-var skip are the runner's A5 step and read Vars then.
+// template — fixed-placeholder and {{vars.*}} rendering happen in
+// the runner at execution time from Context and Vars (A5); a
+// referenced var absent from Vars skips that run in the runner.
 // Schedule is "" until stage (d): schedule runs will carry their
 // schedule name here and ride in the same snapshot list shape.
 type ResolvedRun struct {

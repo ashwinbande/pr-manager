@@ -25,7 +25,7 @@ import (
 // later PR events in the same poll skip it. Vars resolve per context
 // kind (D4): PR-context runs carry G+F+P, the feature-mode run
 // carries G+F, nearer scopes winning per key. Rendering of fixed
-// placeholders (and, from A5, {{vars.*}} / unset-var skip) stays in
+// placeholders and {{vars.*}} (plus the unset-var skip) stays in
 // the runner at execution time; the snapshot carries the raw
 // template, the resolved vars nodes, and the per-run context.
 //

@@ -176,7 +176,20 @@ func ShellEscape(value string) string {
 // $PR_MANAGER_* environment variables, all detected by the same
 // quote-state scanner config validation uses (config.ScanCommand).
 // The scanner also rejects unterminated quotes.
-func Render(command string, ctx engine.EventContext) (string, error) {
+//
+// The optional vars argument carries the run's resolved user vars
+// (SPEC-HOOKS-V2 A5), passed variadically so existing two-argument
+// callers keep compiling: omitted means the empty var set. Bare
+// {{vars.<key>}} placeholders render shell-escaped from it exactly
+// like fixed placeholders. A referenced var that is ABSENT from the
+// map — via {{vars.<key>}} or an expandable $PR_MANAGER_VAR_<KEY> —
+// is a hard refusal (an *UnsetVarError wrapping no partial output):
+// Render never renders an unset var empty, so no caller can execute
+// the D13 hazard (`rm -rf {{vars.repo_path}}/build` with no repo_path).
+// Set-but-empty ("" or null) vars render empty on purpose. Use
+// RenderWithVars for an explicit non-variadic call.
+func Render(command string, ctx engine.EventContext, vars ...store.VarMap) (string, error) {
+	varsMap := varsFromArg(vars)
 	if problems := config.ScanCommand(command); len(problems) > 0 {
 		messages := make([]string, len(problems))
 		for i, p := range problems {
@@ -184,9 +197,30 @@ func Render(command string, ctx engine.EventContext) (string, error) {
 		}
 		return "", fmt.Errorf("cannot render hook command %q: %s", command, strings.Join(messages, "; "))
 	}
+	if missing, found := FirstMissingVar(command, varsMap); found {
+		return "", fmt.Errorf("cannot render hook command %q: %w", command, &UnsetVarError{Var: missing})
+	}
+	// Referenced vars must render cleanly BEFORE anything executes —
+	// including vars referenced only via $PR_MANAGER_VAR_* env text,
+	// which the substitution loop below never touches (A5 HIGH-1).
+	if badKey, rerr := FirstReferencedVarRenderError(command, varsMap); rerr != nil {
+		return "", fmt.Errorf("cannot render hook command %q: var %q: %w", command, badKey, rerr)
+	}
 	values := PlaceholderValues(ctx)
 	var b strings.Builder
 	for i := 0; i < len(command); {
+		// Mirror the scanner's escape handling (A5 HIGH-2): a
+		// backslash copies itself and the next char verbatim and
+		// never starts a placeholder — `\{{title}}` stays the
+		// literal text {{title}} instead of substituting an
+		// escaped value into the owner's quotes. Escaped backslash
+		// pairs (\\) consume both chars, so a placeholder after
+		// them still substitutes, exactly as the scanner sees it.
+		if command[i] == '\\' && i+1 < len(command) {
+			b.WriteString(command[i : i+2])
+			i += 2
+			continue
+		}
 		if strings.HasPrefix(command[i:], "{{") {
 			closeIdx := strings.Index(command[i+2:], "}}")
 			if closeIdx < 0 {
@@ -194,8 +228,20 @@ func Render(command string, ctx engine.EventContext) (string, error) {
 			}
 			end := i + 2 + closeIdx + 2
 			inner := strings.TrimSpace(command[i+2 : i+2+closeIdx])
-			value, ok := values[inner]
-			if !ok {
+			var value string
+			if key, isVar := config.VarPlaceholderKey(inner); isVar {
+				node, ok := varsMap[key]
+				if !ok {
+					return "", fmt.Errorf("cannot render hook command %q: %w", command, &UnsetVarError{Var: key})
+				}
+				v, verr := RenderVarValue(node)
+				if verr != nil {
+					return "", fmt.Errorf("cannot render hook command %q: var %q: %w", command, key, verr)
+				}
+				value = v
+			} else if fixed, ok := values[inner]; ok {
+				value = fixed
+			} else {
 				return "", fmt.Errorf("cannot render hook command %q: unknown placeholder %s", command, command[i:end])
 			}
 			b.WriteString(ShellEscape(value))
@@ -208,13 +254,38 @@ func Render(command string, ctx engine.EventContext) (string, error) {
 	return b.String(), nil
 }
 
+// RenderWithVars is Render with an explicit resolved-vars map (the
+// non-variadic form; see Render).
+func RenderWithVars(command string, ctx engine.EventContext, vars store.VarMap) (string, error) {
+	return Render(command, ctx, vars)
+}
+
 // EnvFor builds the child process environment for one event: the
 // owner's current environment with every inherited PR_MANAGER_* variable
 // removed, then the SPEC section 8.2 PR_MANAGER_* variables set from ctx
 // (raw, unescaped values — the shell expands them).
-func EnvFor(ctx engine.EventContext) []string {
+//
+// The optional vars argument (variadic so existing one-argument
+// callers keep compiling; omitted means no user vars) additionally
+// sets PR_MANAGER_VAR_<KEY> for every resolved var, rendered raw
+// exactly like {{vars.<key>}} placeholder values. Inherited
+// PR_MANAGER_VAR_* entries are stripped with all other PR_MANAGER_*
+// entries, and var-derived names cannot collide with the fixed names:
+// no fixed placeholderEnvPairs entry carries the VAR_ prefix.
+func EnvFor(ctx engine.EventContext, vars ...store.VarMap) []string {
+	return envFor(ctx, varsFromArg(vars))
+}
+
+// EnvForWithVars is EnvFor with an explicit resolved-vars map (the
+// non-variadic form; see EnvFor).
+func EnvForWithVars(ctx engine.EventContext, vars store.VarMap) []string {
+	return envFor(ctx, vars)
+}
+
+func envFor(ctx engine.EventContext, vars store.VarMap) []string {
 	values := PlaceholderValues(ctx)
-	env := make([]string, 0, len(os.Environ())+len(placeholderEnvPairs))
+	varEntries := varEnvEntries(vars)
+	env := make([]string, 0, len(os.Environ())+len(placeholderEnvPairs)+len(varEntries))
 	for _, kv := range os.Environ() {
 		key, _, _ := strings.Cut(kv, "=")
 		if strings.HasPrefix(key, "PR_MANAGER_") {
@@ -225,6 +296,7 @@ func EnvFor(ctx engine.EventContext) []string {
 	for _, pair := range placeholderEnvPairs {
 		env = append(env, pair.env+"="+values[pair.placeholder])
 	}
+	env = append(env, varEntries...)
 	return env
 }
 
@@ -275,8 +347,13 @@ type CommandResult struct {
 	// Feature is the run's feature name (SPEC-HOOKS-V2 section 4
 	// run record); Schedule stays "" until stage (d) schedule runs
 	// land in the same snapshot shape.
-	Feature         string `json:"feature,omitempty"`
-	Schedule        string `json:"schedule,omitempty"`
+	Feature  string `json:"feature,omitempty"`
+	Schedule string `json:"schedule,omitempty"`
+	// Outcome/Var record an unset-var skip (D13, A5): Outcome is
+	// OutcomeSkippedUnsetVar and Var is the first missing referenced
+	// key; RenderedCommand stays "" and nothing executed.
+	Outcome         string `json:"outcome,omitempty"`
+	Var             string `json:"var,omitempty"`
 	Command         string `json:"command"`
 	RenderedCommand string `json:"rendered_command"`
 	ExitCode        int    `json:"exit_code"`
@@ -379,11 +456,12 @@ func (r *Runner) LogPath() string { return r.logWriter().Path }
 // "none"). Each command is independent: a failure, timeout, or
 // render failure never stops the next run, whatever its scope.
 // Fixed placeholders render from the run's snapshot context as
-// before; {{vars.*}} rendering and the unset-var skip are A5 and
-// read the run's Vars then (today a {{vars.*}} template simply
-// fails safe at render, executing nothing). A cancelled ctx stops
-// launching new commands (the in-flight command is killed and its
-// result records the cancellation).
+// before; {{vars.*}} placeholders and PR_MANAGER_VAR_* env vars
+// render from the run's snapshot Vars (A5), and a referenced var
+// absent from that map skips that one run with a
+// skipped_unset_var actions.log record (D13) instead of executing.
+// A cancelled ctx stops launching new commands (the in-flight
+// command is killed and its result records the cancellation).
 func (r *Runner) RunSnapshot(ctx context.Context, events []engine.Event) []EventResult {
 	return r.runEvents(ctx, events, true)
 }
@@ -436,7 +514,11 @@ func missingSnapshotResult(ev engine.Event) EventResult {
 
 // RunEvent runs the configured commands for one event with the given
 // actions.log via value (ViaDaemon for the daemon, ViaHooksTest for
-// `pr-manager hooks test --execute`).
+// `pr-manager hooks test --execute`). Legacy path (A5): user vars
+// resolve from r.Config.Vars only — there is no entry context here
+// (A9 adapts context building for entry scopes); a referenced var
+// absent from Config.Vars skips that command and logs it with the
+// caller's via value.
 func (r *Runner) RunEvent(ctx context.Context, ev engine.Event, via string) EventResult {
 	if ctx == nil {
 		ctx = context.Background()
@@ -472,7 +554,7 @@ func (r *Runner) RunEvent(ctx context.Context, ev engine.Event, via string) Even
 	}
 
 	for _, hook := range hooks {
-		result.Commands = append(result.Commands, r.runOne(ctx, ectx, hook, via, string(engine.ScopeGlobal)))
+		result.Commands = append(result.Commands, r.runOne(ctx, ectx, hook, via, string(engine.ScopeGlobal), r.Config.Vars))
 		if ctx.Err() != nil {
 			break
 		}
@@ -524,10 +606,10 @@ func (r *Runner) runSnapshotEvent(ctx context.Context, ev engine.Event, via stri
 
 // runResolved executes one snapshot run: fixed placeholders render
 // from the run's own context (a mode: feature run carries its pure
-// feature context), the timeout is the snapshot's resolved seconds
-// (never r.Config), and the record carries the run's scope/feature.
-// The run's Vars travel with it for A5; A4 does not render
-// {{vars.*}} or PR_MANAGER_VAR_* from them yet.
+// feature context), user vars render from the run's snapshot Vars
+// (already merged nearer-wins by PollOnce, D4), the timeout is the
+// snapshot's resolved seconds (never r.Config), and the record
+// carries the run's scope/feature.
 func (r *Runner) runResolved(parent context.Context, eventName engine.EventName, run engine.ResolvedRun, via string) CommandResult {
 	ectx := run.Context
 	if ectx.Event == "" {
@@ -540,7 +622,7 @@ func (r *Runner) runResolved(parent context.Context, eventName engine.EventName,
 	if timeoutSeconds <= 0 {
 		timeoutSeconds = DefaultTimeoutSeconds
 	}
-	return r.runCmd(parent, ectx, run.Command, timeoutSeconds, via, string(run.Scope), run.Feature, run.Schedule)
+	return r.runCmd(parent, ectx, run.Command, timeoutSeconds, via, string(run.Scope), run.Feature, run.Schedule, run.Vars)
 }
 
 // RunCommand executes one arbitrary owner command (a TUI keybinding,
@@ -548,7 +630,26 @@ func (r *Runner) runResolved(parent context.Context, eventName engine.EventName,
 // environment, timeout resolution (hook_defaults, since a keybinding
 // carries no per-command timeout of its own), process-group kill, and
 // actions.log record. via should be ViaKeybinding for keybindings.
-func (r *Runner) RunCommand(ctx context.Context, command string, ectx engine.EventContext, via string) CommandResult {
+//
+// The optional variadic vars argument (so existing four-argument
+// callers keep compiling) supplies the run's resolved user vars for
+// A7's keybinding runtime vars: pass the selected row's vars and an
+// unset referenced var skips+logs (D13/D26). Omitted means
+// r.Config.Vars (today's behaviour for the core.RunKeybinding caller,
+// whose Runner.Config is freshly loaded). Use RunCommandWithVars for
+// an explicit non-variadic call; an explicit nil map counts as the
+// empty var set, not as omitted.
+func (r *Runner) RunCommand(ctx context.Context, command string, ectx engine.EventContext, via string, vars ...store.VarMap) CommandResult {
+	varsMap := r.Config.Vars
+	if len(vars) > 0 {
+		varsMap = vars[0]
+	}
+	return r.RunCommandWithVars(ctx, command, ectx, via, varsMap)
+}
+
+// RunCommandWithVars is RunCommand with an explicit resolved-vars map
+// (the non-variadic form; see RunCommand).
+func (r *Runner) RunCommandWithVars(ctx context.Context, command string, ectx engine.EventContext, via string, vars store.VarMap) CommandResult {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -558,28 +659,48 @@ func (r *Runner) RunCommand(ctx context.Context, command string, ectx engine.Eve
 	if ectx.ConfigDir == "" {
 		ectx.ConfigDir = r.dir()
 	}
-	return r.runOne(ctx, ectx, store.HookConfig{Command: command}, via, "")
+	return r.runOne(ctx, ectx, store.HookConfig{Command: command}, via, "", vars)
 }
 
 // runOne renders and executes a single legacy (Config-resolved)
 // hook command. scope is the record's scope value ("global" for
-// event hooks, "" for keybindings).
-func (r *Runner) runOne(parent context.Context, ectx engine.EventContext, hook store.HookConfig, via, scope string) CommandResult {
-	return r.runCmd(parent, ectx, hook.Command, EffectiveTimeoutSeconds(hook, r.Config), via, scope, ectx.Feature, "")
+// event hooks, "" for keybindings). vars is the run's resolved var
+// set (Config.Vars for event hooks, the caller's map for keybindings).
+func (r *Runner) runOne(parent context.Context, ectx engine.EventContext, hook store.HookConfig, via, scope string, vars store.VarMap) CommandResult {
+	return r.runCmd(parent, ectx, hook.Command, EffectiveTimeoutSeconds(hook, r.Config), via, scope, ectx.Feature, "", vars)
 }
 
 // runCmd renders and executes a single command with an already
-// resolved timeout, appends its actions.log record (except render
-// failures, which execute nothing and therefore have no execution
-// to audit), and returns its result.
-func (r *Runner) runCmd(parent context.Context, ectx engine.EventContext, command string, timeoutSeconds int, via, scope, feature, schedule string) CommandResult {
+// resolved timeout, appends its actions.log record (except ordinary
+// render failures, which execute nothing and therefore have no
+// execution to audit), and returns its result. An unset referenced
+// var is the D13 exception: it appends a skipped_unset_var record
+// (unrendered template, first missing var, no rendered command),
+// executes nothing, and returns a result carrying Outcome/Var;
+// sibling commands are unaffected.
+func (r *Runner) runCmd(parent context.Context, ectx engine.EventContext, command string, timeoutSeconds int, via, scope, feature, schedule string, vars store.VarMap) CommandResult {
 	result := CommandResult{
 		Scope: scope, Feature: feature, Schedule: schedule,
 		Command: command, ExitCode: ExitCodeNotRun,
 	}
 
-	rendered, err := Render(command, ectx)
+	rendered, err := Render(command, ectx, vars)
 	if err != nil {
+		var unset *UnsetVarError
+		if errors.As(err, &unset) {
+			result.Outcome = OutcomeSkippedUnsetVar
+			result.Var = unset.Var
+			entry := LogEntry{
+				Ts: r.now(), Event: string(ectx.Event), PRURL: ectx.PRURL,
+				RenderedCommand: "", Command: command, ExitCode: ExitCodeNotRun,
+				Via: via, Scope: scope, Feature: feature, Schedule: schedule,
+				Outcome: OutcomeSkippedUnsetVar, Var: unset.Var,
+			}
+			if logErr := r.logWriter().Append(entry); logErr != nil {
+				result.Error = fmt.Sprintf("log append: %v", logErr)
+			}
+			return result
+		}
 		// Fail safe: error, no execution, no log record (SPEC
 		// section 8.5 logs one object per command *execution*).
 		result.Error = err.Error()
@@ -588,7 +709,7 @@ func (r *Runner) runCmd(parent context.Context, ectx engine.EventContext, comman
 	result.RenderedCommand = rendered
 
 	timeout := time.Duration(timeoutSeconds) * time.Second
-	exitCode, timedOut, durationMs, stdoutTail, stderrTail, execErr := r.execute(parent, rendered, ectx, timeout)
+	exitCode, timedOut, durationMs, stdoutTail, stderrTail, execErr := r.execute(parent, rendered, ectx, timeout, vars)
 	result.ExitCode = exitCode
 	result.TimedOut = timedOut
 	result.DurationMs = durationMs
@@ -623,11 +744,11 @@ func (r *Runner) runCmd(parent context.Context, ectx engine.EventContext, comman
 // process did not exit normally), whether the timeout fired, the
 // wall duration, the 4 KiB stdout/stderr tails, and a spawn/cancel
 // error if there was one.
-func (r *Runner) execute(parent context.Context, rendered string, ectx engine.EventContext, timeout time.Duration) (exitCode int, timedOut bool, durationMs int64, stdoutTail, stderrTail string, execErr error) {
+func (r *Runner) execute(parent context.Context, rendered string, ectx engine.EventContext, timeout time.Duration, vars store.VarMap) (exitCode int, timedOut bool, durationMs int64, stdoutTail, stderrTail string, execErr error) {
 	exitCode = ExitCodeNotRun
 	cmd := exec.Command("sh", "-c", rendered)
 	cmd.Dir = r.dir()
-	cmd.Env = EnvFor(ectx)
+	cmd.Env = EnvFor(ectx, vars)
 	cmd.Stdin = nil // /dev/null: stdin closed, reads see immediate EOF
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdout := &tailBuffer{cap: TailBytesCap}

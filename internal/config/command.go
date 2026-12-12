@@ -72,6 +72,15 @@ type CommandProblem struct {
 // Bare {{placeholders}} and env vars such as "$PR_MANAGER_TITLE" inside double
 // quotes are accepted. Backslash escapes the next character in unquoted
 // and double-quoted states and is literal in single-quoted state.
+//
+// SPEC-HOOKS-V2 vars (A5/A6): {{vars.<key>}} placeholders and
+// $PR_MANAGER_VAR_<KEY> env vars get the same syntax and quote checks
+// (bare placeholders only; env vars expand in unquoted/double-quoted
+// context and are literal text in single quotes). Whether a referenced
+// var key is KNOWN is not a scan-time rejection in A5: any syntactically
+// valid vars.* key is accepted here, and known-key checks against a
+// concrete var set live in the runner (unset ⇒ skip+log, D13) and in A6
+// validation. Unknown FIXED placeholders/env vars are still rejected.
 func ScanCommand(command string) []CommandProblem {
 	var problems []CommandProblem
 	state := quoteUnquoted
@@ -105,6 +114,14 @@ func ScanCommand(command string) []CommandProblem {
 					Offset:  i,
 					Message: fmt.Sprintf("empty placeholder %s in command %q", token, command),
 				})
+			case strings.HasPrefix(inner, "vars."):
+				if !IsValidVarKey(inner[len("vars."):]) {
+					problems = append(problems, CommandProblem{
+						Token:   token,
+						Offset:  i,
+						Message: fmt.Sprintf("invalid vars placeholder %s in command %q (want {{vars.<key>}} with key characters [A-Za-z0-9_-])", token, command),
+					})
+				}
 			case !knownPlaceholders[inner]:
 				problems = append(problems, CommandProblem{
 					Token:   token,
@@ -119,7 +136,17 @@ func ScanCommand(command string) []CommandProblem {
 		// Env vars expand in unquoted and double-quoted contexts only.
 		if command[i] == '$' && state != quoteSingle {
 			if name, length, isPRManager := parsePRManagerEnvVar(command[i:]); isPRManager {
-				if !knownEnvVars[name] {
+				if IsVarEnvVar(name) {
+					// User var env var: accepted at scan time for any
+					// syntactically valid key (A5); known-key checks
+					// happen against a run's resolved vars in the runner.
+				} else if strings.HasPrefix(name, varEnvPrefix) {
+					problems = append(problems, CommandProblem{
+						Token:   command[i : i+length],
+						Offset:  i,
+						Message: fmt.Sprintf("invalid environment variable $%s in command %q (want $PR_MANAGER_VAR_<KEY> with KEY upper-case letters, digits and underscores)", name, command),
+					})
+				} else if !knownEnvVars[name] {
 					problems = append(problems, CommandProblem{
 						Token:   command[i : i+length],
 						Offset:  i,
@@ -165,6 +192,158 @@ func ScanCommand(command string) []CommandProblem {
 		})
 	}
 	return problems
+}
+
+// varEnvPrefix prefixes every user-var environment variable
+// (SPEC-HOOKS-V2 D5): PR_MANAGER_VAR_<KEY>.
+const varEnvPrefix = "PR_MANAGER_VAR_"
+
+// IsValidVarKey reports whether key uses the vars key charset
+// [A-Za-z0-9_-]+ (SPEC-HOOKS-V2 section 2.2).
+func IsValidVarKey(key string) bool {
+	if key == "" {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		if !(c == '_' || c == '-' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+			return false
+		}
+	}
+	return true
+}
+
+// VarPlaceholderKey extracts the key from a {{vars.<key>}} placeholder
+// inner text (already trimmed). It reports false for any other inner
+// text, including a syntactically invalid vars.* token.
+func VarPlaceholderKey(inner string) (string, bool) {
+	if !strings.HasPrefix(inner, "vars.") {
+		return "", false
+	}
+	key := inner[len("vars."):]
+	if !IsValidVarKey(key) {
+		return "", false
+	}
+	return key, true
+}
+
+// VarEnvName returns the environment variable name for a var key:
+// PR_MANAGER_VAR_<KEY> with the key upper-cased and '-' replaced by '_'
+// (SPEC-HOOKS-V2 D5). Fixed PR_MANAGER_* names never carry the VAR_
+// prefix, so var-derived names cannot collide with them.
+func VarEnvName(key string) string {
+	return varEnvPrefix + strings.ToUpper(strings.ReplaceAll(key, "-", "_"))
+}
+
+// IsVarEnvVar reports whether name (a PR_MANAGER_* env var name without
+// the leading $) is a syntactically valid user-var env var:
+// PR_MANAGER_VAR_<KEY> with a non-empty KEY of [A-Z0-9_].
+func IsVarEnvVar(name string) bool {
+	suffix, ok := VarEnvSuffix(name)
+	if !ok {
+		return false
+	}
+	for i := 0; i < len(suffix); i++ {
+		c := suffix[i]
+		if !(c == '_' || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+			return false
+		}
+	}
+	return true
+}
+
+// VarEnvSuffix returns the <KEY> part of a PR_MANAGER_VAR_<KEY> env var
+// name (the key upper-cased, '-'→'_' form). It reports false when name
+// does not carry the PR_MANAGER_VAR_ prefix.
+func VarEnvSuffix(name string) (string, bool) {
+	if !strings.HasPrefix(name, varEnvPrefix) {
+		return "", false
+	}
+	suffix := name[len(varEnvPrefix):]
+	if suffix == "" {
+		return "", false
+	}
+	return suffix, true
+}
+
+// VarReference is one user-var reference found in a command by
+// ReferencedVars, in command order (duplicates kept).
+type VarReference struct {
+	// Key is the referenced var key: for a {{vars.<key>}} placeholder
+	// the key exactly as written; for a $PR_MANAGER_VAR_<KEY> env var
+	// the <KEY> suffix exactly as written (upper-case, '-'→'_' form).
+	Key string
+	// Env is true for a $PR_MANAGER_VAR_<KEY>/${...} reference, false
+	// for a {{vars.<key>}} placeholder.
+	Env bool
+	// Token is the full reference text as it appears in the command.
+	Token  string
+	Offset int
+}
+
+// ReferencedVars extracts every user-var reference the shell/runner
+// would see in command, using the same quote-state scanner as
+// ScanCommand: {{vars.<key>}} placeholders count only bare (unquoted);
+// $PR_MANAGER_VAR_<KEY>/${PR_MANAGER_VAR_<KEY>} count only in
+// expandable context (unquoted or double-quoted, not single-quoted and
+// not backslash-escaped). Syntactically invalid vars tokens are not
+// references (ScanCommand rejects them separately). Known-var checks
+// against a concrete var set are the caller's job (see hooks.FirstMissingVar).
+func ReferencedVars(command string) []VarReference {
+	var refs []VarReference
+	state := quoteUnquoted
+	for i := 0; i < len(command); {
+		if strings.HasPrefix(command[i:], "{{") {
+			closeIdx := strings.Index(command[i+2:], "}}")
+			if closeIdx < 0 {
+				break
+			}
+			tokenEnd := i + 2 + closeIdx + 2
+			inner := strings.TrimSpace(command[i+2 : i+2+closeIdx])
+			if state == quoteUnquoted {
+				if key, ok := VarPlaceholderKey(inner); ok {
+					refs = append(refs, VarReference{Key: key, Token: command[i:tokenEnd], Offset: i})
+				}
+			}
+			i = tokenEnd
+			continue
+		}
+		if command[i] == '$' && state != quoteSingle {
+			if name, length, isPRManager := parsePRManagerEnvVar(command[i:]); isPRManager {
+				if suffix, ok := VarEnvSuffix(name); ok && IsVarEnvVar(name) {
+					refs = append(refs, VarReference{Key: suffix, Env: true, Token: command[i : i+length], Offset: i})
+				}
+				i += length
+				continue
+			}
+		}
+		switch state {
+		case quoteUnquoted:
+			switch command[i] {
+			case '\\':
+				i += 2
+				continue
+			case '\'':
+				state = quoteSingle
+			case '"':
+				state = quoteDouble
+			}
+		case quoteSingle:
+			if command[i] == '\'' {
+				state = quoteUnquoted
+			}
+		case quoteDouble:
+			switch command[i] {
+			case '\\':
+				i += 2
+				continue
+			case '"':
+				state = quoteUnquoted
+			}
+		}
+		i++
+	}
+	return refs
 }
 
 type quoteState int

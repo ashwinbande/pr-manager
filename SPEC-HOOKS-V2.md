@@ -389,6 +389,12 @@ computes per-entry effective sets for collision checks (§2.2).
 `Render` takes the per-run vars map and refuses (error, no execution) when a referenced var
 is absent — signature change ripples to keybindings + `hooks test` pre-render (budgeted).
 
+Known limitation (heredocs): placeholders inside heredoc bodies are shell-expanded by
+heredoc rules despite quoting — the quote-state scanner does not model heredocs, so a
+`{{placeholder}}` on a heredoc body line is treated as bare and rendered even when the
+heredoc delimiter is quoted (`<<'EOF'`). Rejection of heredoc-body placeholders is tracked
+for A6 (see TASKS-HOOKS-V2.md A6); until then, do not put placeholders in heredoc bodies.
+
 Secrets (D10, widened): validate warns on keys matching
 `token|password|secret|api_key|apikey|auth|session|webhook|bearer|credential|private` (substring,
 case-insensitive; false positives like `author`, `token_count` accepted — warn-only). SPEC §14 trust text amended: **tracking.yaml becomes trusted-code-equivalent**

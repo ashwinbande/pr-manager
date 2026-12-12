@@ -55,6 +55,15 @@ type LogEntry struct {
 	Scope    string `json:"scope,omitempty"`
 	Feature  string `json:"feature,omitempty"`
 	Schedule string `json:"schedule,omitempty"`
+	// Outcome/Var/Command carry the SPEC-HOOKS-V2 D13 unset-var skip
+	// record (A5): Outcome is "skipped_unset_var", Var is the first
+	// missing referenced key, and Command is the unrendered template
+	// (RenderedCommand stays empty — nothing was rendered or run).
+	// Executed records leave all three empty, so pre-A5 log lines
+	// keep their exact shape.
+	Outcome string `json:"outcome,omitempty"`
+	Var     string `json:"var,omitempty"`
+	Command string `json:"command,omitempty"`
 }
 
 // LogWriter appends LogEntries to one actions.log file under its

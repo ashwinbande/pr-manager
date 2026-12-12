@@ -71,6 +71,9 @@
   `schedule_due` hook, `per_pr` on feature-event hook) = skip item + log at daemon,
   warn/strict-error at validate. Env-name collision check per effective set
   (`a-b` vs `a_b` reject). Size caps (§2.2).
+- Heredoc bodies: reject `{{...}}` placeholders inside heredoc bodies at scan time
+  (shell heredoc expansion ignores quoting — known limitation documented in SPEC §7
+  until this bullet lands; cover bare, quoted-delimiter, and `<<-` forms in tests).
 - Tests: table-driven per row; collision cases; quoted `{{vars.x}}` rejected;
   global command referencing var defined nowhere = validate error.
 
