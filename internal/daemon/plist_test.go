@@ -408,13 +408,19 @@ func TestBinaryPathPrefersLeanDaemonSibling(t *testing.T) {
 	if err := os.WriteFile(main, []byte("x"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// binaryPath EvalSymlinks-resolves (issue #1), so expected
+	// values are the resolved paths (macOS temp dirs differ).
+	mainResolved, err := filepath.EvalSymlinks(main)
+	if err != nil {
+		t.Fatal(err)
+	}
 	mgr := &Manager{BinaryPath: main}
 	got, err := mgr.binaryPath()
 	if err != nil {
 		t.Fatalf("binaryPath without sibling: %v", err)
 	}
-	if got != main {
-		t.Errorf("binaryPath without sibling = %q, want main binary %q", got, main)
+	if got != mainResolved {
+		t.Errorf("binaryPath without sibling = %q, want main binary %q", got, mainResolved)
 	}
 
 	lean := filepath.Join(dir, LeanDaemonBinary)
@@ -425,18 +431,94 @@ func TestBinaryPathPrefersLeanDaemonSibling(t *testing.T) {
 	if err != nil {
 		t.Fatalf("binaryPath with non-executable sibling: %v", err)
 	}
-	if got != main {
-		t.Errorf("binaryPath with non-executable sibling = %q, want main binary %q", got, main)
+	if got != mainResolved {
+		t.Errorf("binaryPath with non-executable sibling = %q, want main binary %q", got, mainResolved)
 	}
 
 	if err := os.Chmod(lean, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	leanResolved, err := filepath.EvalSymlinks(lean)
+	if err != nil {
 		t.Fatal(err)
 	}
 	got, err = mgr.binaryPath()
 	if err != nil {
 		t.Fatalf("binaryPath with executable sibling: %v", err)
 	}
-	if got != lean {
-		t.Errorf("binaryPath with executable sibling = %q, want lean binary %q", got, lean)
+	if got != leanResolved {
+		t.Errorf("binaryPath with executable sibling = %q, want lean binary %q", got, leanResolved)
+	}
+}
+
+// Issue #1: sibling lookup must happen beside the *resolved*
+// binary, not beside a symlink to it (Homebrew/stow/~/bin farms),
+// and falling back to the main binary must produce a warning.
+func TestBinaryPathResolvesSymlinksAndWarnsOnFallback(t *testing.T) {
+	realDir := t.TempDir()
+	linkDir := t.TempDir()
+	realMain := filepath.Join(realDir, "pr-manager")
+	if err := os.WriteFile(realMain, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	realLean := filepath.Join(realDir, LeanDaemonBinary)
+	if err := os.WriteFile(realLean, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(linkDir, "pr-manager")
+	if err := os.Symlink(realMain, link); err != nil {
+		t.Fatalf("symlink main binary: %v", err)
+	}
+	// A stale non-executable sibling beside the *link* must not win.
+	if err := os.WriteFile(filepath.Join(linkDir, LeanDaemonBinary), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := &Manager{BinaryPath: link}
+	got, warning, err := mgr.resolvedBinaryPath()
+	if err != nil {
+		t.Fatalf("resolvedBinaryPath via symlink: %v", err)
+	}
+	// EvalSymlinks resolves realDir too (e.g. /private on macOS).
+	wantLean, err := filepath.EvalSymlinks(realLean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != wantLean {
+		t.Errorf("resolvedBinaryPath via symlink = %q, want real sibling %q", got, wantLean)
+	}
+	if warning != "" {
+		t.Errorf("warning with executable real sibling = %q, want empty", warning)
+	}
+
+	// Remove the real sibling: fallback to the main binary, warned.
+	if err := os.Remove(realLean); err != nil {
+		t.Fatal(err)
+	}
+	got, warning, err = mgr.resolvedBinaryPath()
+	if err != nil {
+		t.Fatalf("resolvedBinaryPath fallback: %v", err)
+	}
+	wantMain, err := filepath.EvalSymlinks(realMain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != wantMain {
+		t.Errorf("fallback = %q, want main binary %q", got, wantMain)
+	}
+	if !strings.Contains(warning, "falling back to the main binary") {
+		t.Errorf("fallback warning = %q, want fallback explanation", warning)
+	}
+
+	// Non-executable real sibling: fallback, also warned.
+	if err := os.WriteFile(realLean, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, warning, err = mgr.resolvedBinaryPath()
+	if err != nil {
+		t.Fatalf("resolvedBinaryPath non-exec sibling: %v", err)
+	}
+	if got != wantMain || !strings.Contains(warning, "not executable") {
+		t.Errorf("non-exec sibling got=%q warning=%q, want main binary + not-executable warning", got, warning)
 	}
 }

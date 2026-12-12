@@ -1,15 +1,13 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 
 	"pr-manager/internal/daemon"
+	"pr-manager/internal/daemoncmd"
 	"pr-manager/internal/hooks"
 	"pr-manager/internal/store"
 )
@@ -17,9 +15,10 @@ import (
 // `pr-manager daemon run|install|uninstall|restart|status` (SPEC sections
 // 3, 6, 10.2; Task 10). Thin CLI adapters over internal/daemon: loop
 // + pidfile + log rotation for `run`, launchd plist lifecycle for the
-// rest. Signal wiring for `run` lives here (SIGTERM/SIGINT -> loop
-// context, SIGUSR1 -> buffered wake channel); the loop itself is
-// signal-free and unit-tested with plain channels.
+// rest. Signal wiring for `run` lives in internal/daemoncmd
+// (SIGTERM/SIGINT -> loop context, SIGUSR1 -> buffered wake
+// channel), shared with the lean daemon binary; the loop itself
+// is signal-free and unit-tested with plain channels.
 
 const daemonUsage = `Usage: pr-manager daemon <run|install|uninstall|restart|status> [options]
 
@@ -90,37 +89,14 @@ func (c *cli) cmdDaemonRun(args []string) int {
 		return 2
 	}
 
-	loop := &daemon.Loop{Store: s, Log: c.stderr, Now: c.now}
-
-	// SIGTERM/SIGINT cancel the loop context; SIGUSR1 is forwarded to
-	// the loop's buffered-1 wake channel with a non-blocking send, so
-	// repeated signals during a poll coalesce into one follow-up and
-	// the forwarder goroutine never blocks (joined before return).
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer cancel()
-	wake := make(chan struct{}, 1)
-	usr1 := make(chan os.Signal, 1)
-	signal.Notify(usr1, syscall.SIGUSR1)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-usr1:
-				select {
-				case wake <- struct{}{}:
-				default: // already queued: coalesce into the pending poll
-				}
-			}
-		}
-	}()
-
-	runErr := loop.Run(ctx, wake)
-	cancel()
-	signal.Stop(usr1)
-	<-done
+	// Signal/wake wiring lives in internal/daemoncmd, shared with
+	// the lean pr-manager-daemon binary; this adapter keeps the
+	// JSON envelope/help/hints rendering below.
+	runErr := daemoncmd.RunDaemonForeground(nil, daemoncmd.Options{
+		Store: s,
+		Log:   c.stderr,
+		Now:   c.now,
+	})
 
 	if runErr != nil {
 		switch {
@@ -145,6 +121,8 @@ func (c *cli) cmdDaemonRun(args []string) int {
 type daemonInstallData struct {
 	Label            string   `json:"label"`
 	PlistPath        string   `json:"plist_path"`
+	BinaryPath       string   `json:"binary_path"`
+	BinaryWarning    string   `json:"binary_warning,omitempty"`
 	ProgramArguments []string `json:"program_arguments"`
 	PlistPATH        string   `json:"plist_environment_path"`
 	ConfigDir        string   `json:"config_dir"`
@@ -181,6 +159,8 @@ func (c *cli) cmdDaemonInstall(args []string) int {
 	data := daemonInstallData{
 		Label:            result.Label,
 		PlistPath:        result.PlistPath,
+		BinaryPath:       result.BinaryPath,
+		BinaryWarning:    result.BinaryWarning,
 		ProgramArguments: result.ProgramArguments,
 		PlistPATH:        result.PlistPATH,
 		ConfigDir:        result.ConfigDir,
@@ -191,8 +171,11 @@ func (c *cli) cmdDaemonInstall(args []string) int {
 		c.printJSONSuccess(data)
 		return 0
 	}
-	fmt.Fprintf(c.stdout, "installed %s\nplist: %s\nprogram: %s\nPATH: %s\nloaded: yes\n",
-		result.Label, result.PlistPath, strings.Join(result.ProgramArguments, " "), result.PlistPATH)
+	fmt.Fprintf(c.stdout, "installed %s\nplist: %s\nbinary: %s\nprogram: %s\nPATH: %s\nloaded: yes\n",
+		result.Label, result.PlistPath, result.BinaryPath, strings.Join(result.ProgramArguments, " "), result.PlistPATH)
+	if result.BinaryWarning != "" {
+		fmt.Fprintf(c.stdout, "warning: %s\n", result.BinaryWarning)
+	}
 	return 0
 }
 
@@ -317,6 +300,16 @@ func renderDaemonStatusText(st daemon.Status) string {
 	}
 	if st.PlistError != "" {
 		fmt.Fprintf(&b, "plist error: %s\n", st.PlistError)
+	}
+	if st.BinaryPath != "" {
+		fmt.Fprintf(&b, "binary: %s\n", st.BinaryPath)
+	} else if st.Installed {
+		b.WriteString("binary: unknown (no ProgramArguments in plist)\n")
+	} else {
+		b.WriteString("binary: unknown (daemon not installed)\n")
+	}
+	if st.BinaryWarning != "" {
+		fmt.Fprintf(&b, "warning: %s\n", st.BinaryWarning)
 	}
 	if st.Loaded {
 		b.WriteString("loaded: yes\n")

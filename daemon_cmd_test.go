@@ -98,6 +98,13 @@ func TestDaemonInstallStatusRestartUninstallCLI(t *testing.T) {
 	if strings.Join(info.ProgramArguments, " ") != wantArgs {
 		t.Errorf("plist args = %v, want %q", info.ProgramArguments, wantArgs)
 	}
+	// Issue #1: chosen binary is visible in install JSON.
+	if data["binary_path"] != info.ProgramArguments[0] {
+		t.Errorf("install binary_path = %v, want plist program %q", data["binary_path"], info.ProgramArguments[0])
+	}
+	if warn, _ := data["binary_warning"].(string); warn == "" {
+		t.Errorf("install binary_warning empty, want visible lean-fallback warning (no sibling beside the test binary)")
+	}
 
 	// Status (JSON): loaded via fake print, running via a live
 	// pidfile (this process), last-poll fields from seeded state.
@@ -131,6 +138,9 @@ func TestDaemonInstallStatusRestartUninstallCLI(t *testing.T) {
 	code, stdout, _ = runDaemonCLI(dir, fake, false, "status")
 	if code != 0 || !strings.Contains(stdout, "loaded: yes") || !strings.Contains(stdout, "pid: "+strconv.Itoa(os.Getpid())+" (running") {
 		t.Errorf("text status exit=%d stdout=%q, want loaded+running lines", code, stdout)
+	}
+	if !strings.Contains(stdout, "binary: /tmp/pr-manager-under-test") {
+		t.Errorf("text status = %q, want installed binary path line (issue #1)", stdout)
 	}
 
 	// Restart succeeds while loaded; uninstall removes the plist;

@@ -158,31 +158,59 @@ func (m *Manager) ResolvedEnvironment() map[string]string {
 const LeanDaemonBinary = "pr-manager-daemon"
 
 func (m *Manager) binaryPath() (string, error) {
+	path, _, err := m.resolvedBinaryPath()
+	return path, err
+}
+
+// resolvedBinaryPath picks the binary the plist should point at:
+// the lean sibling next to the *resolved* main binary when it is
+// executable, else the main binary itself. Symlinks are evaluated
+// first (Homebrew/stow/~/bin farms): without EvalSymlinks the
+// sibling lookup happens beside the link and silently picks a
+// stale executable or misses the real sibling. The fallback to
+// the main binary is never silent: the returned warning is ""
+// only when the lean sibling was chosen, and explains the
+// fallback otherwise (absent, directory, or non-executable).
+func (m *Manager) resolvedBinaryPath() (path string, warning string, err error) {
 	raw := m.BinaryPath
 	if raw == "" {
 		exe, err := os.Executable()
 		if err != nil {
-			return "", fmt.Errorf("daemon: locate current binary: %w", err)
+			return "", "", fmt.Errorf("daemon: locate current binary: %w", err)
 		}
 		raw = exe
 	}
 	abs, err := filepath.Abs(raw)
 	if err != nil {
-		return "", fmt.Errorf("daemon: binary path %q: %w", raw, err)
+		return "", "", fmt.Errorf("daemon: binary path %q: %w", raw, err)
 	}
-	if sibling := filepath.Join(filepath.Dir(abs), LeanDaemonBinary); sibling != abs {
-		if st, err := os.Stat(sibling); err == nil && !st.IsDir() && st.Mode().Perm()&0o111 != 0 {
-			return sibling, nil
-		}
+	if resolved, rerr := filepath.EvalSymlinks(abs); rerr == nil {
+		abs = resolved
 	}
-	return abs, nil
+	sibling := filepath.Join(filepath.Dir(abs), LeanDaemonBinary)
+	if sibling == abs {
+		return abs, "", nil
+	}
+	st, serr := os.Stat(sibling)
+	switch {
+	case serr != nil:
+		return abs, fmt.Sprintf("lean daemon binary %s not found next to %s; falling back to the main binary (less memory-efficient); install both binaries side by side, e.g. scripts/install.sh", sibling, abs), nil
+	case st.IsDir() || st.Mode().Perm()&0o111 == 0:
+		return abs, fmt.Sprintf("lean daemon binary %s exists but is not executable; falling back to the main binary %s (less memory-efficient); make it executable or reinstall both binaries, e.g. scripts/install.sh", sibling, abs), nil
+	default:
+		return sibling, "", nil
+	}
 }
 
 // InstallResult describes a completed install.
 type InstallResult struct {
-	Label            string
-	PlistPath        string
-	BinaryPath       string
+	Label      string
+	PlistPath  string
+	BinaryPath string
+	// BinaryWarning is non-empty when the plist fell back to the
+	// main binary instead of the lean sibling (see
+	// resolvedBinaryPath); "" when the lean sibling was chosen.
+	BinaryWarning    string
 	ConfigDir        string
 	DaemonLogPath    string
 	ProgramArguments []string
@@ -194,7 +222,7 @@ type InstallResult struct {
 // any existing service is booted out first, the plist is replaced
 // atomically, then `launchctl bootstrap gui/<uid> <plist>` loads it.
 func (m *Manager) Install() (InstallResult, error) {
-	binary, err := m.binaryPath()
+	binary, binaryWarning, err := m.resolvedBinaryPath()
 	if err != nil {
 		return InstallResult{}, err
 	}
@@ -225,6 +253,7 @@ func (m *Manager) Install() (InstallResult, error) {
 		Label:            Label,
 		PlistPath:        plistPath,
 		BinaryPath:       binary,
+		BinaryWarning:    binaryWarning,
 		ConfigDir:        configDir,
 		DaemonLogPath:    filepath.Join(configDir, "daemon.log"),
 		ProgramArguments: ProgramArguments(binary, configDir, includeConfigDir),
@@ -306,13 +335,19 @@ func (m *Manager) Restart() (RestartResult, error) {
 // delay (or the clamped interval after a success), and nil whenever
 // the daemon is not provably running or no poll has run yet.
 type Status struct {
-	Label                   string     `json:"label"`
-	ConfigDir               string     `json:"config_dir"`
-	PlistPath               string     `json:"plist_path"`
-	Installed               bool       `json:"installed"`
-	PlistError              string     `json:"plist_error,omitempty"`
-	PlistPATH               string     `json:"plist_environment_path"`
-	ProgramArguments        []string   `json:"program_arguments,omitempty"`
+	Label            string   `json:"label"`
+	ConfigDir        string   `json:"config_dir"`
+	PlistPath        string   `json:"plist_path"`
+	Installed        bool     `json:"installed"`
+	PlistError       string   `json:"plist_error,omitempty"`
+	PlistPATH        string   `json:"plist_environment_path"`
+	ProgramArguments []string `json:"program_arguments,omitempty"`
+	// BinaryPath is the installed plist's program (ProgramArguments[0]);
+	// "" when not installed/unreadable. BinaryWarning explains a
+	// stale/mismatched plist program or a lean-sibling fallback;
+	// "" when the plist program matches the resolved binary.
+	BinaryPath              string     `json:"binary_path,omitempty"`
+	BinaryWarning           string     `json:"binary_warning,omitempty"`
 	Loaded                  bool       `json:"loaded"`
 	LoadedError             string     `json:"loaded_error,omitempty"`
 	PIDFile                 string     `json:"pid_file"`
@@ -440,6 +475,23 @@ func (m *Manager) Status() (Status, error) {
 		} else {
 			out.PlistPATH = info.EnvPATH()
 			out.ProgramArguments = info.ProgramArguments
+			if len(info.ProgramArguments) > 0 {
+				out.BinaryPath = info.ProgramArguments[0]
+			}
+		}
+	}
+	// Binary visibility (issue #1): the chosen daemon binary must
+	// never be invisible. When the plist program differs from the
+	// binary resolution would pick now (stale repo-path plist,
+	// sibling appeared/disappeared), say so; when not installed,
+	// surface the lean-sibling fallback warning that install
+	// would emit.
+	if resolved, resolveWarning, rerr := m.resolvedBinaryPath(); rerr == nil {
+		switch {
+		case out.Installed && out.BinaryPath != "" && out.BinaryPath != resolved:
+			out.BinaryWarning = fmt.Sprintf("installed plist program %s differs from resolved daemon binary %s; run 'pr-manager daemon install' to refresh", out.BinaryPath, resolved)
+		case !out.Installed && resolveWarning != "":
+			out.BinaryWarning = resolveWarning
 		}
 	}
 

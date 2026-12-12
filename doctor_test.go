@@ -97,12 +97,12 @@ func TestDoctorPassesWithFakeGhAndStockConfig(t *testing.T) {
 	if env.SchemaVersion != 1 || !env.OK || env.Data.ConfigPath != filepath.Join(dir, "config.yaml") {
 		t.Fatalf("doctor envelope = %+v", env)
 	}
-	if len(env.Data.Checks) != 4 {
-		t.Fatalf("doctor checks = %+v, want 4 (config, gh present, gh authed, daemon plist PATH)", env.Data.Checks)
+	if len(env.Data.Checks) != 5 {
+		t.Fatalf("doctor checks = %+v, want 5 (config, gh present, gh authed, daemon plist PATH, daemon binary)", env.Data.Checks)
 	}
 	// Daemon not installed (fresh HOME from writeFakeGH): the plist
-	// check is an explicit WARN, not a failure — doctor still exits 0.
-	wantStatuses := []string{"pass", "pass", "pass", "warn"}
+	// checks are explicit WARNs, not failures — doctor still exits 0.
+	wantStatuses := []string{"pass", "pass", "pass", "warn", "warn"}
 	for i, check := range env.Data.Checks {
 		if check.Status != wantStatuses[i] {
 			t.Errorf("check %d %q status = %q, want %q", i, check.Name, check.Status, wantStatuses[i])
@@ -179,12 +179,25 @@ func TestDoctorConfigProblemsExit2(t *testing.T) {
 
 // writeDoctorPlistFixture writes a hand-written plist under home (which
 // must be the current $HOME) with the given EnvironmentVariables.PATH
-// value; pathValue "" writes a plist with no PATH entry at all.
+// value; pathValue "" writes a plist with no PATH entry at all. The
+// program is this test binary (exists for the daemon-binary check).
 func writeDoctorPlistFixture(t *testing.T, home, pathValue string) {
 	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	writeDoctorPlistFixtureProgram(t, home, pathValue, exe)
+}
+
+// writeDoctorPlistFixtureProgram is writeDoctorPlistFixture with an
+// explicit plist program path.
+func writeDoctorPlistFixtureProgram(t *testing.T, home, pathValue, program string) {
+	t.Helper()
+	esc := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 	envDict := ""
 	if pathValue != "" {
-		envDict = "<key>EnvironmentVariables</key>\n<dict>\n<key>PATH</key>\n<string>" + pathValue + "</string>\n</dict>\n"
+		envDict = "<key>EnvironmentVariables</key>\n<dict>\n<key>PATH</key>\n<string>" + esc.Replace(pathValue) + "</string>\n</dict>\n"
 	}
 	content := `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0">
@@ -192,7 +205,7 @@ func writeDoctorPlistFixture(t *testing.T, home, pathValue string) {
 <key>Label</key>
 <string>com.pr-manager.daemon</string>
 <key>ProgramArguments</key>
-<array><string>/tmp/pr-manager</string><string>daemon</string><string>run</string></array>
+<array><string>` + esc.Replace(program) + `</string><string>daemon</string><string>run</string></array>
 <key>RunAtLoad</key>
 <true/>
 <key>KeepAlive</key>
@@ -257,6 +270,37 @@ func TestDoctorPlistPathPassFailAbsent(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "WARN daemon plist PATH:") || !strings.Contains(stdout, "not installed") {
 		t.Errorf("doctor stdout = %q, want WARN daemon not installed", stdout)
+	}
+}
+
+// Issue #1: a plist whose program binary does not exist fails
+// doctor (config-class exit 2) even when its PATH is correct.
+func TestDoctorDaemonBinaryMissingFails(t *testing.T) {
+	writeFakeGH(t, "authed")
+	ghDir := os.Getenv("PATH")
+	dir := t.TempDir()
+	initViaCLI(t, dir)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	missing := filepath.Join(home, "no-such-pr-manager")
+	writeDoctorPlistFixtureProgram(t, home, ghDir+":/usr/bin:/bin", missing)
+
+	code, stdout, _ := runCapture("--config-dir", dir, "doctor")
+	if code != 2 {
+		t.Fatalf("doctor (plist program missing) exit=%d stdout=%q, want 2", code, stdout)
+	}
+	if !strings.Contains(stdout, "FAIL daemon binary:") || !strings.Contains(stdout, missing) || !strings.Contains(stdout, "pr-manager daemon install") {
+		t.Errorf("doctor stdout = %q, want FAIL daemon binary naming the missing program and the install fix", stdout)
+	}
+	if !strings.Contains(stdout, "PASS daemon plist PATH:") {
+		t.Errorf("doctor stdout = %q, want plist PATH itself passing", stdout)
+	}
+	code, stdout, stderr := runCapture("--config-dir", dir, "--json", "doctor")
+	if code != 2 || stdout != "" {
+		t.Fatalf("doctor --json (binary missing) exit=%d stdout=%q, want 2 with empty stdout", code, stdout)
+	}
+	if env := decodeEnvelope(t, stderr); env.OK || env.Error.Code != "daemon_binary_missing" {
+		t.Fatalf("doctor --json envelope = %+v, want daemon_binary_missing", env)
 	}
 }
 
