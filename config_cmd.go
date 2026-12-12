@@ -7,13 +7,14 @@ import (
 	"strings"
 
 	"pr-manager/internal/config"
+	"pr-manager/internal/store"
 )
 
 const configUsage = `Usage: pr-manager config <init|validate|path> [options]
 
 Commands:
   init [--force]        Write starter config.yaml (hooks commented; shipped defaults execute nothing external)
-  validate [--strict]   Validate config.yaml (unknown keys warn unless --strict)
+  validate [--strict]   Validate config.yaml + tracking.yaml (tracking findings warn unless --strict)
   path                  Print the config.yaml path
 
 Global flags: --config-dir <path>, --json
@@ -120,12 +121,15 @@ func (c *cli) cmdConfigPath(args []string) int {
 }
 
 type configValidateData struct {
-	Path        string         `json:"path"`
-	Valid       bool           `json:"valid"`
-	Strict      bool           `json:"strict"`
-	Warnings    []config.Issue `json:"warnings"`
-	Errors      []config.Issue `json:"errors"`
-	UnknownKeys []string       `json:"unknown_keys"`
+	Path                string         `json:"path"`
+	Valid               bool           `json:"valid"`
+	Strict              bool           `json:"strict"`
+	Warnings            []config.Issue `json:"warnings"`
+	Errors              []config.Issue `json:"errors"`
+	UnknownKeys         []string       `json:"unknown_keys"`
+	TrackingIssues      []config.Issue `json:"tracking_issues,omitempty"`
+	TrackingWarnings    []config.Issue `json:"tracking_warnings,omitempty"`
+	UnknownTrackingKeys []string       `json:"unknown_tracking_keys,omitempty"`
 }
 
 // configLoadHint selects the hint for a failed config.yaml load:
@@ -146,7 +150,7 @@ func configLoadHint(err error, configPath, missingHint, fallbackHint, rerun stri
 
 func (c *cli) cmdConfigValidate(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager config validate [--strict] [--config-dir <path>] [--json]\n\nValidate config.yaml. Unknown keys are warnings (exit 0) unless --strict makes them errors (exit 2).\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager config validate [--strict] [--config-dir <path>] [--json]\n\nValidate config.yaml and tracking.yaml. Unknown keys and tracking.yaml findings are warnings (exit 0) unless --strict makes them errors (exit 2); config.yaml errors always exit 2.\n")
 		return 0
 	}
 	strict := false
@@ -175,18 +179,51 @@ func (c *cli) cmdConfigValidate(args []string) int {
 		return c.fail(code, err.Error(), hint)
 	}
 
-	result := config.Validate(f, strict)
+	// Tracking-aware validation (SPEC-HOOKS-V2 D24, A6): tracking
+	// findings warn at exit 0 unless --strict. A missing tracking.yaml
+	// is simply "no entries"; an unparseable one is one tracking
+	// issue (never a config error).
+	var trackingFile *store.NodeFile
+	var trackingLoadIssue *config.Issue
+	if tf, terr := s.LoadTracking(); terr != nil {
+		if !errors.Is(terr, fs.ErrNotExist) {
+			trackingLoadIssue = &config.Issue{Path: s.TrackingPath(), Message: terr.Error()}
+		}
+	} else {
+		trackingFile = tf
+	}
+	result := config.ValidateAll(f, trackingFile, strict)
+	if trackingLoadIssue != nil {
+		result.TrackingIssues = append([]config.Issue{*trackingLoadIssue}, result.TrackingIssues...)
+	}
+	trackingPath := s.TrackingPath()
+	strictTrackingFail := strict && len(result.TrackingIssues) > 0
 
-	if result.HasErrors() {
+	if result.HasErrors() || strictTrackingFail {
+		trackingSeverity := "warning"
+		if strict {
+			trackingSeverity = "error"
+		}
 		if c.opts.json {
-			messages := make([]string, len(result.Errors))
-			for i, e := range result.Errors {
-				messages[i] = formatFileIssue(f.Path, e.Path, e.Message, e.Line)
+			messages := make([]string, 0, len(result.Errors)+len(result.TrackingIssues))
+			for _, e := range result.Errors {
+				messages = append(messages, formatFileIssue(f.Path, e.Path, e.Message, e.Line))
+			}
+			if strict {
+				for _, e := range result.TrackingIssues {
+					messages = append(messages, formatFileIssue(trackingPath, e.Path, e.Message, e.Line))
+				}
 			}
 			return c.fail("config_invalid", strings.Join(messages, "; "), "Fix the errors above and re-run 'pr-manager config validate'")
 		}
 		for _, w := range result.Warnings {
 			fmt.Fprintf(c.stderr, "warning: %s\n", formatFileIssue(f.Path, w.Path, w.Message, w.Line))
+		}
+		for _, w := range result.TrackingWarnings {
+			fmt.Fprintf(c.stderr, "warning: %s\n", formatFileIssue(trackingPath, w.Path, w.Message, w.Line))
+		}
+		for _, e := range result.TrackingIssues {
+			fmt.Fprintf(c.stderr, "%s: %s\n", trackingSeverity, formatFileIssue(trackingPath, e.Path, e.Message, e.Line))
 		}
 		for _, e := range result.Errors {
 			fmt.Fprintf(c.stderr, "error: %s\n", formatFileIssue(f.Path, e.Path, e.Message, e.Line))
@@ -207,20 +244,33 @@ func (c *cli) cmdConfigValidate(args []string) int {
 	for _, uk := range result.UnknownKeys {
 		unknown = append(unknown, uk.Path)
 	}
+	unknownTracking := make([]string, 0, len(result.UnknownTrackingKeys))
+	for _, uk := range result.UnknownTrackingKeys {
+		unknownTracking = append(unknownTracking, uk.Path)
+	}
 
 	if c.opts.json {
 		c.printJSONSuccess(configValidateData{
-			Path:        f.Path,
-			Valid:       true,
-			Strict:      strict,
-			Warnings:    warnings,
-			Errors:      errs,
-			UnknownKeys: unknown,
+			Path:                f.Path,
+			Valid:               true,
+			Strict:              strict,
+			Warnings:            warnings,
+			Errors:              errs,
+			UnknownKeys:         unknown,
+			TrackingIssues:      result.TrackingIssues,
+			TrackingWarnings:    result.TrackingWarnings,
+			UnknownTrackingKeys: unknownTracking,
 		})
 		return 0
 	}
 	for _, w := range warnings {
 		fmt.Fprintf(c.stderr, "warning: %s\n", formatFileIssue(f.Path, w.Path, w.Message, w.Line))
+	}
+	for _, w := range result.TrackingWarnings {
+		fmt.Fprintf(c.stderr, "warning: %s\n", formatFileIssue(trackingPath, w.Path, w.Message, w.Line))
+	}
+	for _, e := range result.TrackingIssues {
+		fmt.Fprintf(c.stderr, "warning: %s\n", formatFileIssue(trackingPath, e.Path, e.Message, e.Line))
 	}
 	fmt.Fprintf(c.stdout, "config OK: %s is valid (%s mode)\n", f.Path, map[bool]string{true: "strict", false: "default"}[strict])
 	return 0

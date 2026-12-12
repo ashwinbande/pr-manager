@@ -359,6 +359,10 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 	// order — that ordering is what makes mode: feature's
 	// first-matching-PR trigger deterministic.
 	snapshot := newSnapshotBuilder(cfg)
+	// Static bindable-matrix scan (A6 review MED-2): once per poll,
+	// unbindable hook event keys at every scope become skip records
+	// even when no detected event would ever match them.
+	snapshot.scanBindable(cfg, tracking)
 	for _, feature := range tracking.Features {
 		for _, tracked := range feature.PRs {
 			info, fetched := fetchedThisPoll[tracked.URL]
@@ -408,6 +412,10 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 			}
 		}
 	}
+	// A6 semantic-validation skips from snapshot resolution (dropped
+	// invalid vars, invalid hook modes) ride along with the tolerant
+	// decode skips: the daemon logs one daemon.log line per unit.
+	result.Skipped = append(result.Skipped, snapshot.skipped...)
 
 	baseInterval := ClampPollIntervalSeconds(cfg.PollIntervalSeconds)
 	if len(result.Failures) == 0 {

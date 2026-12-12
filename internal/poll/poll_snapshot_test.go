@@ -189,6 +189,162 @@ func TestPollSnapshotResolvedOrderTimeoutsVars(t *testing.T) {
 	}
 }
 
+// A6 runtime drop rule: invalid vars (bad charset, env collision,
+// oversize) are dropped from the merged snapshot vars — only the
+// offending keys — and each drop surfaces once in Result.Skipped.
+func TestSnapshotDropsInvalidVars(t *testing.T) {
+	big := strings.Repeat("x", 200<<10)
+	configYAML := "config_version: 1\npoll_interval_seconds: 90\nrepos:\n  - name: " + backendRepo + "\n" +
+		"vars:\n  good_g: G\n  shared: G\n"
+	trackingYAML := "tracking_version: 1\nfeatures:\n" +
+		"  - name: Feature\n" +
+		"    vars:\n      shared: F\n      \"bad key\": x\n" +
+		"    prs:\n" +
+		"      - url: " + backend7002 + "\n        stack: 1\n" +
+		"        vars:\n          a-b: one\n          a_b: two\n          big: " + big + "\n          good_p: P\n" +
+		"        hooks:\n          ci_failed:\n" +
+		"            - " + hookBlock(appendLine("pr"), "") + "\n"
+	_, res := pollFailing(t, configYAML, trackingYAML,
+		[]prSpec{pendingSpec(7002)}, []prSpec{failedSpec(7002)})
+	wantPollEvents(t, res, "ci_failed")
+	runs := res.Events[0].Runs
+	if len(runs) != 1 {
+		t.Fatalf("runs = %+v, want the single PR hook", runs)
+	}
+	vars := runs[0].Vars
+	for _, k := range []string{"bad key", "a-b", "a_b", "big"} {
+		if _, ok := vars[k]; ok {
+			t.Errorf("snapshot vars carry dropped key %q (vars=%v)", k, keysOfVars(vars))
+		}
+	}
+	for key, want := range map[string]string{"good_g": "G", "shared": "F", "good_p": "P"} {
+		if got := varValue(t, runs[0], key); got != want {
+			t.Errorf("vars.%s = %q, want %q (survivors unaffected)", key, got, want)
+		}
+	}
+	// Each drop recorded exactly once, as a vars SkippedUnit naming
+	// the entry.
+	droppedItems := map[string]int{}
+	for _, unit := range res.Skipped {
+		if unit.Block != "vars" {
+			t.Errorf("unexpected skip unit: %+v", unit)
+		}
+		droppedItems[unit.Item]++
+		if unit.Feature != "Feature" || unit.PRURL != backend7002 {
+			t.Errorf("skip unit entry = %+v, want Feature + %s", unit, backend7002)
+		}
+		if !strings.Contains(unit.Reason, "dropped invalid var") {
+			t.Errorf("skip unit reason = %q, want dropped-invalid-var reason", unit.Reason)
+		}
+	}
+	for _, k := range []string{"bad key", "a-b", "a_b", "big"} {
+		if droppedItems[k] != 1 {
+			t.Errorf("drops for %q = %d, want exactly 1 (all: %v)", k, droppedItems[k], res.Skipped)
+		}
+	}
+}
+
+func keysOfVars(vars store.VarMap) []string {
+	out := make([]string, 0, len(vars))
+	for k := range vars {
+		out = append(out, k)
+	}
+	return out
+}
+
+func countSkipsContaining(skips []store.SkippedUnit, substr string) int {
+	n := 0
+	for _, u := range skips {
+		if strings.Contains(u.String(), substr) {
+			n++
+		}
+	}
+	return n
+}
+
+// MED-1: a non-empty Mode on a global or PR hook never runs (mode is
+// feature-scope only); each such hook gets one skip record per poll.
+func TestSnapshotSkipsModeOnGlobalAndPRHooks(t *testing.T) {
+	configYAML := "config_version: 1\npoll_interval_seconds: 90\nrepos:\n  - name: " + backendRepo + "\n" +
+		"hooks:\n  ci_failed:\n" +
+		"    - " + hookBlock(appendLine("global-mode"), "      mode: x") + "\n" +
+		"    - " + hookBlock(appendLine("global"), "") + "\n"
+	trackingYAML := "tracking_version: 1\nfeatures:\n" +
+		"  - name: Feature\n" +
+		"    prs:\n" +
+		"      - url: " + backend7002 + "\n        stack: 1\n" +
+		"        hooks:\n          ci_failed:\n" +
+		"            - " + hookBlock(appendLine("pr-mode-foo"), "              mode: foo") + "\n" +
+		"            - " + hookBlock(appendLine("pr-mode-feature"), "              mode: feature") + "\n" +
+		"            - " + hookBlock(appendLine("pr"), "") + "\n"
+	_, res := pollFailing(t, configYAML, trackingYAML,
+		[]prSpec{pendingSpec(7002)}, []prSpec{failedSpec(7002)})
+	wantPollEvents(t, res, "ci_failed")
+	runs := res.Events[0].Runs
+	if got := commandsOf(runs); !reflect.DeepEqual(got, []string{appendLine("global"), appendLine("pr")}) {
+		t.Fatalf("run commands = %v, want only the modeless global+pr hooks", got)
+	}
+	for _, want := range []string{
+		`global hook with mode "x"`,
+		`PR hook with mode "foo"`,
+		`PR hook with mode "feature"`,
+	} {
+		if n := countSkipsContaining(res.Skipped, want); n != 1 {
+			t.Errorf("skips containing %q = %d, want exactly 1 (skips=%v)", want, n, res.Skipped)
+		}
+	}
+}
+
+// MED-2: the static per-poll bindable scan records unbindable event
+// keys at every scope even though no detected event matches them;
+// a valid global feature-event hook produces no skip.
+func TestSnapshotStaticBindableScan(t *testing.T) {
+	configYAML := "config_version: 1\npoll_interval_seconds: 90\nrepos:\n  - name: " + backendRepo + "\n" +
+		"hooks:\n  all_ci_passed:\n    - " + hookBlock(appendLine("global-feat"), "") + "\n" +
+		"  ci_failed:\n    - " + hookBlock(appendLine("global"), "") + "\n"
+	trackingYAML := "tracking_version: 1\nfeatures:\n" +
+		"  - name: Feature\n" +
+		"    hooks:\n      schedule_due:\n        - " + hookBlock(appendLine("feat-sched"), "") + "\n" +
+		"    prs:\n" +
+		"      - url: " + backend7002 + "\n        stack: 1\n" +
+		"        hooks:\n" +
+		"          bogus_event:\n            - " + hookBlock(appendLine("bogus"), "") + "\n" +
+		"          all_ci_passed:\n            - " + hookBlock(appendLine("pr-feat-event"), "") + "\n" +
+		"          ci_failed:\n            - " + hookBlock(appendLine("pr"), "") + "\n"
+	_, res := pollFailing(t, configYAML, trackingYAML,
+		[]prSpec{pendingSpec(7002)}, []prSpec{failedSpec(7002)})
+	wantPollEvents(t, res, "ci_failed")
+
+	for _, want := range []string{"schedule_due", "bogus_event"} {
+		if n := countSkipsContaining(res.Skipped, want); n != 1 {
+			t.Errorf("skips containing %q = %d, want exactly 1 (skips=%v)", want, n, res.Skipped)
+		}
+	}
+	// all_ci_passed: exactly one skip (the PR-scope one), none for the
+	// valid global binding.
+	prSkips, globalSkips := 0, 0
+	for _, u := range res.Skipped {
+		if u.Item != "all_ci_passed" {
+			continue
+		}
+		if u.PRURL == backend7002 {
+			prSkips++
+			if !strings.Contains(u.Reason, "cannot be bound on a PR hook") {
+				t.Errorf("PR all_ci_passed skip reason = %q, want bindable-matrix reason", u.Reason)
+			}
+		} else {
+			globalSkips++
+		}
+	}
+	if prSkips != 1 || globalSkips != 0 {
+		t.Errorf("all_ci_passed skips: pr=%d global=%d, want 1/0 (skips=%v)", prSkips, globalSkips, res.Skipped)
+	}
+	// Valid hooks still run.
+	if got := commandsOf(res.Events[0].Runs); !reflect.DeepEqual(got, []string{appendLine("global"), appendLine("pr")}) {
+		t.Fatalf("run commands = %v, want valid global+pr ci_failed hooks", got)
+	}
+}
+
 func TestSnapshotExecutesDespiteMidPollEdits(t *testing.T) {
 	st, res := pollFailing(t, snapshotConfigYAML(appendLine("global")), snapshotTrackingYAML(),
 		[]prSpec{pendingSpec(7002)}, []prSpec{failedSpec(7002)})

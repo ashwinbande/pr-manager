@@ -1,10 +1,13 @@
 package poll
 
 import (
+	"fmt"
+	"sort"
 	"strconv"
 
 	"gopkg.in/yaml.v3"
 
+	"pr-manager/internal/config"
 	"pr-manager/internal/engine"
 	"pr-manager/internal/store"
 )
@@ -40,11 +43,85 @@ import (
 type snapshotBuilder struct {
 	cfg   store.Config
 	fired map[string]bool // (feature, event, ordinal) already included
+	// skipped collects semantic-validation drops (A6: invalid vars
+	// dropped from merged sets, invalid feature-hook modes) as
+	// SkippedUnits for Result.Skipped (daemon.log). reported dedupes
+	// identical units across events within one poll.
+	skipped  []store.SkippedUnit
+	reported map[string]bool
 }
 
 // newSnapshotBuilder starts one poll's snapshot resolution.
 func newSnapshotBuilder(cfg store.Config) *snapshotBuilder {
-	return &snapshotBuilder{cfg: cfg, fired: map[string]bool{}}
+	return &snapshotBuilder{cfg: cfg, fired: map[string]bool{}, reported: map[string]bool{}}
+}
+
+// addSkip records one skipped unit once per poll.
+func (b *snapshotBuilder) addSkip(unit store.SkippedUnit) {
+	key := unit.String()
+	if b.reported[key] {
+		return
+	}
+	b.reported[key] = true
+	b.skipped = append(b.skipped, unit)
+}
+
+// mergedChecked merges var scopes nearer-wins, then applies the A6
+// runtime drop rule (config.DropInvalidVars): bad-charset,
+// unrenderable/oversize, env-colliding and over-total-cap vars are
+// dropped — only the offending keys — and each drop is recorded once
+// per poll per entry context as a vars SkippedUnit. Commands
+// referencing a dropped var then skip via the runner's unset-var
+// rule (D13).
+func (b *snapshotBuilder) mergedChecked(featureName, prURL string, scopes ...store.VarMap) store.VarMap {
+	kept, dropped := config.DropInvalidVars(mergedVars(scopes...))
+	for _, d := range dropped {
+		b.addSkip(store.SkippedUnit{
+			Feature: featureName,
+			PRURL:   prURL,
+			Block:   "vars",
+			Item:    d.Key,
+			Reason:  "dropped invalid var: " + d.Reason,
+		})
+	}
+	return kept
+}
+
+// scanBindable is the static poll-side bindable-matrix scan (A6
+// review MED-2): once per poll, every global/feature/PR hook event
+// key that can never bind at its scope — schedule_due anywhere, an
+// unknown event name, or a feature event on a PR hook — gets one
+// SkippedUnit (deduped by addSkip). Feature events at global/feature
+// scope are valid (stage (c) fires them later) and are not skipped.
+func (b *snapshotBuilder) scanBindable(cfg store.Config, tracking store.Tracking) {
+	scan := func(scope string, featureName, prURL string, hooks map[string][]store.HookConfig) {
+		events := make([]string, 0, len(hooks))
+		for event := range hooks {
+			events = append(events, event)
+		}
+		sort.Strings(events)
+		for _, event := range events {
+			var reason string
+			switch {
+			case event == config.ScheduleDueEvent:
+				reason = fmt.Sprintf("%s is not a hook-bindable event at %s scope: hook skipped", config.ScheduleDueEvent, scope)
+			case scope == "pr" && config.IsFeatureEvent(event):
+				reason = fmt.Sprintf("feature event %q cannot be bound on a PR hook: hook skipped", event)
+			case !config.IsKnownHookEvent(event):
+				reason = fmt.Sprintf("unknown hook event %q at %s scope: hook skipped", event, scope)
+			default:
+				continue
+			}
+			b.addSkip(store.SkippedUnit{Feature: featureName, PRURL: prURL, Block: "hooks", Item: event, Reason: reason})
+		}
+	}
+	scan("global", "", "", cfg.Hooks)
+	for _, feature := range tracking.Features {
+		scan("feature", feature.Name, "", feature.Hooks)
+		for _, pr := range feature.PRs {
+			scan("pr", feature.Name, pr.URL, pr.Hooks)
+		}
+	}
 }
 
 // resolve attaches the snapshot run list to one detected PR event.
@@ -52,7 +129,7 @@ func newSnapshotBuilder(cfg store.Config) *snapshotBuilder {
 // (the same decode detection used); ev is the event Detect built.
 func (b *snapshotBuilder) resolve(ev engine.Event, feature store.TrackingFeature, tracked store.TrackedPR) engine.Event {
 	eventName := string(ev.Name)
-	mergedPR := mergedVars(b.cfg.Vars, feature.Vars, tracked.Vars)
+	mergedPR := b.mergedChecked(feature.Name, tracked.URL, b.cfg.Vars, feature.Vars, tracked.Vars)
 	runs := []engine.ResolvedRun{}
 	appendRun := func(scope engine.HookScope, hook store.HookConfig, ctx engine.EventContext, vars store.VarMap) {
 		runs = append(runs, engine.ResolvedRun{
@@ -64,10 +141,34 @@ func (b *snapshotBuilder) resolve(ev engine.Event, feature store.TrackingFeature
 			Context:        ctx,
 		})
 	}
-	for _, hook := range b.cfg.Hooks[eventName] {
+	for ordinal, hook := range b.cfg.Hooks[eventName] {
+		if hook.Mode != "" {
+			// MED-1: mode exists only on feature hooks. A global
+			// hook carrying one can never be a deliberate run;
+			// skip it (once per poll via addSkip dedup).
+			b.addSkip(store.SkippedUnit{
+				Feature: feature.Name,
+				Block:   "hooks",
+				Item:    eventName,
+				Reason:  fmt.Sprintf("global hook with mode %q at ordinal %d: mode is only valid on feature hooks; hook skipped", hook.Mode, ordinal),
+			})
+			continue
+		}
 		appendRun(engine.ScopeGlobal, hook, ev.Context, mergedPR)
 	}
 	for ordinal, hook := range feature.Hooks[eventName] {
+		if hook.Mode != "" && hook.Mode != "per_pr" && hook.Mode != "feature" {
+			// A6 semantic validation: an invalid mode value can
+			// never be a deliberate run; skip this one hook and
+			// log it (config validate reports the same class).
+			b.addSkip(store.SkippedUnit{
+				Feature: feature.Name,
+				Block:   "hooks",
+				Item:    eventName,
+				Reason:  fmt.Sprintf("invalid hook mode %q at ordinal %d: hook skipped", hook.Mode, ordinal),
+			})
+			continue
+		}
 		if hook.Mode == "feature" {
 			key := feature.Name + "\x00" + eventName + "\x00" + strconv.Itoa(ordinal)
 			if b.fired[key] {
@@ -78,12 +179,24 @@ func (b *snapshotBuilder) resolve(ev engine.Event, feature store.TrackingFeature
 			// (SPEC-HOOKS-V2 section 3); PR placeholders render
 			// empty from the zero fields.
 			fctx := engine.EventContext{Event: ev.Name, Feature: feature.Name}
-			appendRun(engine.ScopeFeature, hook, fctx, mergedVars(b.cfg.Vars, feature.Vars))
+			appendRun(engine.ScopeFeature, hook, fctx, b.mergedChecked(feature.Name, "", b.cfg.Vars, feature.Vars))
 			continue
 		}
 		appendRun(engine.ScopeFeature, hook, ev.Context, mergedPR)
 	}
-	for _, hook := range tracked.Hooks[eventName] {
+	for ordinal, hook := range tracked.Hooks[eventName] {
+		if hook.Mode != "" {
+			// MED-1: PR hooks carry no mode field (schedule scope
+			// table, SPEC-HOOKS-V2 section 2.2); skip + record.
+			b.addSkip(store.SkippedUnit{
+				Feature: feature.Name,
+				PRURL:   tracked.URL,
+				Block:   "hooks",
+				Item:    eventName,
+				Reason:  fmt.Sprintf("PR hook with mode %q at ordinal %d: mode is only valid on feature hooks; hook skipped", hook.Mode, ordinal),
+			})
+			continue
+		}
 		appendRun(engine.ScopePR, hook, ev.Context, mergedPR)
 	}
 	ev.Runs = runs

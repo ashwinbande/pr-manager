@@ -114,6 +114,90 @@ func TestScanCommandRejectsUnknownAndUnterminated(t *testing.T) {
 	}
 }
 
+// A6 heredoc rejection (MED-1): any {{placeholder}} or
+// $PR_MANAGER_* reference inside a heredoc body is rejected —
+// unquoted, quoted-delimiter and <<- forms alike — while references
+// after the delimiter line and `<<` shift inside $(( )) are fine.
+func TestScanCommandHeredocBodiesRejected(t *testing.T) {
+	invalid := []struct {
+		name string
+		cmd  string
+		want string
+	}{
+		{"unquoted body placeholder", "cat <<EOF\nhello {{title}}\nEOF\n", "inside heredoc body"},
+		{"quoted delimiter still rejected", "cat <<'EOF'\n{{vars.x}}\nEOF\n", "inside heredoc body"},
+		{"double-quoted delimiter", "cat <<\"EOF\"\n$PR_MANAGER_TITLE\nEOF\n", "inside heredoc body"},
+		{"env var ref in body", "cat <<EOF\n$PR_MANAGER_VAR_X\nEOF\n", "inside heredoc body"},
+		{"braced env ref in body", "cat <<EOF\n${PR_MANAGER_PR_URL}\nEOF\n", "inside heredoc body"},
+		{"dash heredoc tab delimiter", "cat <<-EOF\n\t{{pr_url}}\n\tEOF\n", "inside heredoc body"},
+		{"spaces before delimiter", "cat << EOF\n{{title}}\nEOF\n", "inside heredoc body"},
+		{"placeholder in second heredoc", "cat <<A; cat <<B\nbody\nA\n{{title}}\nB\n", "inside heredoc body"},
+		{"quoted delimiter with spaces", "cat <<'E OF'\n{{title}}\nE OF\n", "inside heredoc body"},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			problems := ScanCommand(tc.cmd)
+			joined := ""
+			for _, p := range problems {
+				joined += p.Message + "\n"
+			}
+			if !strings.Contains(joined, tc.want) {
+				t.Errorf("ScanCommand(%q) = %q, want substring %q", tc.cmd, joined, tc.want)
+			}
+		})
+	}
+
+	valid := []string{
+		"cat <<EOF\nplain body text\nEOF\necho {{title}}",    // token after delimiter line
+		"cat <<'EOF'\nliteral $HOME and $(date)\nEOF\n",      // non-PR_MANAGER_ constructs untouched
+		"cat <<-EOF\n\tplain\n\tEOF\necho $PR_MANAGER_TITLE", // env ref after tab delimiter
+		"echo $((1<<2)) {{title}}",                           // arithmetic shift, no heredoc
+		"echo $((1 << 2)) ${PR_MANAGER_TITLE}",               // spaced shift inside $(( ))
+		"cat <<EOF\nno tokens here\nEOF",                     // clean body
+		"cat <<EOF\nplain\nEOF  \necho {{title}}",            // trailing spaces on delimiter line end the body
+		"echo '<<EOF\n{{title}}\nEOF'",                       // << inside single quotes is not an opener; quoted placeholder... see below
+	}
+	// The last case: {{title}} sits inside the single-quoted span, so
+	// the quote rule (not heredoc) must reject it.
+	for _, cmd := range valid[:len(valid)-1] {
+		if problems := ScanCommand(cmd); len(problems) != 0 {
+			t.Errorf("ScanCommand(%q) = %v, want no problems", cmd, problems)
+		}
+	}
+	problems := ScanCommand(valid[len(valid)-1])
+	joined := ""
+	for _, p := range problems {
+		joined += p.Message + "\n"
+	}
+	if !strings.Contains(joined, "must not be quoted") {
+		t.Errorf("quoted << case = %q, want quoted-placeholder rejection (not heredoc)", joined)
+	}
+
+	// Delimiter shapes (review LOW): a body placeholder is rejected
+	// exactly once even when the delimiter carries '-' or has trailing
+	// spaces, and a placeholder after that delimiter line is accepted.
+	for _, cmd := range []string{
+		"cat <<E-OF\n{{title}}\nE-OF\necho {{title}}",
+		"cat <<EOF\n{{title}}\nEOF  \necho {{title}}",
+	} {
+		count := 0
+		for _, p := range ScanCommand(cmd) {
+			if strings.Contains(p.Message, "inside heredoc body") {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Errorf("ScanCommand(%q): %d heredoc problems, want exactly 1 (body rejected, after-delimiter token accepted)", cmd, count)
+		}
+	}
+
+	// ReferencedVars never extracts heredoc-body references.
+	refs := ReferencedVars("cat <<EOF\n{{vars.x}} $PR_MANAGER_VAR_Y\nEOF\necho {{vars.z}}")
+	if len(refs) != 1 || refs[0].Key != "z" {
+		t.Errorf("ReferencedVars(heredoc) = %+v, want only z after the delimiter", refs)
+	}
+}
+
 func TestReferencedVarsExtractionQuoteRules(t *testing.T) {
 	// Placeholder refs count bare only; env refs count in expandable
 	// context (unquoted/double-quoted) only — single-quoted and

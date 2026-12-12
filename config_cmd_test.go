@@ -256,6 +256,60 @@ func TestConfigValidateQuotedPlaceholderViaCLI(t *testing.T) {
 	}
 }
 
+func writeTrackingFile(t *testing.T, dir, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "tracking.yaml"), []byte(content), 0o644); err != nil {
+		t.Fatalf("write tracking: %v", err)
+	}
+}
+
+// A6 warn-first staging (SPEC-HOOKS-V2 D24): tracking findings are
+// listed at exit 0 by default and exit 2 under --strict; config
+// findings are unchanged.
+func TestConfigValidateTrackingWarnFirst(t *testing.T) {
+	dir := t.TempDir()
+	writeConfigFile(t, dir, "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\n")
+	writeTrackingFile(t, dir, "tracking_version: 1\nfeatures:\n  - name: Feature\n    prs:\n"+
+		"      - url: https://github.com/delightiq/diq-backend/pull/7002\n        stack: 1\n"+
+		"        hooks:\n          bogus_event:\n            - command: 'echo hi'\n")
+
+	code, stdout, stderr := runCapture("--config-dir", dir, "config", "validate")
+	if code != 0 {
+		t.Fatalf("default validate exit=%d stdout=%q stderr=%q, want 0 (warn-first)", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "config OK:") {
+		t.Errorf("stdout = %q, want config OK", stdout)
+	}
+	if !strings.Contains(stderr, "bogus_event") || !strings.Contains(stderr, "tracking.yaml") {
+		t.Errorf("stderr = %q, want the tracking finding listed with its file", stderr)
+	}
+
+	code, stdout, stderr = runCapture("--config-dir", dir, "config", "validate", "--strict")
+	if code != 2 {
+		t.Fatalf("strict validate exit=%d stdout=%q stderr=%q, want 2", code, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "bogus_event") {
+		t.Errorf("strict stderr = %q, want the tracking finding as an error", stderr)
+	}
+
+	// JSON default: findings listed under tracking_issues, exit 0.
+	code, stdout, _ = runCapture("--config-dir", dir, "--json", "config", "validate")
+	if code != 0 {
+		t.Fatalf("default --json exit=%d stdout=%q, want 0", code, stdout)
+	}
+	if !strings.Contains(stdout, `"tracking_issues"`) || !strings.Contains(stdout, "bogus_event") {
+		t.Errorf("json = %q, want tracking_issues naming bogus_event", stdout)
+	}
+
+	// Clean tracking validates clean under --strict.
+	writeTrackingFile(t, dir, "tracking_version: 1\nfeatures:\n  - name: Feature\n    prs:\n"+
+		"      - url: https://github.com/delightiq/diq-backend/pull/7002\n        stack: 1\n")
+	code, stdout, stderr = runCapture("--config-dir", dir, "config", "validate", "--strict")
+	if code != 0 || !strings.Contains(stdout, "config OK:") {
+		t.Fatalf("clean strict exit=%d stdout=%q stderr=%q, want 0", code, stdout, stderr)
+	}
+}
+
 func TestConfigValidateMissingAndMalformed(t *testing.T) {
 	dir := t.TempDir()
 	code, _, stderr := runCapture("--config-dir", dir, "config", "validate")
