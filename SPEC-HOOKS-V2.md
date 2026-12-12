@@ -326,24 +326,41 @@ wider rule); tracking-caused flips fire (D22); archived suppresses (D19).
   write and fan-out loses the run — stated plainly, same as events).
 - Partial poll: schedules for entries whose repo failed this poll are **suppressed** that
   poll (no stale-env fires); others run.
-- Cron = robfig/cron v3, pinned by tests at build (claims below marked where **INFERRED**
-  in v2 draft; each becomes a test, not an assertion): construct with `cron.New()`
-  (5-field standard parser with descriptors). **Timezone via `CRON_TZ=<zone>` prefix**:
+- Cron = robfig/cron v3.0.1, **pinned by D1 spike tests** (`internal/cronparse`,
+  test names below; reality recorded, not expected): parse via the 5-field standard
+  parser with descriptors (the `cron.New()` parser options, via `cronparse.Parse`).
+  **Timezone via `CRON_TZ=<zone>` prefix**:
   parse string is `"CRON_TZ=" + tz + " " + expr` fed to the parser — **not**
   `SpecSchedule{Location}` (which cannot represent `@every` anyway). **Default timezone
-  (when `timezone:` unset): omit the prefix entirely** — the parser then uses the daemon
-  process local zone (under launchd, the system zone). A **set** `timezone:` is validated
-  with `time.LoadLocation` before the prefix is built (unknown zone = validation error per §7);
-  a valid name is used verbatim in the prefix. **`@every` rejected**
-  explicitly before parse (it is a duration schedule, not a `SpecSchedule`, and conflicts
-  with poll-cadence evaluation). Seconds field (6 fields) **rejected** by 5-field parser.
-  `L`, `W`, `#` are **not** in v3's standard parser (INFERRED correction — build test:
-  `0 0 L * *` must error; if the library accepts it, spec text flips to match the test).
-  `JAN`/`MON` names accepted (standard parser). **dom/dow pinned: OR when both restricted**
-  (robfig semantics), tested. DST behaviour **pinned by test, stated as expected**:
-  spring-forward nonexistent slot is **skipped** (v3 `Next()` does not shift it), fall-back
-  repeated hour fires **once** (v3 `Next()` does not repeat the slot) — build tests assert
-  both; deviation found at `go get` time amends this bullet before any schedule code lands.
+  (when `timezone:` unset or blank): omit the prefix entirely** — pinned nuance
+  (`TestNoTZ_FollowsInputTimeLocation`): a no-prefix schedule's `Location` is the
+  `time.Local` sentinel, which `Next(t)` treats as "use `t.Location()`"; production
+  passes `time.Now()`, so the daemon process local zone (under launchd, the system
+  zone) applies. A **set** `timezone:` is trimmed and validated with
+  `time.LoadLocation` in `cronparse.Parse` before the prefix is built (unknown zone =
+  validation error per §7 — `TestCronTZ_InvalidZone_Rejected`; blank =
+  unset — `TestCronTZ_BlankIsUnset`); a valid name is used verbatim in the prefix.
+  An embedded `CRON_TZ=`/`TZ=` prefix inside `cron:` itself is **rejected** by
+  `cronparse.Parse` (`TestEmbeddedTZPrefix_Rejected`) — the `timezone:` field is the
+  only way to set a zone.
+  **`@every` rejected** by `cronparse.Parse` before parse — pinned split
+  (`TestEvery_LibraryAccepts_HelperRejects`): the library parser **accepts** `@every`
+  as a `ConstantDelaySchedule`, so the rejection must stay in our pre-check (a duration
+  schedule conflicts with poll-cadence evaluation). Seconds field (6 fields) **rejected**
+  by the 5-field parser (`TestSixFieldSeconds_Rejected`).
+  `L`, `W`, `#` are **not** in v3's standard parser — confirmed:
+  `0 0 L * *`, `0 9 * * 1#2`, `0 9 15W * *` all parse-error
+  (`TestL_Rejected`, `TestHashAndW_Rejected`).
+  `JAN`/`MON` names, lists, `*/15` steps, and range-steps (`2/5` = 2-max step 5)
+  accepted (`TestNamesStepsLists`); descriptors `@daily`/`@midnight`/`@weekly`
+  accepted (`TestDescriptors_Accepted`). **dom/dow: OR when both restricted** —
+  confirmed (`TestDomDow_OR`: `0 0 13 * 5` fires Fridays and on the 13th).
+  DST behaviour **pinned**: spring-forward nonexistent slot is **skipped**
+  (`TestDST_SpringForward_SlotSkipped`: `30 2` on 2026-03-08 NY → next is Mar 9
+  02:30 EDT, not shifted); fall-back repeated hour fires **twice** —
+  `TestDST_FallBack_SlotRepeats` (D1 correction of the v2 draft's "once" claim):
+  `30 1` on 2026-11-01 NY yields both 01:30 EDT and 01:30 EST, two distinct
+  instants, hence two distinct slot identities under the instant rule below.
   Effective minimum cadence = poll gap (interval + hook runtime). Slot identity = scheduled
   instant in its zone (RFC3339 with offset).
 - Order: tracking order of entries, then schedule **name sorted** (deterministic; §3 decode
