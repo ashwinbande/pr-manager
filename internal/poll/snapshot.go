@@ -219,7 +219,12 @@ func (b *snapshotBuilder) resolve(ev engine.Event, feature store.TrackingFeature
 // is bound, exactly as for PR events.
 func (b *snapshotBuilder) resolveFeature(ev engine.Event, feature store.TrackingFeature) engine.Event {
 	eventName := string(ev.Name)
-	mergedFeature := b.mergedChecked(feature.Name, "", b.cfg.Vars, feature.Vars)
+	// Drop invalid G+F vars silently here: mergedChecked would record a
+	// second SkippedUnit for the same var (PRURL "" differs from the
+	// PR-context unit this poll already recorded — one drop record per
+	// bad var per poll is the contract pinned by poll_snapshot_test).
+	// The runner's unset-var skip still logs at execution time.
+	mergedFeature, _ := config.DropInvalidVars(mergedVars(b.cfg.Vars, feature.Vars))
 	runs := []engine.ResolvedRun{}
 	appendRun := func(scope engine.HookScope, hook store.HookConfig) {
 		runs = append(runs, engine.ResolvedRun{
