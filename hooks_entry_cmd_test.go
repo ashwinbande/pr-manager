@@ -936,3 +936,484 @@ func TestShowHooksViews(t *testing.T) {
 		t.Errorf("text feature show hooks wrong:\n%s", stdout)
 	}
 }
+
+// --- SPEC-ACTIONS T4: add-hook notify flags + JSON shapes -------------------
+
+// assertNoKey fails when key is present in a decoded JSON object.
+func assertNoKey(t *testing.T, obj map[string]any, key string) {
+	t.Helper()
+	if _, has := obj[key]; has {
+		t.Errorf("key %q present in %v, want omitted", key, obj)
+	}
+}
+
+// readTrackingText reads tracking.yaml for stored-form checks.
+func readTrackingText(t *testing.T, dir string) string {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join(dir, "tracking.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(content)
+}
+
+func TestPRNotifyAddHookRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	initViaCLI(t, dir)
+	mustRun(t, dir, "feature", "create", "Alpha")
+	mustRun(t, dir, "pr", "add", cliBackend7002, "--feature", "Alpha")
+
+	// Add a notify hook: JSON carries kind + notify payload, no
+	// command key and no timeout_seconds.
+	data := runHookJSON(t, dir, "pr", "add-hook", cliBackend7002, "ci_failed",
+		"--notify-body", "PR {{pr_number}} failed", "--notify-title", "CI")
+	if data["kind"] != "notify" || data["notify_title"] != "CI" || data["notify_body"] != "PR {{pr_number}} failed" ||
+		data["index"].(float64) != 0 || data["noop"] == true {
+		t.Errorf("notify add-hook data = %v", data)
+	}
+	assertNoKey(t, data, "command")
+	assertNoKey(t, data, "timeout_seconds")
+	stored := readTrackingText(t, dir)
+	for _, want := range []string{"notify:", "title: CI", "body: PR {{pr_number}} failed"} {
+		if !strings.Contains(stored, want) {
+			t.Errorf("stored notify missing %q:\n%s", want, stored)
+		}
+	}
+
+	// Identical re-add is a noop (no write).
+	before := stored
+	data = runHookJSON(t, dir, "pr", "add-hook", cliBackend7002, "ci_failed",
+		"--notify-body", "PR {{pr_number}} failed", "--notify-title", "CI")
+	if data["noop"] != true || data["index"].(float64) != 0 {
+		t.Errorf("identical notify re-add = %v, want noop index 0", data)
+	}
+	if after := readTrackingText(t, dir); after != before {
+		t.Errorf("tracking changed on notify noop")
+	}
+	// Different body appends; different title appends.
+	if data = runHookJSON(t, dir, "pr", "add-hook", cliBackend7002, "ci_failed", "--notify-body", "other body", "--notify-title", "CI"); data["index"].(float64) != 1 {
+		t.Errorf("diff-body add index = %v, want 1", data["index"])
+	}
+	if data = runHookJSON(t, dir, "pr", "add-hook", cliBackend7002, "ci_failed", "--notify-body", "PR {{pr_number}} failed", "--notify-title", "Other"); data["index"].(float64) != 2 {
+		t.Errorf("diff-title add index = %v, want 2", data["index"])
+	}
+
+	// list-hooks JSON + text carry the notify payload.
+	view := runHookJSON(t, dir, "pr", "list-hooks", cliBackend7002)
+	scopes := hooksScopes(t, view)
+	prCmds := scopeCommands(t, scopes[2], "ci_failed")
+	if len(prCmds) != 3 {
+		t.Fatalf("pr ci_failed notify hooks = %d, want 3 (%v)", len(prCmds), scopes[2])
+	}
+	first := prCmds[0]
+	if first["kind"] != "notify" || first["notify_title"] != "CI" || first["notify_body"] != "PR {{pr_number}} failed" {
+		t.Errorf("list entry[0] = %v", first)
+	}
+	assertNoKey(t, first, "command")
+	stdout, _ := mustRun(t, dir, "pr", "list-hooks", cliBackend7002)
+	if !strings.Contains(stdout, "notify: CI — PR {{pr_number}} failed") {
+		t.Errorf("text list-hooks missing notify line:\n%s", stdout)
+	}
+
+	// remove-hook round-trips the notify payload, then empties the block.
+	data = runHookJSON(t, dir, "pr", "remove-hook", cliBackend7002, "ci_failed", "--index", "0")
+	if data["kind"] != "notify" || data["notify_title"] != "CI" || data["notify_body"] != "PR {{pr_number}} failed" || data["index"].(float64) != 0 {
+		t.Errorf("remove notify data = %v", data)
+	}
+	assertNoKey(t, data, "command")
+	runHookJSON(t, dir, "pr", "remove-hook", cliBackend7002, "ci_failed", "--index", "0")
+	data = runHookJSON(t, dir, "pr", "remove-hook", cliBackend7002, "ci_failed")
+	if data["kind"] != "notify" || data["notify_body"] != "PR {{pr_number}} failed" {
+		t.Errorf("last remove data = %v", data)
+	}
+	if s := readTrackingText(t, dir); strings.Contains(s, "notify:") {
+		t.Errorf("notify block left after removals:\n%s", s)
+	}
+}
+
+func TestPRNotifyFlagMatrix(t *testing.T) {
+	dir := t.TempDir()
+	initViaCLI(t, dir)
+	mustRun(t, dir, "feature", "create", "Alpha")
+	mustRun(t, dir, "pr", "add", cliBackend7002, "--feature", "Alpha")
+	before := readTrackingText(t, dir)
+
+	cases := []struct {
+		what string
+		rest []string
+		code string // "" = exit 2 only
+	}{
+		{"command + notify-body", []string{"pr", "add-hook", cliBackend7002, "ci_failed", "--command", "echo x", "--notify-body", "hi"}, "conflicting_hook_kinds"},
+		{"command + notify-title", []string{"pr", "add-hook", cliBackend7002, "ci_failed", "--command", "echo x", "--notify-title", "T"}, "conflicting_hook_kinds"},
+		{"notify-title without body", []string{"pr", "add-hook", cliBackend7002, "ci_failed", "--notify-title", "T"}, "invalid_notify_body"},
+		{"empty notify-body", []string{"pr", "add-hook", cliBackend7002, "ci_failed", "--notify-body", ""}, "invalid_notify_body"},
+		{"whitespace notify-body", []string{"pr", "add-hook", cliBackend7002, "ci_failed", "--notify-body", "   "}, "invalid_notify_body"},
+		{"timeout with notify", []string{"pr", "add-hook", cliBackend7002, "ci_failed", "--notify-body", "hi", "--timeout", "5"}, "invalid_timeout"},
+		{"zero timeout with notify", []string{"pr", "add-hook", cliBackend7002, "ci_failed", "--notify-body", "hi", "--timeout", "0"}, "invalid_timeout"},
+		{"bad plain grammar body", []string{"pr", "add-hook", cliBackend7002, "ci_failed", "--notify-body", "hi {{bogus}}"}, "invalid_notify_body"},
+		{"bad plain grammar title", []string{"pr", "add-hook", cliBackend7002, "ci_failed", "--notify-body", "hi", "--notify-title", "{{vars.}}"}, "invalid_notify_title"},
+		{"neither kind", []string{"pr", "add-hook", cliBackend7002, "ci_failed"}, "usage_error"},
+		{"empty command", []string{"pr", "add-hook", cliBackend7002, "ci_failed", "--command", ""}, "invalid_hook_command"},
+	}
+	for _, tc := range cases {
+		env := runHookExpect2(t, dir, tc.rest...)
+		if tc.code != "" && env.Error.Code != tc.code {
+			t.Errorf("%s: code = %q, want %q (err=%v)", tc.what, env.Error.Code, tc.code, env.Error)
+		}
+	}
+	// Unparseable timeout with notify is still exit 2 and writes nothing.
+	runHookExpect2(t, dir, "pr", "add-hook", cliBackend7002, "ci_failed", "--notify-body", "hi", "--timeout", "abc")
+	if after := readTrackingText(t, dir); after != before {
+		t.Errorf("rejected matrix cells wrote to tracking:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+
+	// Empty notify-title is treated as absent: ok with a body, stored
+	// without a title, JSON omits notify_title.
+	data := runHookJSON(t, dir, "pr", "add-hook", cliBackend7002, "ci_failed", "--notify-body", "hi", "--notify-title", "")
+	if data["kind"] != "notify" || data["notify_body"] != "hi" {
+		t.Errorf("empty-title add data = %v", data)
+	}
+	assertNoKey(t, data, "notify_title")
+	stored := readTrackingText(t, dir)
+	if strings.Contains(stored, "title:") {
+		t.Errorf("empty title stored in file:\n%s", stored)
+	}
+	// Absent title ≡ explicit "pr-manager" for identity (noop).
+	before = readTrackingText(t, dir)
+	data = runHookJSON(t, dir, "pr", "add-hook", cliBackend7002, "ci_failed", "--notify-body", "hi", "--notify-title", "pr-manager")
+	if data["noop"] != true || data["index"].(float64) != 0 {
+		t.Errorf("explicit pr-manager re-add = %v, want noop index 0", data)
+	}
+	data = runHookJSON(t, dir, "pr", "add-hook", cliBackend7002, "ci_failed", "--notify-body", "hi")
+	if data["noop"] != true {
+		t.Errorf("absent-title re-add = %v, want noop", data)
+	}
+	if after := readTrackingText(t, dir); after != before {
+		t.Errorf("tracking changed on title-normalization noop")
+	}
+
+	// Reverse direction on a fresh event: explicit pr-manager first,
+	// then absent title is the same action.
+	runHookJSON(t, dir, "pr", "add-hook", cliBackend7002, "review_approved", "--notify-body", "rev", "--notify-title", "pr-manager")
+	if data = runHookJSON(t, dir, "pr", "add-hook", cliBackend7002, "review_approved", "--notify-body", "rev"); data["noop"] != true {
+		t.Errorf("absent re-add of explicit-title hook = %v, want noop", data)
+	}
+
+	// Quoted placeholders are literal text in notify (no ScanCommand).
+	runHookJSON(t, dir, "pr", "add-hook", cliBackend7002, "ci_failed", "--notify-body", "echo '{{title}}'")
+	// Empty notify-title with --command is absent-title: plain command.
+	runHookJSON(t, dir, "pr", "add-hook", cliBackend7002, "ci_failed", "--command", "echo x", "--notify-title", "", "--timeout", "5")
+}
+
+func TestFeatureNotifyAddHook(t *testing.T) {
+	dir := t.TempDir()
+	initViaCLI(t, dir)
+	mustRun(t, dir, "feature", "create", "Alpha")
+
+	// Default per_pr notify on a PR event: stored without mode.
+	data := runHookJSON(t, dir, "feature", "add-hook", "Alpha", "ci_failed", "--notify-body", "feat failed")
+	if data["kind"] != "notify" || data["scope"] != "feature" {
+		t.Errorf("feature notify add data = %v", data)
+	}
+	assertNoKey(t, data, "mode")
+	if s := readTrackingText(t, dir); strings.Contains(s, "mode:") {
+		t.Errorf("per_pr notify stored a mode field:\n%s", s)
+	}
+	// Feature-mode notify is allowed and stored.
+	data = runHookJSON(t, dir, "feature", "add-hook", "Alpha", "review_approved", "--notify-body", "fm", "--mode", "feature")
+	if data["mode"] != "feature" || data["kind"] != "notify" {
+		t.Errorf("feature-mode notify data = %v", data)
+	}
+	// per_pr on a feature-event notify is rejected.
+	env := runHookExpect2(t, dir, "feature", "add-hook", "Alpha", "all_ci_passed", "--notify-body", "x", "--mode", "per_pr")
+	if env.Error.Code != "invalid_hook_mode" {
+		t.Errorf("per_pr feature-event notify code = %q, want invalid_hook_mode", env.Error.Code)
+	}
+	// Feature-event notify with no --mode stores mode: feature.
+	data = runHookJSON(t, dir, "feature", "add-hook", "Alpha", "all_ci_passed", "--notify-body", "all green")
+	if data["mode"] != "feature" {
+		t.Errorf("feature-event notify mode = %v, want feature", data)
+	}
+	// Mode is part of identity: explicit feature re-add is a noop.
+	if data = runHookJSON(t, dir, "feature", "add-hook", "Alpha", "review_approved", "--notify-body", "fm", "--mode", "feature"); data["noop"] != true {
+		t.Errorf("identical feature-mode notify = %v, want noop", data)
+	}
+
+	// list-hooks: notify payload + effective modes.
+	view := runHookJSON(t, dir, "feature", "list-hooks", "Alpha")
+	scopes := hooksScopes(t, view)
+	feat := scopes[1]
+	ci := scopeCommands(t, feat, "ci_failed")
+	if len(ci) != 1 || ci[0]["kind"] != "notify" || ci[0]["mode"] != "per_pr" || ci[0]["notify_body"] != "feat failed" {
+		t.Errorf("feature ci_failed notify = %v", ci)
+	}
+	assertNoKey(t, ci[0], "command")
+	acp := scopeCommands(t, feat, "all_ci_passed")
+	if len(acp) != 1 || acp[0]["mode"] != "feature" || acp[0]["kind"] != "notify" {
+		t.Errorf("feature all_ci_passed notify = %v", acp)
+	}
+
+	// remove round-trip at feature scope.
+	data = runHookJSON(t, dir, "feature", "remove-hook", "Alpha", "all_ci_passed")
+	if data["kind"] != "notify" || data["notify_body"] != "all green" || data["mode"] != "feature" {
+		t.Errorf("feature remove notify data = %v", data)
+	}
+	runHookJSON(t, dir, "feature", "remove-hook", "Alpha", "ci_failed")
+	if s := readTrackingText(t, dir); strings.Contains(s, "feat failed") {
+		t.Errorf("removed feature notify still stored:\n%s", s)
+	}
+}
+
+func TestPRNotifyHandWrittenIdentityAndMalformed(t *testing.T) {
+	dir := t.TempDir()
+	writeTextFile(t, filepath.Join(dir, "config.yaml"), "config_version: 1\n")
+	writeTextFile(t, filepath.Join(dir, "tracking.yaml"), `tracking_version: 1
+features:
+  - name: Alpha
+    archived: false
+    prs:
+      - url: `+cliBackend7002+`
+        stack: 1
+        hooks:
+          ci_failed:
+            - notify:
+                title: "pr-manager"
+                body: "hand body"
+`)
+	before := readTrackingText(t, dir)
+	// Hand-written explicit "pr-manager" title ≡ CLI absent title.
+	data := runHookJSON(t, dir, "pr", "add-hook", cliBackend7002, "ci_failed", "--notify-body", "hand body")
+	if data["noop"] != true || data["index"].(float64) != 0 {
+		t.Errorf("hand-written explicit-title re-add = %v, want noop index 0", data)
+	}
+	if after := readTrackingText(t, dir); after != before {
+		t.Errorf("tracking changed on hand-written identity noop")
+	}
+
+	// A both-kind hand-written entry is malformed for the node
+	// reader: add-hook exits 2 and writes nothing.
+	writeTextFile(t, filepath.Join(dir, "tracking.yaml"), `tracking_version: 1
+features:
+  - name: Alpha
+    archived: false
+    prs:
+      - url: `+cliBackend7002+`
+        stack: 1
+        hooks:
+          ci_failed:
+            - command: "echo both"
+              notify:
+                body: "both body"
+`)
+	before = readTrackingText(t, dir)
+	runHookExpect2(t, dir, "pr", "add-hook", cliBackend7002, "ci_failed", "--notify-body", "other")
+	runHookExpect2(t, dir, "pr", "remove-hook", cliBackend7002, "ci_failed")
+	if after := readTrackingText(t, dir); after != before {
+		t.Errorf("malformed both-kind entry was rewritten:\n%s", after)
+	}
+}
+
+func TestGlobalNotifyHooksList(t *testing.T) {
+	dir := t.TempDir()
+	writeTextFile(t, filepath.Join(dir, "config.yaml"), `config_version: 1
+hooks:
+  ci_failed:
+    - notify:
+        body: "global {{pr_number}} failed"
+    - notify:
+        title: "Deploy"
+        body: "deploy failed"
+    - command: "echo global-cmd"
+      timeout_seconds: 4
+`)
+	writeTextFile(t, filepath.Join(dir, "tracking.yaml"), `tracking_version: 1
+features:
+  - name: Alpha
+    archived: false
+    prs:
+      - url: `+cliBackend7002+`
+        stack: 1
+`)
+
+	// Read back through `hooks list` (no global add-hook CLI exists).
+	data := runHookJSON(t, dir, "hooks", "list")
+	events, ok := data["events"].([]any)
+	if !ok || len(events) != 1 {
+		t.Fatalf("hooks list events = %v", data["events"])
+	}
+	cmds := events[0].(map[string]any)["commands"].([]any)
+	if len(cmds) != 3 {
+		t.Fatalf("global commands = %v, want 3", cmds)
+	}
+	first := cmds[0].(map[string]any)
+	if first["kind"] != "notify" || first["notify_body"] != "global {{pr_number}} failed" || first["timeout_seconds"].(float64) != 0 {
+		t.Errorf("global notify[0] = %v", first)
+	}
+	assertNoKey(t, first, "command")
+	assertNoKey(t, first, "notify_title")
+	second := cmds[1].(map[string]any)
+	if second["kind"] != "notify" || second["notify_title"] != "Deploy" || second["timeout_seconds"].(float64) != 0 {
+		t.Errorf("global notify[1] = %v", second)
+	}
+	third := cmds[2].(map[string]any)
+	if third["command"] != "echo global-cmd" || third["timeout_seconds"].(float64) != 4 {
+		t.Errorf("global command[2] = %v", third)
+	}
+	assertNoKey(t, third, "kind")
+
+	stdout, _ := mustRun(t, dir, "hooks", "list")
+	for _, want := range []string{"notify: pr-manager — global {{pr_number}} failed", "notify: Deploy — deploy failed", "echo global-cmd"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("text hooks list missing %q:\n%s", want, stdout)
+		}
+	}
+
+	// The same hand-edited global entries surface in pr list-hooks.
+	view := runHookJSON(t, dir, "pr", "list-hooks", cliBackend7002)
+	scopes := hooksScopes(t, view)
+	g := scopeCommands(t, scopes[0], "ci_failed")
+	if len(g) != 3 || g[1]["kind"] != "notify" || g[1]["notify_title"] != "Deploy" {
+		t.Errorf("pr list-hooks global notify = %v", g)
+	}
+}
+
+func TestShowNotifyViews(t *testing.T) {
+	dir := t.TempDir()
+	initViaCLI(t, dir)
+	mustRun(t, dir, "feature", "create", "Alpha")
+	mustRun(t, dir, "pr", "add", cliBackend7002, "--feature", "Alpha")
+
+	// Global notify (hand-edited), feature notify (absent title), PR
+	// notify (explicit title).
+	cfgPath := filepath.Join(dir, "config.yaml")
+	cfgBytes, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgText := strings.Replace(string(cfgBytes), "\nhooks: {}\n",
+		"\nhooks:\n  ci_failed:\n    - notify:\n        body: \"global body\"\n", 1)
+	if cfgText == string(cfgBytes) {
+		t.Fatalf("stock config missing hooks: {}:\n%s", cfgBytes)
+	}
+	if err := os.WriteFile(cfgPath, []byte(cfgText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runHookJSON(t, dir, "feature", "add-hook", "Alpha", "ci_failed", "--notify-body", "feature body")
+	runHookJSON(t, dir, "pr", "add-hook", cliBackend7002, "ci_failed", "--notify-body", "pr body", "--notify-title", "PR Title")
+
+	// pr show JSON: notify shapes at every scope.
+	data := runHookJSON(t, dir, "pr", "show", cliBackend7002)
+	scopes := hooksScopes(t, nestedMap(t, data, "hooks"))
+	if len(scopes) != 3 {
+		t.Fatalf("pr show scopes = %d, want 3: %v", len(scopes), scopes)
+	}
+	for i, want := range []struct{ scope, title, body string }{
+		{"global", "", "global body"},
+		{"feature", "", "feature body"},
+		{"pr", "PR Title", "pr body"},
+	} {
+		if scopes[i]["scope"] != want.scope {
+			t.Errorf("pr show scopes[%d].scope = %v, want %s", i, scopes[i]["scope"], want.scope)
+		}
+		cmds := scopeCommands(t, scopes[i], "ci_failed")
+		if len(cmds) != 1 || cmds[0]["kind"] != "notify" || cmds[0]["notify_body"] != want.body {
+			t.Errorf("pr show %s notify = %v", want.scope, cmds)
+			continue
+		}
+		if want.title == "" {
+			assertNoKey(t, cmds[0], "notify_title")
+		} else if cmds[0]["notify_title"] != want.title {
+			t.Errorf("pr show %s notify_title = %v, want %s", want.scope, cmds[0]["notify_title"], want.title)
+		}
+		assertNoKey(t, cmds[0], "command")
+	}
+
+	// pr show text: notify lines at every scope.
+	stdout, _ := mustRun(t, dir, "pr", "show", cliBackend7002)
+	for _, want := range []string{
+		"hooks (global): ci_failed: notify: pr-manager — global body",
+		"hooks (feature): ci_failed: notify: pr-manager — feature body",
+		"hooks (pr): ci_failed: notify: PR Title — pr body",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("text pr show missing %q:\n%s", want, stdout)
+		}
+	}
+
+	// feature show text/JSON: global + feature notify, no PR leak.
+	stdout, _ = mustRun(t, dir, "feature", "show", "Alpha")
+	for _, want := range []string{
+		"hooks (global): ci_failed: notify: pr-manager — global body",
+		"hooks (feature): ci_failed: notify: pr-manager — feature body",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("text feature show missing %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, "pr body") {
+		t.Errorf("text feature show leaked the PR notify:\n%s", stdout)
+	}
+	fdata := runHookJSON(t, dir, "feature", "show", "Alpha")
+	fscopes := hooksScopes(t, nestedMap(t, fdata, "hooks"))
+	if len(fscopes) != 2 {
+		t.Fatalf("feature show scopes = %d, want 2: %v", len(fscopes), fscopes)
+	}
+}
+
+func TestAddHookNotifyCatalogAndCompletion(t *testing.T) {
+	for _, path := range []string{"pr add-hook", "feature add-hook"} {
+		node := completionNodeFor(path)
+		if node == nil {
+			t.Fatalf("completionSpec missing %q", path)
+		}
+		for _, f := range []string{"--notify-body", "--notify-title"} {
+			found := false
+			for _, have := range node.flags {
+				if have == f {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("%s flags missing %s: %v", path, f, node.flags)
+			}
+			if !flagTakesValueFor(f) {
+				t.Errorf("flag %s must take a value", f)
+			}
+		}
+	}
+	// Catalog derives from completionSpec: both commands list the flags.
+	for _, cmd := range buildCommandsCatalog().Commands {
+		if cmd.Path != "pr add-hook" && cmd.Path != "feature add-hook" {
+			continue
+		}
+		names := []string{}
+		for _, f := range cmd.Flags {
+			names = append(names, f.Name)
+			if f.Name == "--notify-body" || f.Name == "--notify-title" {
+				if !f.TakesValue {
+					t.Errorf("catalog %s flag %s takes_value=false, want true", cmd.Path, f.Name)
+				}
+			}
+		}
+		for _, want := range []string{"--notify-body", "--notify-title"} {
+			found := false
+			for _, n := range names {
+				if n == want {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("catalog %s flags missing %s: %v", cmd.Path, want, names)
+			}
+		}
+	}
+	if script := bashCompletionScript(); !strings.Contains(script, "--notify-body") || !strings.Contains(script, "--notify-title") {
+		t.Errorf("bash completion missing notify flags")
+	}
+	// Usage strings name the notify form.
+	for _, want := range []string{"--notify-body"} {
+		if !strings.Contains(prUsage, want) || !strings.Contains(featureUsage, want) {
+			t.Errorf("top-level usage missing %q (pr/feature)", want)
+		}
+	}
+}

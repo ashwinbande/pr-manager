@@ -52,8 +52,8 @@ var completionSpec = []completionNode{
 		desc: "Remove one feature var (missing key = noop)", args: "<name> <key>", effect: "local-write"},
 	{path: "feature list-vars", flags: withGlobals(),
 		desc: "List feature vars per scope (G / G+F effective, winning scope per key)", args: "<name>", effect: "read"},
-	{path: "feature add-hook", flags: withGlobals("--command", "--mode", "--timeout"),
-		desc: "Append a feature hook for an event (identical triple = noop; feature events need --mode feature)", args: "<name> <event>", effect: "local-write"},
+	{path: "feature add-hook", flags: withGlobals("--command", "--notify-body", "--notify-title", "--mode", "--timeout"),
+		desc: "Append a feature hook action (--command XOR --notify-body/--notify-title) for an event (identical action = noop; feature events need --mode feature)", args: "<name> <event>", effect: "local-write"},
 	{path: "feature remove-hook", flags: withGlobals("--index"),
 		desc: "Remove one feature hook for an event (--index 0-based, required when >1)", args: "<name> <event>", effect: "local-write"},
 	{path: "feature list-hooks", flags: withGlobals(),
@@ -80,8 +80,8 @@ var completionSpec = []completionNode{
 		desc: "Remove one PR var (missing key = noop)", args: "<PRREF> <key>", effect: "local-write"},
 	{path: "pr list-vars", flags: withGlobals("--repo"),
 		desc: "List PR vars per scope (G / G+F / G+F+P effective, winning scope per key)", args: "<PRREF>", effect: "read"},
-	{path: "pr add-hook", flags: withGlobals("--repo", "--command", "--timeout"),
-		desc: "Append a PR hook for a PR event (identical triple = noop; feature events/schedule_due rejected)", args: "<PRREF> <event>", effect: "local-write"},
+	{path: "pr add-hook", flags: withGlobals("--repo", "--command", "--notify-body", "--notify-title", "--timeout"),
+		desc: "Append a PR hook action (--command XOR --notify-body/--notify-title) for a PR event (identical action = noop; feature events/schedule_due rejected)", args: "<PRREF> <event>", effect: "local-write"},
 	{path: "pr remove-hook", flags: withGlobals("--repo", "--index"),
 		desc: "Remove one PR hook for an event (--index 0-based, required when >1)", args: "<PRREF> <event>", effect: "local-write"},
 	{path: "pr list-hooks", flags: withGlobals("--repo"),
@@ -220,6 +220,8 @@ var flagTakesValue = map[string]bool{
 	"--unset":          false,
 	"--until":          true,
 	"--command":        true,
+	"--notify-body":    true,
+	"--notify-title":   true,
 	"--cron":           true,
 	"--expiry":         true,
 	"--index":          true,
@@ -459,7 +461,7 @@ func (c *cli) cmdCompletion(args []string) int {
 var completionValueFlags = []string{
 	"--config-dir", "--feature", "--repo", "--status", "--body",
 	"--body-file", "--for", "--until", "--method", "--tail", "--pr", "--add",
-	"--dir", "--file", "--var", "--as-list", "--command", "--timeout", "--mode", "--index", "--scope", "--cron", "--tz", "--expiry",
+	"--dir", "--file", "--var", "--as-list", "--command", "--notify-body", "--notify-title", "--timeout", "--mode", "--index", "--scope", "--cron", "--tz", "--expiry",
 }
 
 func bashCompletionScript() string {

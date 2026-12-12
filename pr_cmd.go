@@ -27,8 +27,8 @@ Commands:
   set-var <PRREF> <key> <value> [--as-list]  Set one PR var (same value = noop)
   unset-var <PRREF> <key>              Remove one PR var (missing = noop)
   list-vars <PRREF>                    List PR vars per scope (G / G+F / G+F+P)
-  add-hook <PRREF> <event> --command "<shell>" [--timeout <s>]
-                                        Append a PR hook (identical triple = noop)
+  add-hook <PRREF> <event> (--command "<shell>" [--timeout <s>] | --notify-body "<text>" [--notify-title "<title>"])
+                                        Append a PR hook action (identical action = noop)
   remove-hook <PRREF> <event> [--index N]
                                         Remove one PR hook (index required when >1)
   list-hooks <PRREF>                   List effective hooks per scope (global/feature/pr)

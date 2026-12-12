@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"pr-manager/internal/core"
 )
@@ -13,25 +14,34 @@ import (
 // matrix, identity, and every node-tree write in core.
 
 // hookInputFromValues builds a core.HookInput from parsed --command /
-// --timeout / --mode flags. A present-but-unparseable or non-positive
-// --timeout is a usage error here; the command text itself is
-// validated in core (ScanCommand, matrix) so all add-hook bars keep
-// their core error codes. present reports whether --command was given.
+// --notify-body / --notify-title / --timeout / --mode flags. A
+// present-but-unparseable or non-positive --timeout is a usage
+// error here; the action payload itself is validated in core
+// (ScanCommand / plain grammar, kind matrix) so all add-hook bars
+// keep their core error codes. present reports whether any action
+// flag was given (--command presence, --notify-body presence, or a
+// non-empty --notify-title); the empty-vs-present cells of the
+// matrix are decided in core from the Set flags.
 func (c *cli) hookInputFromValues(values map[string][]string, cmdName string, allowMode bool) (core.HookInput, bool, int) {
 	command, hasCommand := values["command"]
-	in := core.HookInput{}
+	_, hasBody := values["notify-body"]
+	_, hasTitle := values["notify-title"]
+	in := core.HookInput{CommandSet: hasCommand, NotifyBodySet: hasBody, NotifyTitleSet: hasTitle}
 	if hasCommand && len(command) > 0 {
 		in.Command = command[0]
 	}
+	in.NotifyBody = singleValue(values, "notify-body")
+	in.NotifyTitle = singleValue(values, "notify-title")
+	hasKind := hasCommand || hasBody || strings.TrimSpace(in.NotifyTitle) != ""
 	if raw := singleValue(values, "timeout"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil {
-			return in, hasCommand, c.fail("usage_error", fmt.Sprintf("pr-manager %s: invalid --timeout %q (want positive seconds)", cmdName, raw), "Run 'pr-manager "+cmdName+" --help' for usage")
+			return in, hasKind, c.fail("usage_error", fmt.Sprintf("pr-manager %s: invalid --timeout %q (want positive seconds)", cmdName, raw), "Run 'pr-manager "+cmdName+" --help' for usage")
 		}
 		in.Timeout = &n
 	} else if _, present := values["timeout"]; present {
 		// --timeout= (empty inline) reaches here with raw "".
-		return in, hasCommand, c.fail("usage_error", fmt.Sprintf("pr-manager %s: invalid --timeout \"\" (want positive seconds)", cmdName), "Run 'pr-manager "+cmdName+" --help' for usage")
+		return in, hasKind, c.fail("usage_error", fmt.Sprintf("pr-manager %s: invalid --timeout \"\" (want positive seconds)", cmdName), "Run 'pr-manager "+cmdName+" --help' for usage")
 	}
 	if allowMode {
 		if _, present := values["mode"]; present {
@@ -39,7 +49,7 @@ func (c *cli) hookInputFromValues(values map[string][]string, cmdName string, al
 			in.ModeSet = true
 		}
 	}
-	return in, hasCommand, 0
+	return in, hasKind, 0
 }
 
 func hookMutationLine(result core.HookMutationResult, verb string) string {
@@ -57,12 +67,28 @@ func hookMutationLine(result core.HookMutationResult, verb string) string {
 	if result.Noop {
 		return fmt.Sprintf("Hook %s on %s already present (no change)", verb, target)
 	}
-	return fmt.Sprintf("%s hook %s [%s]%s on %s", verb, result.Command, result.Event, extra, target)
+	payload := result.Command
+	if result.Kind == "notify" {
+		payload = notifyRawLine(result.NotifyTitle, result.NotifyBody)
+	}
+	return fmt.Sprintf("%s hook %s [%s]%s on %s", verb, payload, result.Event, extra, target)
+}
+
+// hookListEntryText renders one list entry's payload: the raw
+// command for command hooks, `notify: <title> — <body>` (raw
+// title, or pr-manager when absent) for notify hooks
+// (SPEC-ACTIONS section 6 show-view form).
+func hookListEntryText(entry core.HookListEntry) string {
+	if entry.Kind == "notify" {
+		return notifyRawLine(entry.NotifyTitle, entry.NotifyBody)
+	}
+	return entry.Command
 }
 
 // formatHooksViewLines renders a show-view hooks block minimally
-// (one line per command): `hooks (<scope>): <event>: <command>`.
-// Nil/empty views render nothing (hook-free shows stay unchanged).
+// (one line per action): `hooks (<scope>): <event>: <command>` or
+// `...: notify: <title> — <body>` for notify entries. Nil/empty
+// views render nothing (hook-free shows stay unchanged).
 func formatHooksViewLines(view *core.HooksView) []string {
 	if view == nil {
 		return nil
@@ -71,7 +97,7 @@ func formatHooksViewLines(view *core.HooksView) []string {
 	for _, scope := range view.Scopes {
 		for _, ev := range scope.Events {
 			for _, cmd := range ev.Commands {
-				lines = append(lines, fmt.Sprintf("hooks (%s): %s: %s", scope.Scope, ev.Event, cmd.Command))
+				lines = append(lines, fmt.Sprintf("hooks (%s): %s: %s", scope.Scope, ev.Event, hookListEntryText(cmd)))
 			}
 		}
 	}
@@ -101,7 +127,7 @@ func printHooksViewText(c *cli, view core.HooksView) {
 				if cmd.Mode != "" {
 					extra += fmt.Sprintf(" (mode %s)", cmd.Mode)
 				}
-				fmt.Fprintf(c.stdout, "    - [%d] %s%s\n", i, cmd.Command, extra)
+				fmt.Fprintf(c.stdout, "    - [%d] %s%s\n", i, hookListEntryText(cmd), extra)
 			}
 		}
 	}
@@ -111,10 +137,10 @@ func printHooksViewText(c *cli, view core.HooksView) {
 
 func (c *cli) cmdPRAddHook(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager pr add-hook <PRREF> <event> --command \"<shell>\" [--timeout <s>] [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nAppend a hook command for a PR event to this PR. Identity is (command, timeout, mode); an identical hook is a noop (exit 0). Feature events and schedule_due cannot bind at PR scope. Unset vars are not checked here (runtime skips unset vars).\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr add-hook <PRREF> <event> (--command \"<shell>\" [--timeout <s>] | --notify-body \"<text>\" [--notify-title \"<title>\"]) [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nAppend a hook action for a PR event to this PR: a shell command, or a notify action (--notify-body, optional --notify-title defaulting to pr-manager; --timeout is not allowed on notify). Identity is (kind, payload, timeout, mode) with effective-title normalization (absent title = pr-manager); an identical hook is a noop (exit 0). Feature events and schedule_due cannot bind at PR scope. Unset vars are not checked here (runtime skips unset vars).\n")
 		return 0
 	}
-	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false, "command": false, "timeout": false, "mode": false}, map[string]*bool{})
+	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false, "command": false, "notify-body": false, "notify-title": false, "timeout": false, "mode": false}, map[string]*bool{})
 	if err != nil {
 		return c.fail("usage_error", fmt.Sprintf("pr-manager pr add-hook: %v", err), "Run 'pr-manager pr add-hook --help' for usage")
 	}
@@ -123,12 +149,12 @@ func (c *cli) cmdPRAddHook(args []string) int {
 	}
 	// --mode is parsed (not unknown-flag) so the core bar rejects
 	// it with invalid_hook_mode: mode exists only on feature hooks.
-	in, hasCommand, bad := c.hookInputFromValues(values, "pr add-hook", true)
+	in, hasKind, bad := c.hookInputFromValues(values, "pr add-hook", true)
 	if bad != 0 {
 		return bad
 	}
-	if !hasCommand {
-		return c.fail("usage_error", "pr-manager pr add-hook: --command \"<shell>\" is required", "Run 'pr-manager pr add-hook --help' for usage")
+	if !hasKind {
+		return c.fail("usage_error", "pr-manager pr add-hook: --command \"<shell>\" or --notify-body \"<text>\" is required", "Run 'pr-manager pr add-hook --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {
@@ -212,22 +238,22 @@ func (c *cli) cmdPRListHooks(args []string) int {
 
 func (c *cli) cmdFeatureAddHook(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager feature add-hook <name> <event> --command \"<shell>\" [--mode per_pr|feature] [--timeout <s>] [--config-dir <path>] [--json]\n\nAppend a hook command for an event to this feature. --mode defaults to per_pr (stored without a mode field); mode: feature runs once per feature (stored). Feature-event hooks always run once per feature: --mode per_pr is rejected there. schedule_due cannot bind anywhere. Identity is (command, timeout, mode); an identical hook is a noop (exit 0).\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager feature add-hook <name> <event> (--command \"<shell>\" | --notify-body \"<text>\" [--notify-title \"<title>\"]) [--mode per_pr|feature] [--timeout <s>] [--config-dir <path>] [--json]\n\nAppend a hook action for an event to this feature: a shell command, or a notify action (--notify-body, optional --notify-title defaulting to pr-manager; --timeout is not allowed on notify). --mode defaults to per_pr (stored without a mode field); mode: feature runs once per feature (stored). Feature-event hooks always run once per feature: --mode per_pr is rejected there. schedule_due cannot bind anywhere. Identity is (kind, payload, timeout, mode) with effective-title normalization (absent title = pr-manager); an identical hook is a noop (exit 0).\n")
 		return 0
 	}
-	positional, values, err := parseCmdFlags(args, map[string]bool{"command": false, "timeout": false, "mode": false}, map[string]*bool{})
+	positional, values, err := parseCmdFlags(args, map[string]bool{"command": false, "notify-body": false, "notify-title": false, "timeout": false, "mode": false}, map[string]*bool{})
 	if err != nil {
 		return c.fail("usage_error", fmt.Sprintf("pr-manager feature add-hook: %v", err), "Run 'pr-manager feature add-hook --help' for usage")
 	}
 	if len(positional) != 2 {
 		return c.fail("usage_error", "pr-manager feature add-hook: a feature name and an event are required", "Run 'pr-manager feature add-hook --help' for usage")
 	}
-	in, hasCommand, bad := c.hookInputFromValues(values, "feature add-hook", true)
+	in, hasKind, bad := c.hookInputFromValues(values, "feature add-hook", true)
 	if bad != 0 {
 		return bad
 	}
-	if !hasCommand {
-		return c.fail("usage_error", "pr-manager feature add-hook: --command \"<shell>\" is required", "Run 'pr-manager feature add-hook --help' for usage")
+	if !hasKind {
+		return c.fail("usage_error", "pr-manager feature add-hook: --command \"<shell>\" or --notify-body \"<text>\" is required", "Run 'pr-manager feature add-hook --help' for usage")
 	}
 	svc, ok := c.coreService()
 	if !ok {

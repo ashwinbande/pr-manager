@@ -23,8 +23,8 @@ Commands:
   set-var <name> <key> <value> [--as-list]  Set one feature var (same value = noop)
   unset-var <name> <key>            Remove one feature var (missing = noop)
   list-vars <name>                  List feature vars per scope (G / G+F)
-  add-hook <name> <event> --command "<shell>" [--mode per_pr|feature] [--timeout <s>]
-                                      Append a feature hook (identical triple = noop)
+  add-hook <name> <event> (--command "<shell>" | --notify-body "<text>" [--notify-title "<title>"]) [--mode per_pr|feature] [--timeout <s>]
+                                      Append a feature hook action (identical action = noop)
   remove-hook <name> <event> [--index N]
                                       Remove one feature hook (index required when >1)
   list-hooks <name>                 List effective hooks per scope (global/feature)

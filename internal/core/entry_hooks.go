@@ -55,18 +55,41 @@ import (
 // the feature-event rejection and for identity normalisation).
 type HookInput struct {
 	Command string
-	Timeout *int
-	Mode    string
-	ModeSet bool
+	// NotifyTitle/NotifyBody are the notify payload (XOR Command).
+	NotifyTitle string
+	NotifyBody  string
+	// CommandSet/NotifyBodySet record flag presence (even with an
+	// empty value) for the present-vs-empty flag matrix
+	// (SPEC-ACTIONS section 6); NotifyTitleSet records
+	// --notify-title presence (a TrimSpace-empty title is treated
+	// as absent either way). A non-empty Command/NotifyBody/
+	// NotifyTitle also counts as present, so direct callers need
+	// not set the flags.
+	CommandSet     bool
+	NotifyTitleSet bool
+	NotifyBodySet  bool
+	Timeout        *int
+	Mode           string
+	ModeSet        bool
 }
 
 // HookMutationResult is the outcome of one add-hook / remove-hook.
+// Command-kind results keep the pre-notify JSON exactly (kind and
+// notify fields omitted); notify results carry kind +
+// notify_title/notify_body and omit command (SPEC-ACTIONS
+// section 6).
 type HookMutationResult struct {
 	Scope   string `json:"scope"` // feature|pr
 	Feature string `json:"feature,omitempty"`
 	URL     string `json:"url,omitempty"`
 	Event   string `json:"event"`
-	Command string `json:"command"`
+	// Kind is "notify" for notify actions, "" (omitted) for command.
+	Kind    string `json:"kind,omitempty"`
+	Command string `json:"command,omitempty"`
+	// NotifyTitle is the raw stored notify title ("" = absent,
+	// runtime default "pr-manager"); omitted for command actions.
+	NotifyTitle string `json:"notify_title,omitempty"`
+	NotifyBody  string `json:"notify_body,omitempty"`
 	// TimeoutSeconds is the stored per-command timeout (nil = unset).
 	TimeoutSeconds *int `json:"timeout_seconds,omitempty"`
 	// Mode is the stored mode ("feature"; "" = per_pr default / PR scope).
@@ -75,9 +98,15 @@ type HookMutationResult struct {
 	Noop  bool   `json:"noop,omitempty"`
 }
 
-// HookListEntry is one command in a list-hooks view.
+// HookListEntry is one action in a list-hooks view. Same
+// omitempty contract as HookMutationResult (SPEC-ACTIONS
+// section 6): command entries omit kind/notify fields, notify
+// entries omit command.
 type HookListEntry struct {
-	Command        string `json:"command"`
+	Kind           string `json:"kind,omitempty"` // "notify"; "" = command
+	Command        string `json:"command,omitempty"`
+	NotifyTitle    string `json:"notify_title,omitempty"`
+	NotifyBody     string `json:"notify_body,omitempty"`
 	TimeoutSeconds *int   `json:"timeout_seconds,omitempty"`
 	// Mode is the effective mode at feature scope ("per_pr" when
 	// the file stores no mode field, "feature" otherwise); it is
@@ -129,28 +158,137 @@ func effectiveHookMode(scope, event, mode string) string {
 	return "per_pr"
 }
 
+// effectiveNotifyTitle normalises a stored/explicit notify title
+// for identity comparison (SPEC-ACTIONS section 2): a
+// TrimSpace-empty title is absent and reads as the runtime
+// default "pr-manager", so absent ≡ explicit "pr-manager".
+func effectiveNotifyTitle(title string) string {
+	if strings.TrimSpace(title) == "" {
+		return "pr-manager"
+	}
+	return title
+}
+
+// storedNotifyTitle is the title form writers store: absent
+// (TrimSpace-empty) titles store as "", non-empty titles raw.
+func storedNotifyTitle(title string) string {
+	if strings.TrimSpace(title) == "" {
+		return ""
+	}
+	return title
+}
+
+// hookKindPresence derives the action kind of a HookInput for the
+// add-hook flag matrix (SPEC-ACTIONS section 6): a kind counts as
+// present from flag presence (even empty) or a non-empty value;
+// a TrimSpace-empty notify title counts as absent. It reports
+// whether the command flag was present, whether the notify-body
+// flag was present, and whether a (non-empty) notify title was
+// present.
+func hookKindPresence(in HookInput) (commandPresent, bodyPresent, titlePresent bool) {
+	commandPresent = in.CommandSet || in.Command != ""
+	bodyPresent = in.NotifyBodySet || in.NotifyBody != ""
+	titlePresent = strings.TrimSpace(in.NotifyTitle) != ""
+	return commandPresent, bodyPresent, titlePresent
+}
+
+// hookConfigFromInput builds the stored hook for a validated
+// HookInput (notify kind stores the notify payload with the
+// stored-title form; timeout never lands on notify items).
+func hookConfigFromInput(in HookInput, storeMode string) store.HookConfig {
+	_, bodyPresent, titlePresent := hookKindPresence(in)
+	if bodyPresent || titlePresent {
+		return store.HookConfig{
+			Notify: &store.NotifyConfig{Title: storedNotifyTitle(in.NotifyTitle), Body: in.NotifyBody},
+			Mode:   storeMode,
+		}
+	}
+	return store.HookConfig{Command: in.Command, TimeoutSeconds: in.Timeout, Mode: storeMode}
+}
+
+// setHookMutationPayload fills the kind/payload fields of a
+// HookMutationResult from a stored hook (command results leave
+// Kind/Notify* empty so their JSON is unchanged).
+func setHookMutationPayload(result *HookMutationResult, hook store.HookConfig) {
+	if hook.Notify != nil {
+		result.Kind = "notify"
+		result.NotifyTitle = hook.Notify.Title
+		result.NotifyBody = hook.Notify.Body
+		result.Command = ""
+		return
+	}
+	result.Kind = ""
+	result.Command = hook.Command
+}
+
+// joinProblems renders scanner problems as one message list.
+func joinProblems(problems []config.CommandProblem) string {
+	messages := make([]string, len(problems))
+	for i, p := range problems {
+		messages[i] = p.Message
+	}
+	return strings.Join(messages, "; ")
+}
+
 // validateHookInput applies the add-hook bars and returns the
 // effective mode plus the mode string to store ("" = omit the
-// mode: field). scope is "pr" or "feature".
+// mode: field). scope is "pr" or "feature". The action-kind flag
+// matrix (SPEC-ACTIONS section 6) runs first, mirroring the
+// shared action validator's rules (section 3): exactly one kind,
+// command shell rules via ScanCommand, notify plain grammar via
+// ScanPlainText, no timeout on notify.
 func validateHookInput(scope, event string, in HookInput) (effectiveMode, storeMode string, err error) {
-	if strings.TrimSpace(in.Command) == "" {
-		return "", "", usageError("invalid_hook_command",
-			"hook command must not be empty",
-			"Pass --command \"<shell>\"")
-	}
-	if problems := config.ScanCommand(in.Command); len(problems) > 0 {
-		messages := make([]string, len(problems))
-		for i, p := range problems {
-			messages[i] = p.Message
+	commandPresent, bodyPresent, titlePresent := hookKindPresence(in)
+	notifyPresent := bodyPresent || titlePresent
+	switch {
+	case commandPresent && notifyPresent:
+		return "", "", usageError("conflicting_hook_kinds",
+			"--command and --notify-body/--notify-title are mutually exclusive (pass exactly one action kind)",
+			"Pass --command \"<shell>\" OR --notify-body \"<text>\" [--notify-title \"<title>\"]")
+	case notifyPresent:
+		if !bodyPresent {
+			return "", "", usageError("invalid_notify_body",
+				"--notify-title requires --notify-body (a notify action needs a body)",
+				"Pass --notify-body \"<text>\"")
 		}
-		return "", "", usageError("invalid_hook_command",
-			fmt.Sprintf("invalid hook command %q: %s", in.Command, strings.Join(messages, "; ")),
-			"Use bare {{placeholder}} tokens (never quoted) and known $PR_MANAGER_* env vars")
-	}
-	if in.Timeout != nil && *in.Timeout <= 0 {
-		return "", "", usageError("invalid_timeout",
-			fmt.Sprintf("hook timeout must be positive, got %d", *in.Timeout),
-			"Pass --timeout <positive seconds> or omit --timeout")
+		if strings.TrimSpace(in.NotifyBody) == "" {
+			return "", "", usageError("invalid_notify_body",
+				"notify body must not be empty",
+				"Pass a non-empty --notify-body \"<text>\"")
+		}
+		if in.Timeout != nil {
+			return "", "", usageError("invalid_timeout",
+				"--timeout is not allowed on notify actions (notify has no timeout)",
+				"Drop --timeout for a --notify-body hook")
+		}
+		if titlePresent {
+			if problems := config.ScanPlainText(in.NotifyTitle); len(problems) > 0 {
+				return "", "", usageError("invalid_notify_title",
+					fmt.Sprintf("invalid notify title %q: %s", in.NotifyTitle, joinProblems(problems)),
+					"Use plain {{placeholder}} tokens; quotes are literal text in notify")
+			}
+		}
+		if problems := config.ScanPlainText(in.NotifyBody); len(problems) > 0 {
+			return "", "", usageError("invalid_notify_body",
+				fmt.Sprintf("invalid notify body %q: %s", in.NotifyBody, joinProblems(problems)),
+				"Use plain {{placeholder}} tokens; quotes are literal text in notify")
+		}
+	default: // command kind (or neither: the empty-command bar below)
+		if strings.TrimSpace(in.Command) == "" {
+			return "", "", usageError("invalid_hook_command",
+				"hook command must not be empty",
+				"Pass --command \"<shell>\"")
+		}
+		if problems := config.ScanCommand(in.Command); len(problems) > 0 {
+			return "", "", usageError("invalid_hook_command",
+				fmt.Sprintf("invalid hook command %q: %s", in.Command, joinProblems(problems)),
+				"Use bare {{placeholder}} tokens (never quoted) and known $PR_MANAGER_* env vars")
+		}
+		if in.Timeout != nil && *in.Timeout <= 0 {
+			return "", "", usageError("invalid_timeout",
+				fmt.Sprintf("hook timeout must be positive, got %d", *in.Timeout),
+				"Pass --timeout <positive seconds> or omit --timeout")
+		}
 	}
 	switch {
 	case event == config.ScheduleDueEvent:
@@ -231,9 +369,13 @@ func ensureHooksBlock(entry *yaml.Node, fileKind string) (*yaml.Node, error) {
 	return block, nil
 }
 
-// hookConfigFromNode reads one hook entry mapping node. A malformed
-// entry (non-mapping, missing/non-scalar command, bad timeout/mode)
-// is an exit-2 tracking error naming the file kind.
+// hookConfigFromNode reads one hook entry mapping node. Exactly
+// one kind must be present (SPEC-ACTIONS sections 2/6): a command
+// item reads its scalar command; a notify item reads the notify
+// mapping's scalar title/body (title optional, body required). A
+// malformed entry (non-mapping, both/neither kind, non-scalar
+// payload, bad timeout/mode) is an exit-2 tracking error naming
+// the file kind, and nothing is written by the caller.
 func hookConfigFromNode(item *yaml.Node, fileKind string) (store.HookConfig, error) {
 	bad := func(msg string) (store.HookConfig, error) {
 		return store.HookConfig{}, usageError(fileKind+"_invalid",
@@ -241,14 +383,46 @@ func hookConfigFromNode(item *yaml.Node, fileKind string) (store.HookConfig, err
 			fmt.Sprintf("Fix the malformed hook entry in %s.yaml; nothing was written", fileKind))
 	}
 	if item == nil || item.Kind != yaml.MappingNode {
-		return bad("hook entry must be a mapping with a command")
+		return bad("hook entry must be a mapping with a command or notify")
 	}
 	cmdNode := store.MappingGet(item, "command")
-	if cmdNode == nil || cmdNode.Kind != yaml.ScalarNode {
-		return bad("hook entry is missing its command")
+	notifyNode := store.MappingGet(item, "notify")
+	commandPresent := cmdNode != nil && !isNullNode(cmdNode)
+	notifyPresent := notifyNode != nil && !isNullNode(notifyNode)
+	switch {
+	case commandPresent && notifyPresent:
+		return bad("hook entry must have either command or notify, not both (found both command and notify)")
+	case !commandPresent && !notifyPresent:
+		return bad("hook entry must have command or notify")
 	}
-	hook := store.HookConfig{Command: cmdNode.Value}
-	if tNode := store.MappingGet(item, "timeout_seconds"); tNode != nil {
+	hook := store.HookConfig{}
+	if commandPresent {
+		if cmdNode.Kind != yaml.ScalarNode {
+			return bad("hook command must be a string")
+		}
+		hook.Command = cmdNode.Value
+	} else {
+		if notifyNode.Kind != yaml.MappingNode {
+			return bad("notify must be a mapping with title and body")
+		}
+		nc := &store.NotifyConfig{}
+		if titleNode := store.MappingGet(notifyNode, "title"); titleNode != nil && !isNullNode(titleNode) {
+			if titleNode.Kind != yaml.ScalarNode {
+				return bad("notify title must be a string")
+			}
+			nc.Title = titleNode.Value
+		}
+		bodyNode := store.MappingGet(notifyNode, "body")
+		if bodyNode == nil || isNullNode(bodyNode) || bodyNode.Kind != yaml.ScalarNode {
+			return bad("notify body must be a string (notify body is required)")
+		}
+		if strings.TrimSpace(bodyNode.Value) == "" {
+			return bad("notify body must not be empty")
+		}
+		nc.Body = bodyNode.Value
+		hook.Notify = nc
+	}
+	if tNode := store.MappingGet(item, "timeout_seconds"); tNode != nil && !isNullNode(tNode) {
 		n, err := strconv.Atoi(tNode.Value)
 		if err != nil {
 			return bad(fmt.Sprintf("hook timeout_seconds %q is not an integer", tNode.Value))
@@ -264,11 +438,22 @@ func hookConfigFromNode(item *yaml.Node, fileKind string) (store.HookConfig, err
 	return hook, nil
 }
 
-// hookEntryNode builds the node for a stored hook: command first,
-// then timeout_seconds (when set), then mode (when stored).
+// hookEntryNode builds the node for a stored hook: the kind key
+// first (command scalar, or notify mapping with title written
+// only when non-empty then body — SPEC-ACTIONS section 2), then
+// timeout_seconds (when set), then mode (when stored).
 func hookEntryNode(hook store.HookConfig) *yaml.Node {
 	item := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-	item.Content = append(item.Content, store.StringNode("command"), store.StringNode(hook.Command))
+	if hook.Notify != nil {
+		notify := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		if hook.Notify.Title != "" {
+			notify.Content = append(notify.Content, store.StringNode("title"), store.StringNode(hook.Notify.Title))
+		}
+		notify.Content = append(notify.Content, store.StringNode("body"), store.StringNode(hook.Notify.Body))
+		item.Content = append(item.Content, store.StringNode("notify"), notify)
+	} else {
+		item.Content = append(item.Content, store.StringNode("command"), store.StringNode(hook.Command))
+	}
 	if hook.TimeoutSeconds != nil {
 		item.Content = append(item.Content, store.StringNode("timeout_seconds"), store.IntNode(int64(*hook.TimeoutSeconds)))
 	}
@@ -279,10 +464,22 @@ func hookEntryNode(hook store.HookConfig) *yaml.Node {
 }
 
 // hookIdentityEqual reports whether two stored hooks are the same
-// identity triple (command, timeout_seconds, effective mode) at
-// scope. timeout nil vs set are different identities.
+// identity (kind, payload, timeout_seconds, effective mode) at
+// scope (SPEC-ACTIONS sections 2/6): notify payloads compare by
+// body plus the effective title (absent ≡ explicit "pr-manager");
+// timeout nil vs set are different identities.
 func hookIdentityEqual(scope, event string, a, b store.HookConfig) bool {
-	if a.Command != b.Command {
+	if (a.Notify == nil) != (b.Notify == nil) {
+		return false
+	}
+	if a.Notify != nil {
+		if a.Notify.Body != b.Notify.Body {
+			return false
+		}
+		if effectiveNotifyTitle(a.Notify.Title) != effectiveNotifyTitle(b.Notify.Title) {
+			return false
+		}
+	} else if a.Command != b.Command {
 		return false
 	}
 	if (a.TimeoutSeconds == nil) != (b.TimeoutSeconds == nil) {
@@ -443,7 +640,14 @@ func hookScopeView(scope string, hooks map[string][]store.HookConfig) HookScopeV
 	for _, event := range orderedHookEvents(hooks) {
 		ev := HookEventView{Event: event, Commands: []HookListEntry{}}
 		for _, hook := range hooks[event] {
-			entry := HookListEntry{Command: hook.Command, TimeoutSeconds: hook.TimeoutSeconds}
+			entry := HookListEntry{TimeoutSeconds: hook.TimeoutSeconds}
+			if hook.Notify != nil {
+				entry.Kind = "notify"
+				entry.NotifyTitle = hook.Notify.Title
+				entry.NotifyBody = hook.Notify.Body
+			} else {
+				entry.Command = hook.Command
+			}
 			if scope == "feature" {
 				entry.Mode = effectiveHookMode(scope, event, hook.Mode)
 			}
@@ -517,8 +721,9 @@ func (s *Service) AddPRHook(ref PRRef, event string, in HookInput) (HookMutation
 	if !ok {
 		return HookMutationResult{}, usageError("pr_not_found", fmt.Sprintf("no tracked PR matches %q", ref.Raw), "")
 	}
-	hook := store.HookConfig{Command: in.Command, TimeoutSeconds: in.Timeout}
-	result := HookMutationResult{Scope: "pr", Feature: resolved.Feature, URL: resolved.PR.URL, Event: event, Command: in.Command, TimeoutSeconds: in.Timeout}
+	hook := hookConfigFromInput(in, "")
+	result := HookMutationResult{Scope: "pr", Feature: resolved.Feature, URL: resolved.PR.URL, Event: event, TimeoutSeconds: hook.TimeoutSeconds}
+	setHookMutationPayload(&result, hook)
 	if idx := identityIndex("pr", event, prHooks[event], hook); idx >= 0 {
 		result.Index = idx
 		result.Noop = true
@@ -572,7 +777,7 @@ func (s *Service) RemovePRHook(ref PRRef, event string, index *int) (HookMutatio
 		if rerr != nil {
 			return rerr
 		}
-		result.Command = removed.Command
+		setHookMutationPayload(&result, removed)
 		result.TimeoutSeconds = removed.TimeoutSeconds
 		result.Mode = removed.Mode
 		result.Index = idx
@@ -629,8 +834,9 @@ func (s *Service) AddFeatureHook(name, event string, in HookInput) (HookMutation
 	if !ok {
 		return HookMutationResult{}, featureNotFoundError(name, tr)
 	}
-	hook := store.HookConfig{Command: in.Command, TimeoutSeconds: in.Timeout, Mode: storeMode}
-	result := HookMutationResult{Scope: "feature", Feature: name, Event: event, Command: in.Command, TimeoutSeconds: in.Timeout, Mode: storeMode}
+	hook := hookConfigFromInput(in, storeMode)
+	result := HookMutationResult{Scope: "feature", Feature: name, Event: event, TimeoutSeconds: hook.TimeoutSeconds, Mode: storeMode}
+	setHookMutationPayload(&result, hook)
 	if idx := identityIndex("feature", event, f.Hooks[event], hook); idx >= 0 {
 		result.Index = idx
 		result.Noop = true
@@ -696,7 +902,7 @@ func (s *Service) RemoveFeatureHook(name, event string, index *int) (HookMutatio
 		if rerr != nil {
 			return rerr
 		}
-		result.Command = removed.Command
+		setHookMutationPayload(&result, removed)
 		result.TimeoutSeconds = removed.TimeoutSeconds
 		// Report the effective mode in stored form: an absent mode
 		// on a feature-event hook reads "feature"; per_pr (the
