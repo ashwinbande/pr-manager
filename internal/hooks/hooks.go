@@ -273,19 +273,29 @@ func RenderWithVars(command string, ctx engine.EventContext, vars store.VarMap) 
 // entries, and var-derived names cannot collide with the fixed names:
 // no fixed placeholderEnvPairs entry carries the VAR_ prefix.
 func EnvFor(ctx engine.EventContext, vars ...store.VarMap) []string {
-	return envFor(ctx, varsFromArg(vars))
+	return envForScope(ctx, varsFromArg(vars), "")
 }
 
 // EnvForWithVars is EnvFor with an explicit resolved-vars map (the
 // non-variadic form; see EnvFor).
 func EnvForWithVars(ctx engine.EventContext, vars store.VarMap) []string {
-	return envFor(ctx, vars)
+	return envForScope(ctx, vars, "")
 }
 
-func envFor(ctx engine.EventContext, vars store.VarMap) []string {
+// envForScope builds the child env plus the env-only PR_MANAGER_SCOPE mirror
+// (SPEC-HOOKS-V2 section 7, D26): when scope is non-empty the child
+// env carries PR_MANAGER_SCOPE=<scope> — the run's scope ("global"/
+// "feature"/"pr" for snapshot and legacy hook runs). RunCommandWithVars
+// passes "keybinding" only when via == ViaKeybinding (its sole
+// production caller, core.RunKeybinding, always does); any other via
+// there gets scope "" — no PR_MANAGER_SCOPE entry, record scope "".
+// The public EnvFor forms also pass "" (no run scope). Inherited
+// PR_MANAGER_* entries are stripped either way, so a stale scope can
+// never leak.
+func envForScope(ctx engine.EventContext, vars store.VarMap, scope string) []string {
 	values := PlaceholderValues(ctx)
 	varEntries := varEnvEntries(vars)
-	env := make([]string, 0, len(os.Environ())+len(placeholderEnvPairs)+len(varEntries))
+	env := make([]string, 0, len(os.Environ())+len(placeholderEnvPairs)+len(varEntries)+1)
 	for _, kv := range os.Environ() {
 		key, _, _ := strings.Cut(kv, "=")
 		if strings.HasPrefix(key, "PR_MANAGER_") {
@@ -295,6 +305,9 @@ func envFor(ctx engine.EventContext, vars store.VarMap) []string {
 	}
 	for _, pair := range placeholderEnvPairs {
 		env = append(env, pair.env+"="+values[pair.placeholder])
+	}
+	if scope != "" {
+		env = append(env, "PR_MANAGER_SCOPE="+scope)
 	}
 	env = append(env, varEntries...)
 	return env
@@ -342,7 +355,7 @@ func OrderedEvents(cfg store.Config) []string {
 type CommandResult struct {
 	// Scope is the resolved run's scope ("global", "feature", "pr")
 	// for snapshot runs, "global" for legacy config-resolved event
-	// hooks, and "" for keybindings (whose scope lands in A7).
+	// hooks, and "keybinding" for TUI keybinding runs (A7, D26).
 	Scope string `json:"scope,omitempty"`
 	// Feature is the run's feature name (SPEC-HOOKS-V2 section 4
 	// run record); Schedule stays "" until stage (d) schedule runs
@@ -648,7 +661,11 @@ func (r *Runner) RunCommand(ctx context.Context, command string, ectx engine.Eve
 }
 
 // RunCommandWithVars is RunCommand with an explicit resolved-vars map
-// (the non-variadic form; see RunCommand).
+// (the non-variadic form; see RunCommand). Scope note (A7 review
+// LOW-2): the run records scope "keybinding" (and exports
+// PR_MANAGER_SCOPE=keybinding) only when via == ViaKeybinding; any
+// other via gets scope "" and no PR_MANAGER_SCOPE entry. The sole
+// production caller (core.RunKeybinding) always passes ViaKeybinding.
 func (r *Runner) RunCommandWithVars(ctx context.Context, command string, ectx engine.EventContext, via string, vars store.VarMap) CommandResult {
 	if ctx == nil {
 		ctx = context.Background()
@@ -659,13 +676,18 @@ func (r *Runner) RunCommandWithVars(ctx context.Context, command string, ectx en
 	if ectx.ConfigDir == "" {
 		ectx.ConfigDir = r.dir()
 	}
-	return r.runOne(ctx, ectx, store.HookConfig{Command: command}, via, "", vars)
+	scope := ""
+	if via == ViaKeybinding {
+		scope = string(engine.ScopeKeybinding)
+	}
+	return r.runOne(ctx, ectx, store.HookConfig{Command: command}, via, scope, vars)
 }
 
 // runOne renders and executes a single legacy (Config-resolved)
 // hook command. scope is the record's scope value ("global" for
-// event hooks, "" for keybindings). vars is the run's resolved var
-// set (Config.Vars for event hooks, the caller's map for keybindings).
+// event hooks, "keybinding" for keybindings). vars is the run's
+// resolved var set (Config.Vars for event hooks, the caller's map
+// for keybindings).
 func (r *Runner) runOne(parent context.Context, ectx engine.EventContext, hook store.HookConfig, via, scope string, vars store.VarMap) CommandResult {
 	return r.runCmd(parent, ectx, hook.Command, EffectiveTimeoutSeconds(hook, r.Config), via, scope, ectx.Feature, "", vars)
 }
@@ -709,7 +731,7 @@ func (r *Runner) runCmd(parent context.Context, ectx engine.EventContext, comman
 	result.RenderedCommand = rendered
 
 	timeout := time.Duration(timeoutSeconds) * time.Second
-	exitCode, timedOut, durationMs, stdoutTail, stderrTail, execErr := r.execute(parent, rendered, ectx, timeout, vars)
+	exitCode, timedOut, durationMs, stdoutTail, stderrTail, execErr := r.execute(parent, rendered, ectx, timeout, vars, scope)
 	result.ExitCode = exitCode
 	result.TimedOut = timedOut
 	result.DurationMs = durationMs
@@ -744,11 +766,11 @@ func (r *Runner) runCmd(parent context.Context, ectx engine.EventContext, comman
 // process did not exit normally), whether the timeout fired, the
 // wall duration, the 4 KiB stdout/stderr tails, and a spawn/cancel
 // error if there was one.
-func (r *Runner) execute(parent context.Context, rendered string, ectx engine.EventContext, timeout time.Duration, vars store.VarMap) (exitCode int, timedOut bool, durationMs int64, stdoutTail, stderrTail string, execErr error) {
+func (r *Runner) execute(parent context.Context, rendered string, ectx engine.EventContext, timeout time.Duration, vars store.VarMap, scope string) (exitCode int, timedOut bool, durationMs int64, stdoutTail, stderrTail string, execErr error) {
 	exitCode = ExitCodeNotRun
 	cmd := exec.Command("sh", "-c", rendered)
 	cmd.Dir = r.dir()
-	cmd.Env = EnvFor(ectx, vars)
+	cmd.Env = envForScope(ectx, vars, scope)
 	cmd.Stdin = nil // /dev/null: stdin closed, reads see immediate EOF
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdout := &tailBuffer{cap: TailBytesCap}

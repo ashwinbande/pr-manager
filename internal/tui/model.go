@@ -621,6 +621,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case keybindingDoneMsg:
 		switch {
+		case msg.result.Outcome == hooks.OutcomeSkippedUnsetVar:
+			// D26: a keybinding skipped for an unset var writes only
+			// to actions.log — the transient status line is its only
+			// TUI trace. First missing key, exactly `unset var: <key>`.
+			m.setNotice("unset var: " + msg.result.Var)
 		case msg.err != nil:
 			m.setNotice(fmt.Sprintf("keybinding %s failed: %s", msg.key, msg.err.Error()))
 		case msg.result.Error != "":

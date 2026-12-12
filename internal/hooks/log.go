@@ -46,12 +46,13 @@ type LogEntry struct {
 	// record additions: the resolved run's scope ("global",
 	// "feature", "pr"), its feature, and its schedule name
 	// (stage (d); always "" in A4). The synthesised no-hooks
-	// record carries scope "none". No normalization happens here:
+	// record carries scope "none". Keybinding records carry scope
+	// "keybinding" (A7, D26) alongside via=keybinding; pre-A7
+	// keybinding lines carry "". No normalization happens here:
 	// a missing scope in pre-A4 lines stays "" on read for now —
 	// treating "" as "global" is deferred to the A9 `hooks log
-	// --scope` filter, because keybinding records also carry
-	// scope "" and would be mislabelled "global" by a blanket
-	// normalization now.
+	// --scope` filter, because those pre-A7 keybinding lines
+	// would be mislabelled "global" by a blanket normalization.
 	Scope    string `json:"scope,omitempty"`
 	Feature  string `json:"feature,omitempty"`
 	Schedule string `json:"schedule,omitempty"`

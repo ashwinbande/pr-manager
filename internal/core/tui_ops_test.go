@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"pr-manager/internal/engine"
 	"pr-manager/internal/github"
 	"pr-manager/internal/hooks"
 	"pr-manager/internal/store"
@@ -147,6 +148,260 @@ features:
 	if len(after) != len(before) {
 		t.Fatalf("render failure wrote a log record: before=%d after=%d", len(before), len(after))
 	}
+}
+
+// A7/D26: keybinding runs resolve the selected row's vars (PR row
+// G+F+P, feature/repo row G+F) through the same merge + A6 drop
+// rules as poll snapshots, carry PR_MANAGER_SCOPE=keybinding in the
+// env and scope=keybinding (via still keybinding) in the log, and
+// skip+log a referenced unset var without executing.
+func TestRunKeybindingResolvesRowVarsScopeAndUnsetSkip(t *testing.T) {
+	svc, s, _ := newTestService(t, baseTime)
+	writeFile(t, s.ConfigPath(), `config_version: 1
+vars:
+  greeting: G
+  shared: G
+keybindings:
+  G: "echo hi"
+`)
+	writeFile(t, s.TrackingPath(), `tracking_version: 1
+features:
+  - name: F
+    archived: false
+    vars:
+      feat_only: FVAL
+      shared: F
+      a-b: one
+      a_b: two
+    prs:
+      - url: https://github.com/delightiq/diq-backend/pull/7002
+        stack: 1
+        vars:
+          pr_only: PVAL
+          shared: P
+`)
+	// PR row (G+F+P): feature-only and PR-only vars render, nearer
+	// scope wins per key, env form sees the global var, and the
+	// scope env is keybinding.
+	built, err := svc.HookContextForTest(PRRef{Raw: backend7002}, "keybinding")
+	if err != nil {
+		t.Fatalf("HookContextForTest: %v", err)
+	}
+	res, err := svc.RunKeybinding(context.Background(),
+		`printf '%s|%s|%s|%s' {{vars.feat_only}} {{vars.pr_only}} {{vars.shared}} "$PR_MANAGER_SCOPE" > kb.txt; printf %s "$PR_MANAGER_VAR_GREETING" > kb-env.txt`,
+		built.Context)
+	if err != nil {
+		t.Fatalf("RunKeybinding PR row: %v", err)
+	}
+	if res.Error != "" || res.ExitCode != 0 || res.Outcome != "" {
+		t.Fatalf("PR-row result = %+v, want clean run", res)
+	}
+	if res.Scope != "keybinding" {
+		t.Errorf("PR-row result scope = %q, want keybinding", res.Scope)
+	}
+	data, err := os.ReadFile(s.Dir + "/kb.txt")
+	if err != nil {
+		t.Fatalf("kb.txt: %v", err)
+	}
+	if string(data) != "FVAL|PVAL|P|keybinding" {
+		t.Errorf("kb.txt = %q, want FVAL|PVAL|P|keybinding", data)
+	}
+	data, err = os.ReadFile(s.Dir + "/kb-env.txt")
+	if err != nil || string(data) != "G" {
+		t.Errorf("kb-env.txt = %q err=%v, want G (global var via env)", data, err)
+	}
+	entries, err := svc.ActionLogTail(backend7002, 10)
+	if err != nil {
+		t.Fatalf("ActionLogTail: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Via != hooks.ViaKeybinding || entries[0].Scope != "keybinding" {
+		t.Fatalf("log entries = %+v, want one via/scope=keybinding", entries)
+	}
+
+	// Feature row (G+F, no P): the feature var runs; the PR-only var
+	// is unset there, so that command skips without executing and
+	// logs skipped_unset_var with scope=keybinding.
+	ectx := engine.EventContext{Event: engine.EventName("keybinding"), Feature: "F"}
+	res, err = svc.RunKeybinding(context.Background(), `printf %s {{vars.feat_only}} > kb-feat.txt`, ectx)
+	if err != nil {
+		t.Fatalf("RunKeybinding feature row (set var): %v", err)
+	}
+	if res.ExitCode != 0 || res.Outcome != "" {
+		t.Fatalf("feature-row set-var result = %+v, want clean run with G+F", res)
+	}
+	res, err = svc.RunKeybinding(context.Background(), `printf %s {{vars.pr_only}} > kb-skip.txt`, ectx)
+	if err != nil {
+		t.Fatalf("RunKeybinding feature row (unset var): %v", err)
+	}
+	if res.Outcome != hooks.OutcomeSkippedUnsetVar || res.Var != "pr_only" || res.Scope != "keybinding" {
+		t.Errorf("feature-row unset result = %+v, want skipped_unset_var pr_only scope keybinding", res)
+	}
+	if _, err := os.Stat(s.Dir + "/kb-skip.txt"); !os.IsNotExist(err) {
+		t.Errorf("kb-skip.txt exists (err=%v): unset-var keybinding executed", err)
+	}
+	entries, err = svc.ActionLogTail("", 10)
+	if err != nil {
+		t.Fatalf("ActionLogTail: %v", err)
+	}
+	foundSkip := false
+	for _, e := range entries {
+		if e.Outcome == hooks.OutcomeSkippedUnsetVar && e.Var == "pr_only" && e.Via == hooks.ViaKeybinding && e.Scope == "keybinding" {
+			foundSkip = true
+		}
+	}
+	if !foundSkip {
+		t.Errorf("log = %+v, want skipped_unset_var pr_only via/scope=keybinding record", entries)
+	}
+
+	// A6 drop rules apply to the merged row set: a-b and a_b collide
+	// on one env name, so both drop (all colliding keys) and a
+	// reference to either is unset on the PR row too.
+	res, err = svc.RunKeybinding(context.Background(), `printf %s {{vars.a-b}} > kb-collide.txt`, built.Context)
+	if err != nil {
+		t.Fatalf("RunKeybinding collision: %v", err)
+	}
+	if res.Outcome != hooks.OutcomeSkippedUnsetVar || res.Var != "a-b" {
+		t.Errorf("collision result = %+v, want skipped_unset_var a-b (colliding keys dropped all)", res)
+	}
+	if _, err := os.Stat(s.Dir + "/kb-collide.txt"); !os.IsNotExist(err) {
+		t.Errorf("kb-collide.txt exists (err=%v): collision-dropped var executed", err)
+	}
+}
+
+// A7 review probes promoted to shipped tests: RunKeybinding row-var
+// resolution edge cases — structural tracking errors refuse to run,
+// a missing tracking file resolves G-only, an untracked PR URL falls
+// back to the ectx-named feature (G+F, no P), and an archived
+// feature's PR resolves vars from its containing archived feature.
+func TestRunKeybindingResolutionEdgeCases(t *testing.T) {
+	const globalConfig = `config_version: 1
+vars:
+  greeting: G
+keybindings:
+  G: "echo hi"
+`
+	setup := func(t *testing.T, tracking string) (*Service, *store.Store) {
+		t.Helper()
+		svc, s, _ := newTestService(t, baseTime)
+		writeFile(t, s.ConfigPath(), globalConfig)
+		if tracking != "" {
+			writeFile(t, s.TrackingPath(), tracking)
+		}
+		return svc, s
+	}
+	kbCtx := func(prURL, feature string) engine.EventContext {
+		return engine.EventContext{Event: engine.EventName("keybinding"), PRURL: prURL, Feature: feature}
+	}
+
+	t.Run("StructuralTrackingErrorRefusesToRun", func(t *testing.T) {
+		// features is not a list: the tolerant decode's structural
+		// abort surfaces as RunKeybinding's Go error — the command
+		// never executes and writes no log record.
+		svc, s := setup(t, "tracking_version: 1\nfeatures: nope\n")
+		res, err := svc.RunKeybinding(context.Background(), `printf %s {{vars.greeting}} > kb.txt`, kbCtx(backend7002, "F"))
+		if err == nil {
+			t.Fatalf("structural tracking error: err = nil (result %+v), want Go error", res)
+		}
+		if _, serr := os.Stat(s.Dir + "/kb.txt"); !os.IsNotExist(serr) {
+			t.Errorf("kb.txt exists (err=%v): command executed despite structural tracking error", serr)
+		}
+		entries, lerr := svc.ActionLogTail("", 10)
+		if lerr != nil || len(entries) != 0 {
+			t.Errorf("log entries = %+v err=%v, want none written", entries, lerr)
+		}
+	})
+
+	t.Run("MissingTrackingFileResolvesGlobalOnly", func(t *testing.T) {
+		svc, s := setup(t, "") // no tracking.yaml at all
+		res, err := svc.RunKeybinding(context.Background(), `printf %s {{vars.greeting}} > kb.txt`, kbCtx(backend7002, "F"))
+		if err != nil {
+			t.Fatalf("missing tracking: %v, want clean G-only run", err)
+		}
+		if res.ExitCode != 0 || res.Outcome != "" {
+			t.Fatalf("missing tracking result = %+v, want clean run", res)
+		}
+		data, err := os.ReadFile(s.Dir + "/kb.txt")
+		if err != nil || string(data) != "G" {
+			t.Fatalf("kb.txt = %q err=%v, want G (global var renders with no tracking file)", data, err)
+		}
+		// No tracking ⇒ no feature vars exist: a feature-var
+		// reference is unset and skips (G-only, nothing phantom).
+		res, err = svc.RunKeybinding(context.Background(), `printf %s {{vars.feat_only}} > kb-skip.txt`, kbCtx(backend7002, "F"))
+		if err != nil {
+			t.Fatalf("missing tracking unset var: %v", err)
+		}
+		if res.Outcome != hooks.OutcomeSkippedUnsetVar || res.Var != "feat_only" {
+			t.Errorf("missing tracking unset result = %+v, want skipped_unset_var feat_only", res)
+		}
+	})
+
+	t.Run("UntrackedURLFallsBackToNamedFeature", func(t *testing.T) {
+		svc, s := setup(t, `tracking_version: 1
+features:
+  - name: F
+    archived: false
+    vars:
+      feat_only: FVAL
+    prs:
+      - url: https://github.com/delightiq/diq-backend/pull/7002
+        stack: 1
+        vars:
+          pr_only: PVAL
+`)
+		// PRURL is tracked nowhere, but ectx names feature F:
+		// resolution falls back to G+F of the named feature.
+		ectx := kbCtx("https://github.com/delightiq/diq-backend/pull/9999", "F")
+		res, err := svc.RunKeybinding(context.Background(), `printf %s {{vars.feat_only}} > kb.txt`, ectx)
+		if err != nil {
+			t.Fatalf("untracked URL fallback: %v", err)
+		}
+		if res.ExitCode != 0 || res.Outcome != "" {
+			t.Fatalf("untracked URL fallback result = %+v, want clean run with named feature's vars", res)
+		}
+		data, err := os.ReadFile(s.Dir + "/kb.txt")
+		if err != nil || string(data) != "FVAL" {
+			t.Errorf("kb.txt = %q err=%v, want FVAL (named feature's var)", data, err)
+		}
+		// No P attaches to an untracked URL: the tracked PR's var
+		// stays unset on this row.
+		res, err = svc.RunKeybinding(context.Background(), `printf %s {{vars.pr_only}} > kb-skip.txt`, ectx)
+		if err != nil {
+			t.Fatalf("untracked URL PR var: %v", err)
+		}
+		if res.Outcome != hooks.OutcomeSkippedUnsetVar || res.Var != "pr_only" {
+			t.Errorf("untracked URL PR-var result = %+v, want skipped_unset_var pr_only (no P)", res)
+		}
+	})
+
+	t.Run("ArchivedFeaturePRResolvesContainingFeature", func(t *testing.T) {
+		svc, s := setup(t, `tracking_version: 1
+features:
+  - name: Old
+    archived: true
+    vars:
+      feat_only: AVAL
+    prs:
+      - url: https://github.com/delightiq/diq-backend/pull/7002
+        stack: 1
+        vars:
+          pr_only: PVAL
+`)
+		// The PR is located by URL across all features, so its
+		// containing (archived) feature supplies F even when
+		// ectx.Feature is stale — archived suppresses poll
+		// fetching, not keybinding row resolution.
+		res, err := svc.RunKeybinding(context.Background(), `printf '%s|%s' {{vars.feat_only}} {{vars.pr_only}} > kb.txt`, kbCtx(backend7002, "WrongName"))
+		if err != nil {
+			t.Fatalf("archived feature PR: %v", err)
+		}
+		if res.ExitCode != 0 || res.Outcome != "" {
+			t.Fatalf("archived feature PR result = %+v, want clean run", res)
+		}
+		data, err := os.ReadFile(s.Dir + "/kb.txt")
+		if err != nil || string(data) != "AVAL|PVAL" {
+			t.Errorf("kb.txt = %q err=%v, want AVAL|PVAL (containing archived feature + PR vars)", data, err)
+		}
+	})
 }
 
 func TestDaemonStatusAndActionLogTailCore(t *testing.T) {

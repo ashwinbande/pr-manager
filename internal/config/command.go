@@ -26,6 +26,11 @@ var KnownEnvVars = []string{
 	"PR_MANAGER_FAILING_CHECKS", "PR_MANAGER_UNRESOLVED_COUNT", "PR_MANAGER_WAITING_HOURS",
 	"PR_MANAGER_STATUS", "PR_MANAGER_STACK_POSITION", "PR_MANAGER_BLOCKED_BY",
 	"PR_MANAGER_CONFIG_DIR",
+	// PR_MANAGER_SCOPE (SPEC-HOOKS-V2 section 7, D26) is env-only: there
+	// is deliberately no {{scope}} placeholder. The runner sets it per
+	// run ("global"/"feature"/"pr" for hook runs, "keybinding" for TUI
+	// keybindings), so commands may reference $PR_MANAGER_SCOPE.
+	"PR_MANAGER_SCOPE",
 }
 
 // KnownEvents are the daemon-detected PR events of SPEC section 7.2.

@@ -204,19 +204,11 @@ func (b *snapshotBuilder) resolve(ev engine.Event, feature store.TrackingFeature
 }
 
 // mergedVars merges var maps left-to-right, nearer (later) scopes
-// winning per key (D4). The result is a fresh map holding the
-// winning nodes verbatim; callers clone per run via cloneVars.
+// winning per key (D4). The merge itself lives in config.MergeVars
+// (shared with keybinding row resolution, A7); callers clone per run
+// via cloneVars.
 func mergedVars(scopes ...store.VarMap) store.VarMap {
-	var out store.VarMap
-	for _, scope := range scopes {
-		for key, node := range scope {
-			if out == nil {
-				out = store.VarMap{}
-			}
-			out[key] = node
-		}
-	}
-	return out
+	return config.MergeVars(scopes...)
 }
 
 // cloneVars deep-copies a var map (nodes included) so each snapshot

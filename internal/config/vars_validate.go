@@ -171,6 +171,24 @@ func ValidateVars(vars store.VarMap, basePath string) (errs []Issue, warns []Iss
 	return errs, warns
 }
 
+// MergeVars merges var maps left-to-right, nearer (later) scopes
+// winning per key (SPEC-HOOKS-V2 D4). The result is a fresh map
+// holding the winning nodes verbatim (shared with the poll snapshot
+// merge, ticket A7: keybinding rows resolve G+F(+P) through this one
+// merge, then DropInvalidVars).
+func MergeVars(scopes ...store.VarMap) store.VarMap {
+	var out store.VarMap
+	for _, scope := range scopes {
+		for key, node := range scope {
+			if out == nil {
+				out = store.VarMap{}
+			}
+			out[key] = node
+		}
+	}
+	return out
+}
+
 // DroppedVar is one var dropped by DropInvalidVars at poll time.
 type DroppedVar struct {
 	Key    string

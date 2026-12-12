@@ -277,6 +277,62 @@ func TestValidateAllCyclicVarsAnchor(t *testing.T) {
 	}
 }
 
+// D26/A7: keybinding commands are exempt from the known-var load
+// check — a vars reference defined nowhere (in neither config nor
+// tracking) is not a validate error (it skips at runtime instead),
+// and $PR_MANAGER_SCOPE is a known env var (env-only, no placeholder).
+func TestValidateKeybindingVarsExemptFromKnownVarCheck(t *testing.T) {
+	cfg := "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\n" +
+		"keybindings:\n  G: 'echo {{vars.nowhere}} \"$PR_MANAGER_VAR_NOWHERE\"'\n  H: 'echo \"$PR_MANAGER_SCOPE\"'\n"
+	for _, tracking := range []string{"", "tracking_version: 1\nfeatures: []\n"} {
+		cfgFile, trFile := loadPair(t, cfg, tracking)
+		r := ValidateAll(cfgFile, trFile, false)
+		if r.HasErrors() {
+			t.Fatalf("keybinding vars validate (tracking=%q) errors = %v, want exempt (D26)", tracking, r.Errors)
+		}
+		if strings.Contains(warningText(r)+issuesText(r.TrackingIssues), "nowhere") {
+			t.Fatalf("keybinding vars validate (tracking=%q) mentions nowhere in warnings: %q — want silent exemption", tracking, warningText(r)+issuesText(r.TrackingIssues))
+		}
+	}
+}
+
+// SPEC-HOOKS-V2 section 7 (A7 review probe): {{scope}} is NOT a
+// placeholder — scope is env-only (PR_MANAGER_SCOPE). The scanner
+// rejects {{scope}} as an unknown placeholder (bare or in a
+// keybinding), while $PR_MANAGER_SCOPE is accepted.
+func TestScopePlaceholderRejectedEnvAccepted(t *testing.T) {
+	for _, cmd := range []string{`echo {{scope}}`, `printf %s {{scope}}`} {
+		problems := ScanCommand(cmd)
+		found := false
+		for _, p := range problems {
+			if strings.Contains(p.Message, "unknown placeholder {{scope}}") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("ScanCommand(%q) = %v, want unknown-placeholder problem for {{scope}}", cmd, problems)
+		}
+	}
+	if problems := ScanCommand(`echo "$PR_MANAGER_SCOPE"`); len(problems) != 0 {
+		t.Errorf("ScanCommand($PR_MANAGER_SCOPE) = %v, want accepted (known env var)", problems)
+	}
+
+	// Validate bar: a keybinding using {{scope}} is an error naming
+	// the unknown placeholder; the same keybinding with the env
+	// form validates clean.
+	badCfg := "config_version: 1\nkeybindings:\n  G: 'echo {{scope}}'\n"
+	cfgFile, _ := loadPair(t, badCfg, "")
+	r := Validate(cfgFile, false)
+	if !r.HasErrors() || !strings.Contains(errorText(r), "unknown placeholder {{scope}}") {
+		t.Fatalf("keybinding {{scope}} validate errors = %q, want unknown-placeholder error", errorText(r))
+	}
+	goodCfg := "config_version: 1\nkeybindings:\n  G: 'echo \"$PR_MANAGER_SCOPE\"'\n"
+	cfgFile, _ = loadPair(t, goodCfg, "")
+	if r := Validate(cfgFile, false); r.HasErrors() {
+		t.Fatalf("keybinding $PR_MANAGER_SCOPE validate errors = %v, want clean", r.Errors)
+	}
+}
+
 func TestDropInvalidVarsRules(t *testing.T) {
 	mustMap := func(snippet string) store.VarMap {
 		t.Helper()

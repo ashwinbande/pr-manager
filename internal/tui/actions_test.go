@@ -886,6 +886,66 @@ func TestCustomKeybindingExecutesWithPRAndFeatureContext(t *testing.T) {
 	_ = finalModel(t, tm)
 }
 
+// A7/D26: on a PR row a keybinding sees the feature's vars (and
+// PR_MANAGER_SCOPE=keybinding); a keybinding referencing an unset
+// var executes nothing and shows exactly the transient
+// `unset var: <key>` status line (its only TUI trace — the skip
+// itself is in actions.log).
+func TestKeybindingRowVarsAndUnsetVarNotice(t *testing.T) {
+	const cfg = `config_version: 1
+poll_interval_seconds: 90
+repos:
+  - name: delightiq/diq-backend
+keybindings:
+  G: 'printf %s {{vars.repo_path}} > kb-unset.txt'
+  H: 'printf %s {{vars.feat_var}} > kb-feat.txt; printf %s "$PR_MANAGER_SCOPE" >> kb-feat.txt'
+`
+	const tracking = `tracking_version: 1
+features:
+  - name: Entity resolution
+    archived: false
+    vars:
+      feat_var: FVAL
+    prs:
+      - url: https://github.com/delightiq/diq-backend/pull/7002
+        stack: 1
+`
+	fake := &fakeGitHub{}
+	svc, st := newActionFixture(t, fake, cfg)
+	writeFixtureFile(t, st.TrackingPath(), tracking)
+	tm := startProgram(t, newTestModel(svc, st), 110, 32)
+	waitForText(t, tm, "#7002")
+	selectRows(tm, 2)
+	waitForText(t, tm, "› #7002")
+
+	// H on the PR row: feature var renders, scope env is keybinding.
+	sendKey(tm, "H")
+	waitForText(t, tm, "keybinding H ok")
+	featPath := st.Dir + "/kb-feat.txt"
+	waitForCond(t, "kb-feat.txt with feature var + scope", func() bool {
+		data, err := os.ReadFile(featPath)
+		return err == nil && string(data) == "FVALkeybinding"
+	})
+
+	// G references a var set nowhere on this row: no execution, and
+	// the status bar shows only `unset var: repo_path`.
+	sendKey(tm, "G")
+	waitForText(t, tm, "unset var: repo_path")
+	if _, err := os.Stat(st.Dir + "/kb-unset.txt"); !os.IsNotExist(err) {
+		t.Fatalf("kb-unset.txt exists (err=%v): unset-var keybinding executed", err)
+	}
+	logData, err := os.ReadFile(st.ActionsLogPath())
+	if err != nil {
+		t.Fatalf("actions.log: %v", err)
+	}
+	for _, want := range []string{`"outcome":"skipped_unset_var"`, `"var":"repo_path"`, `"scope":"keybinding"`, `"via":"keybinding"`} {
+		if !strings.Contains(string(logData), want) {
+			t.Fatalf("actions.log missing %s:\n%s", want, logData)
+		}
+	}
+	_ = finalModel(t, tm)
+}
+
 func TestInvalidKeybindingsAtStartupAndConfigFixReload(t *testing.T) {
 	// A reserved-key collision hand-edited into config: the TUI must
 	// show the problem and keep running (no crash, custom keys off),

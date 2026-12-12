@@ -164,6 +164,11 @@ const (
 	ScopeGlobal  HookScope = "global"
 	ScopeFeature HookScope = "feature"
 	ScopePR      HookScope = "pr"
+	// ScopeKeybinding is the scope recorded (and exported as
+	// PR_MANAGER_SCOPE) for owner TUI keybinding runs (SPEC-HOOKS-V2
+	// D26, ticket A7). It is not a ResolvedRun scope: keybindings
+	// resolve vars at execution time in core, not at poll time.
+	ScopeKeybinding HookScope = "keybinding"
 )
 
 // ResolvedRun is one hook command resolved at poll time into a poll

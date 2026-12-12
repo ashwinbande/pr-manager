@@ -389,6 +389,59 @@ func TestRunCommandVarsSeamDefaultsToConfigVars(t *testing.T) {
 	}
 }
 
+// PR_MANAGER_SCOPE (SPEC-HOOKS-V2 section 7, D26/A7): env-only mirror
+// of the run scope — snapshot runs export their scope, keybinding
+// runs export scope "keybinding" in env and log (via stays
+// keybinding). The public EnvFor forms have no run scope and set no
+// PR_MANAGER_SCOPE entry (a stale inherited one is stripped).
+func TestScopeEnvAndLogScope(t *testing.T) {
+	dir := t.TempDir()
+	ectx := testContext(dir)
+	r := testRunner(t, dir, store.Config{})
+
+	ev := snapshotEvent(ectx,
+		engine.ResolvedRun{
+			Scope: engine.ScopePR, Feature: "Entity resolution",
+			Command:        `printf %s "$PR_MANAGER_SCOPE" > scope.txt`,
+			TimeoutSeconds: 5, Context: ectx,
+		},
+	)
+	results := r.RunSnapshot(context.Background(), []engine.Event{ev})
+	if len(results) != 1 || len(results[0].Commands) != 1 || results[0].Commands[0].ExitCode != 0 {
+		t.Fatalf("snapshot run = %+v, want one clean command", results)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "scope.txt"))
+	if err != nil || string(got) != "pr" {
+		t.Fatalf("scope.txt = %q err=%v, want pr (snapshot run scope in env)", got, err)
+	}
+
+	res := r.RunCommand(context.Background(), `printf %s "$PR_MANAGER_SCOPE" > kbscope.txt`, ectx, ViaKeybinding)
+	if res.ExitCode != 0 || res.Scope != "keybinding" {
+		t.Fatalf("keybinding result = %+v, want clean run scope keybinding", res)
+	}
+	got, err = os.ReadFile(filepath.Join(dir, "kbscope.txt"))
+	if err != nil || string(got) != "keybinding" {
+		t.Fatalf("kbscope.txt = %q err=%v, want keybinding", got, err)
+	}
+
+	entries := readLogEntries(t, dir)
+	if len(entries) != 2 {
+		t.Fatalf("log = %+v, want snapshot + keybinding records", entries)
+	}
+	if entries[0].Scope != "pr" || entries[0].Via != ViaDaemon {
+		t.Errorf("snapshot entry = %+v, want scope pr via daemon", entries[0])
+	}
+	if entries[1].Scope != "keybinding" || entries[1].Via != ViaKeybinding {
+		t.Errorf("keybinding entry = %+v, want scope keybinding via keybinding", entries[1])
+	}
+
+	for _, kv := range EnvFor(ectx) {
+		if strings.HasPrefix(kv, "PR_MANAGER_SCOPE=") {
+			t.Errorf("EnvFor (no run scope) set %q, want no PR_MANAGER_SCOPE entry", kv)
+		}
+	}
+}
+
 // --- A5 review HIGH-1: cyclic / doubling var values ---------------------
 
 func cyclicVars(t *testing.T) store.VarMap {

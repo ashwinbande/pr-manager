@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"time"
 
@@ -18,7 +20,7 @@ import (
 // (L) and owner keybindings need, beyond the Task 11 write ops and the
 // Task 7 reads. Everything here is a thin reuse of existing machinery:
 // hooks.LoadConfig + config.NormalizedKeybindings for keybindings,
-// hooks.Runner.RunCommand (via=keybinding) for execution,
+// hooks.Runner.RunCommandWithVars (via/scope=keybinding) for execution,
 // hooks.ReadTail for the log, and daemon.ReadPIDFile + state/config
 // reads for daemon status. No launchd lifecycle action (install /
 // uninstall / restart) is exposed to the TUI in v1 — D is display +
@@ -49,12 +51,28 @@ func (s *Service) LoadKeybindings() (map[string]string, error) {
 // hook command (SPEC sections 8.2-8.3, 9.4): {{placeholder}} rendering
 // from ectx, PR_MANAGER_* environment, hook_defaults timeout,
 // `sh -c` in the config dir, and an actions.log record with
-// via=keybinding (hooks.ViaKeybinding). ectx.ConfigDir is filled from
-// the store when empty. A render failure executes nothing and writes
-// no log record (the hooks runner's fail-safe); the returned
-// CommandResult.Error carries it. Execution failures, non-zero exits
-// and timeouts are data in the result, not a Go error — the TUI
-// surfaces them as a transient line and never crashes.
+// via=keybinding (hooks.ViaKeybinding) and scope=keybinding
+// (PR_MANAGER_SCOPE=keybinding in the child env, D26).
+// ectx.ConfigDir is filled from the store when empty. A render
+// failure executes nothing and writes no log record (the hooks
+// runner's fail-safe) — except an unset referenced var, which skips
+// with a skipped_unset_var log record (D13); the returned
+// CommandResult carries Outcome/Var either way. Execution failures,
+// non-zero exits and timeouts are data in the result, not a Go error
+// — the TUI surfaces them as a transient line and never crashes.
+//
+// User vars resolve here from the selected row (D26, ticket A7):
+// ectx carries the row identity (PRURL+Feature on a PR row, Feature
+// alone on a feature/repo row — see the TUI's runKeybindingCmd).
+// A PR row resolves G+F+P, a feature/repo row G+F of that feature,
+// nearer scopes winning per key (config.MergeVars — the same merge
+// the poll snapshot uses), then the A6 runtime drop rule
+// (config.DropInvalidVars: bad charset, unrenderable/oversize,
+// env-colliding keys dropped all, over-total-cap vars dropped
+// largest-first) applies exactly as for snapshot runs. A referenced
+// var absent after that — including one dropped by the rules above —
+// skips the command via the runner's unset-var rule; the TUI turns
+// that outcome into its `unset var: <key>` transient line.
 func (s *Service) RunKeybinding(ctx context.Context, command string, ectx engine.EventContext) (hooks.CommandResult, error) {
 	if err := s.requireStore(); err != nil {
 		return hooks.CommandResult{}, err
@@ -63,6 +81,10 @@ func (s *Service) RunKeybinding(ctx context.Context, command string, ectx engine
 		ctx = context.Background()
 	}
 	cfg, err := hooks.LoadConfig(s.Store)
+	if err != nil {
+		return hooks.CommandResult{}, err
+	}
+	vars, err := s.keybindingRowVars(cfg.Vars, ectx)
 	if err != nil {
 		return hooks.CommandResult{}, err
 	}
@@ -75,7 +97,85 @@ func (s *Service) RunKeybinding(ctx context.Context, command string, ectx engine
 		Config: cfg,
 		Now:    func() time.Time { return s.now() },
 	}
-	return runner.RunCommand(ctx, command, ectx, hooks.ViaKeybinding), nil
+	return runner.RunCommandWithVars(ctx, command, ectx, hooks.ViaKeybinding, vars), nil
+}
+
+// keybindingRowVars resolves the selected row's effective vars for
+// RunKeybinding (D26): global vars merged with the row's feature
+// vars, plus the PR's vars when ectx names a PR (G+F+P), else G+F.
+// The PR is located by URL across all features (its containing
+// feature supplies F, so a stale ectx.Feature cannot attach the
+// wrong feature's vars); with no URL the feature named by
+// ectx.Feature supplies F. A missing tracking.yaml (or a row that is
+// not in it) resolves to G only — an unset referenced var then skips
+// in the runner. Tracking decodes tolerantly (the poll's decode):
+// a structurally broken file is this call's Go error (the TUI shows
+// it as a failed keybinding), while a bad vars/hooks/schedules unit
+// is simply absent from that entry. The merged set then goes
+// through config.DropInvalidVars, the same runtime drop rule the
+// poll snapshot applies; drops here are silent (there is no poll
+// SkippedUnit channel on this path — a referenced dropped var still
+// skips+logs as unset in the runner).
+func (s *Service) keybindingRowVars(global store.VarMap, ectx engine.EventContext) (store.VarMap, error) {
+	tr, err := s.loadTrackingTolerant()
+	if err != nil {
+		return nil, err
+	}
+	var featureVars, prVars store.VarMap
+	foundPR := false
+	if ectx.PRURL != "" {
+		for _, f := range tr.Features {
+			for _, pr := range f.PRs {
+				if pr.URL == ectx.PRURL {
+					featureVars, prVars, foundPR = f.Vars, pr.Vars, true
+					break
+				}
+			}
+			if foundPR {
+				break
+			}
+		}
+		// An untracked PR URL: fall back to the ectx-named feature
+		// (G+F, no P) rather than attaching nothing — the PR row
+		// context the TUI builds names its feature.
+		if !foundPR {
+			for _, f := range tr.Features {
+				if f.Name == ectx.Feature {
+					featureVars = f.Vars
+					break
+				}
+			}
+		}
+	} else if ectx.Feature != "" {
+		for _, f := range tr.Features {
+			if f.Name == ectx.Feature {
+				featureVars = f.Vars
+				break
+			}
+		}
+	}
+	kept, _ := config.DropInvalidVars(config.MergeVars(global, featureVars, prVars))
+	return kept, nil
+}
+
+// loadTrackingTolerant reads tracking.yaml through the poll's
+// tolerant decode (store.DecodeTrackingTolerant): a missing file is
+// an empty tracking; per-entry vars/hooks/schedules units with the
+// wrong shape are dropped by that decode and simply absent here.
+// Structural errors are returned (the caller surfaces them).
+func (s *Service) loadTrackingTolerant() (store.Tracking, error) {
+	f, err := s.Store.LoadTracking()
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return store.Tracking{TrackingVersion: 1}, nil
+		}
+		return store.Tracking{}, err
+	}
+	tr, _, err := store.DecodeTrackingTolerant(f)
+	if err != nil {
+		return store.Tracking{}, err
+	}
+	return tr, nil
 }
 
 // ActionLogTail returns the last n actions.log entries for prURL (all
