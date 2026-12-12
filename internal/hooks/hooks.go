@@ -23,10 +23,13 @@
 // command. There is no confirmation for event hooks by design.
 //
 // Daemon contract (Task 10): after PollOnce returns its events, call
-// Runner.RunEvents once per poll. PollOnce has already persisted every
-// dedup key and (for reminders) last_reminded_at in its single
-// state.yaml write, so events are at-most-once: RunEvents never asks
-// the poll to roll anything back, and a failed hook is only logged.
+// Runner.RunSnapshot once per poll. PollOnce has already persisted
+// every dedup key and (for reminders) last_reminded_at in its single
+// state.yaml write, so events are at-most-once: RunSnapshot never
+// asks the poll to roll anything back, and a failed hook is only
+// logged. Each event carries its poll-time snapshot (Event.Runs;
+// SPEC-HOOKS-V2 section 4), which RunSnapshot executes verbatim —
+// no config reload happens between PollOnce and execution.
 //
 // No-hooks behaviour (SPEC section 8.1): an event with no configured
 // commands still appends one actions.log record whose
@@ -72,8 +75,10 @@ const (
 const NoHooksRenderedCommand = "event-detected (no hooks configured)"
 
 // DefaultTimeoutSeconds is the per-command timeout when neither the
-// hook nor hook_defaults sets one (SPEC section 8.3).
-const DefaultTimeoutSeconds = 30
+// hook nor hook_defaults sets one (SPEC section 8.3). It aliases
+// store.DefaultHookTimeoutSeconds, the single definition shared
+// with poll-time snapshot resolution.
+const DefaultTimeoutSeconds = store.DefaultHookTimeoutSeconds
 
 // TailBytesCap caps each of stdout_tail/stderr_tail in results and in
 // actions.log (SPEC section 8.5: 4 KiB each).
@@ -225,14 +230,11 @@ func EnvFor(ctx engine.EventContext) []string {
 
 // EffectiveTimeoutSeconds resolves one hook's timeout: the hook's own
 // timeout_seconds, else hook_defaults.timeout_seconds, else 30s.
+// Thin wrapper over store.EffectiveTimeoutSeconds (the single
+// implementation, shared with poll-time snapshot resolution); kept
+// for existing callers.
 func EffectiveTimeoutSeconds(hook store.HookConfig, cfg store.Config) int {
-	if hook.TimeoutSeconds != nil && *hook.TimeoutSeconds > 0 {
-		return *hook.TimeoutSeconds
-	}
-	if cfg.HookDefaults.TimeoutSeconds > 0 {
-		return cfg.HookDefaults.TimeoutSeconds
-	}
-	return DefaultTimeoutSeconds
+	return store.EffectiveTimeoutSeconds(hook, cfg)
 }
 
 // OrderedEvents lists the events present in cfg.Hooks in a
@@ -266,6 +268,15 @@ func OrderedEvents(cfg store.Config) []string {
 // failure (a command that ran and merely exited non-zero or timed out
 // has no Error — that is data, recorded in ExitCode/TimedOut).
 type CommandResult struct {
+	// Scope is the resolved run's scope ("global", "feature", "pr")
+	// for snapshot runs, "global" for legacy config-resolved event
+	// hooks, and "" for keybindings (whose scope lands in A7).
+	Scope string `json:"scope,omitempty"`
+	// Feature is the run's feature name (SPEC-HOOKS-V2 section 4
+	// run record); Schedule stays "" until stage (d) schedule runs
+	// land in the same snapshot shape.
+	Feature         string `json:"feature,omitempty"`
+	Schedule        string `json:"schedule,omitempty"`
 	Command         string `json:"command"`
 	RenderedCommand string `json:"rendered_command"`
 	ExitCode        int    `json:"exit_code"`
@@ -289,10 +300,14 @@ type EventResult struct {
 	Error string `json:"error,omitempty"`
 }
 
-// Runner executes hook commands for detected events. Config is the
-// config snapshot to apply: construct (or reload Config) per poll so
-// owner config edits take effect on the next poll; RunEvents reads
-// the Config field as it stands at call time. Store, when set,
+// Runner executes hook commands for detected events. Config applies
+// only to legacy events without a poll snapshot (RunEvent /
+// RunEvents, e.g. `hooks test`, and RunCommand keybindings), read
+// as it stands at call time for those; RunSnapshot (the daemon
+// path) never consults Config — snapshot events execute their
+// Event.Runs exactly as PollOnce resolved them, and a nil-Runs
+// event records an error instead (SPEC-HOOKS-V2 section 4), so the
+// daemon does not reload config to run hooks. Store, when set,
 // supplies the config dir fallback and the actions.log lock settings;
 // Dir overrides Store.Dir. Now supplies log timestamps (nil =
 // time.Now); durations are always measured with the monotonic clock.
@@ -348,23 +363,75 @@ func (r *Runner) logWriter() *LogWriter {
 // LogPath returns the actions.log path this runner appends to.
 func (r *Runner) LogPath() string { return r.logWriter().Path }
 
-// RunEvents runs the configured hooks for every event, in the order
-// given, and returns one result per event in the same order. It is
-// the daemon-facing entry point Task 10 calls after PollOnce (whose
-// state.yaml write has already spent the dedup keys — see the package
-// doc). It never fails wholesale: per-command failures and log append
-// failures are recorded in the results, and a cancelled ctx stops
+// RunSnapshot runs the poll-time snapshot carried on each event
+// (engine.Event.Runs, resolved by PollOnce; SPEC-HOOKS-V2 section 4)
+// exactly as resolved — scope, raw command template, resolved
+// timeout seconds, merged vars, and per-run context — without
+// consulting r.Config at all, so the daemon needs no config reload
+// between PollOnce and execution. It is the daemon's entry point
+// after PollOnce (whose state.yaml write has already spent the
+// dedup keys — see the package doc) and it is strict: an event
+// with a nil Runs (no snapshot — a PollOnce contract violation, or
+// a hand-built event that belongs on the legacy path) executes
+// nothing, reads no Config, and returns an EventResult with Error
+// set (no actions.log record: nothing ran). An event whose snapshot
+// list is empty (non-nil) synthesises the no-hooks record (scope
+// "none"). Each command is independent: a failure, timeout, or
+// render failure never stops the next run, whatever its scope.
+// Fixed placeholders render from the run's snapshot context as
+// before; {{vars.*}} rendering and the unset-var skip are A5 and
+// read the run's Vars then (today a {{vars.*}} template simply
+// fails safe at render, executing nothing). A cancelled ctx stops
 // launching new commands (the in-flight command is killed and its
 // result records the cancellation).
+func (r *Runner) RunSnapshot(ctx context.Context, events []engine.Event) []EventResult {
+	return r.runEvents(ctx, events, true)
+}
+
+// RunEvents runs the hooks for every event, in the order given,
+// and returns one result per event in the same order. Snapshot
+// events (non-nil Event.Runs) execute their poll snapshot exactly
+// as RunSnapshot does; events without one (nil Runs) resolve from
+// r.Config as before — this legacy fallback is ONLY here (and in
+// RunEvent, used by `hooks test` / keybindings), never on the
+// daemon's RunSnapshot path, so a stale Config can never fire.
+// The daemon calls RunSnapshot.
 func (r *Runner) RunEvents(ctx context.Context, events []engine.Event) []EventResult {
+	return r.runEvents(ctx, events, false)
+}
+
+func (r *Runner) runEvents(ctx context.Context, events []engine.Event, strict bool) []EventResult {
 	out := make([]EventResult, 0, len(events))
 	for _, ev := range events {
-		out = append(out, r.RunEvent(ctx, ev, ViaDaemon))
+		switch {
+		case ev.Runs != nil:
+			out = append(out, r.runSnapshotEvent(ctx, ev, ViaDaemon))
+		case strict:
+			out = append(out, missingSnapshotResult(ev))
+		default:
+			out = append(out, r.RunEvent(ctx, ev, ViaDaemon))
+		}
 		if ctx != nil && ctx.Err() != nil {
 			break
 		}
 	}
 	return out
+}
+
+// missingSnapshotResult is RunSnapshot's strict-path result for an
+// event with no poll snapshot: recorded as an error, nothing
+// executed, no Config read, no actions.log record.
+func missingSnapshotResult(ev engine.Event) EventResult {
+	ectx := ev.Context
+	if ev.Name != "" {
+		ectx.Event = ev.Name
+	}
+	return EventResult{
+		Event:    string(ectx.Event),
+		PRURL:    ectx.PRURL,
+		Commands: []CommandResult{},
+		Error:    "no poll snapshot on event (Runs is nil): refusing to resolve hooks from config",
+	}
 }
 
 // RunEvent runs the configured commands for one event with the given
@@ -396,7 +463,7 @@ func (r *Runner) RunEvent(ctx context.Context, ev engine.Event, via string) Even
 		entry := LogEntry{
 			Ts: r.now(), Event: eventName, PRURL: ectx.PRURL,
 			RenderedCommand: NoHooksRenderedCommand, ExitCode: ExitCodeNotRun,
-			Via: via,
+			Via: via, Scope: "none", Feature: ectx.Feature,
 		}
 		if err := r.logWriter().Append(entry); err != nil {
 			result.Error = fmt.Sprintf("log append: %v", err)
@@ -405,12 +472,75 @@ func (r *Runner) RunEvent(ctx context.Context, ev engine.Event, via string) Even
 	}
 
 	for _, hook := range hooks {
-		result.Commands = append(result.Commands, r.runOne(ctx, ectx, hook, via))
+		result.Commands = append(result.Commands, r.runOne(ctx, ectx, hook, via, string(engine.ScopeGlobal)))
 		if ctx.Err() != nil {
 			break
 		}
 	}
 	return result
+}
+
+// runSnapshotEvent executes one event's poll-time snapshot runs in
+// order. The result's PRURL is the event's own context (a
+// mode: feature run's empty PR identity shows only in that run's
+// rendering). An empty run list synthesises the no-hooks record
+// exactly like the legacy path.
+func (r *Runner) runSnapshotEvent(ctx context.Context, ev engine.Event, via string) EventResult {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if via == "" {
+		via = ViaDaemon
+	}
+	ectx := ev.Context
+	if ev.Name != "" {
+		ectx.Event = ev.Name
+	}
+	if ectx.ConfigDir == "" {
+		ectx.ConfigDir = r.dir()
+	}
+	eventName := string(ectx.Event)
+	result := EventResult{Event: eventName, PRURL: ectx.PRURL, Commands: []CommandResult{}}
+	if len(ev.Runs) == 0 {
+		result.NoHooks = true
+		entry := LogEntry{
+			Ts: r.now(), Event: eventName, PRURL: ectx.PRURL,
+			RenderedCommand: NoHooksRenderedCommand, ExitCode: ExitCodeNotRun,
+			Via: via, Scope: "none", Feature: ectx.Feature,
+		}
+		if err := r.logWriter().Append(entry); err != nil {
+			result.Error = fmt.Sprintf("log append: %v", err)
+		}
+		return result
+	}
+	for _, run := range ev.Runs {
+		result.Commands = append(result.Commands, r.runResolved(ctx, ev.Name, run, via))
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return result
+}
+
+// runResolved executes one snapshot run: fixed placeholders render
+// from the run's own context (a mode: feature run carries its pure
+// feature context), the timeout is the snapshot's resolved seconds
+// (never r.Config), and the record carries the run's scope/feature.
+// The run's Vars travel with it for A5; A4 does not render
+// {{vars.*}} or PR_MANAGER_VAR_* from them yet.
+func (r *Runner) runResolved(parent context.Context, eventName engine.EventName, run engine.ResolvedRun, via string) CommandResult {
+	ectx := run.Context
+	if ectx.Event == "" {
+		ectx.Event = eventName
+	}
+	if ectx.ConfigDir == "" {
+		ectx.ConfigDir = r.dir()
+	}
+	timeoutSeconds := run.TimeoutSeconds
+	if timeoutSeconds <= 0 {
+		timeoutSeconds = DefaultTimeoutSeconds
+	}
+	return r.runCmd(parent, ectx, run.Command, timeoutSeconds, via, string(run.Scope), run.Feature, run.Schedule)
 }
 
 // RunCommand executes one arbitrary owner command (a TUI keybinding,
@@ -428,16 +558,27 @@ func (r *Runner) RunCommand(ctx context.Context, command string, ectx engine.Eve
 	if ectx.ConfigDir == "" {
 		ectx.ConfigDir = r.dir()
 	}
-	return r.runOne(ctx, ectx, store.HookConfig{Command: command}, via)
+	return r.runOne(ctx, ectx, store.HookConfig{Command: command}, via, "")
 }
 
-// runOne renders and executes a single hook command, appends its
-// actions.log record (except render failures, which execute nothing
-// and therefore have no execution to audit), and returns its result.
-func (r *Runner) runOne(parent context.Context, ectx engine.EventContext, hook store.HookConfig, via string) CommandResult {
-	result := CommandResult{Command: hook.Command, ExitCode: ExitCodeNotRun}
+// runOne renders and executes a single legacy (Config-resolved)
+// hook command. scope is the record's scope value ("global" for
+// event hooks, "" for keybindings).
+func (r *Runner) runOne(parent context.Context, ectx engine.EventContext, hook store.HookConfig, via, scope string) CommandResult {
+	return r.runCmd(parent, ectx, hook.Command, EffectiveTimeoutSeconds(hook, r.Config), via, scope, ectx.Feature, "")
+}
 
-	rendered, err := Render(hook.Command, ectx)
+// runCmd renders and executes a single command with an already
+// resolved timeout, appends its actions.log record (except render
+// failures, which execute nothing and therefore have no execution
+// to audit), and returns its result.
+func (r *Runner) runCmd(parent context.Context, ectx engine.EventContext, command string, timeoutSeconds int, via, scope, feature, schedule string) CommandResult {
+	result := CommandResult{
+		Scope: scope, Feature: feature, Schedule: schedule,
+		Command: command, ExitCode: ExitCodeNotRun,
+	}
+
+	rendered, err := Render(command, ectx)
 	if err != nil {
 		// Fail safe: error, no execution, no log record (SPEC
 		// section 8.5 logs one object per command *execution*).
@@ -446,7 +587,7 @@ func (r *Runner) runOne(parent context.Context, ectx engine.EventContext, hook s
 	}
 	result.RenderedCommand = rendered
 
-	timeout := time.Duration(EffectiveTimeoutSeconds(hook, r.Config)) * time.Second
+	timeout := time.Duration(timeoutSeconds) * time.Second
 	exitCode, timedOut, durationMs, stdoutTail, stderrTail, execErr := r.execute(parent, rendered, ectx, timeout)
 	result.ExitCode = exitCode
 	result.TimedOut = timedOut
@@ -461,7 +602,7 @@ func (r *Runner) runOne(parent context.Context, ectx engine.EventContext, hook s
 		Ts: r.now(), Event: string(ectx.Event), PRURL: ectx.PRURL,
 		RenderedCommand: rendered, ExitCode: exitCode, TimedOut: timedOut,
 		DurationMs: durationMs, StdoutTail: stdoutTail, StderrTail: stderrTail,
-		Via: via,
+		Via: via, Scope: scope, Feature: feature, Schedule: schedule,
 	}
 	if err := r.logWriter().Append(entry); err != nil {
 		// A log-write failure must not crash the runner (or lose

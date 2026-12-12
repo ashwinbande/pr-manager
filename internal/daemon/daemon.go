@@ -11,9 +11,13 @@
 //     NextPollDelaySeconds, doubling per consecutive failure, cap 900s).
 //   - Events returned by PollOnce are already spent: their dedup keys
 //     (and last_reminded_at) were persisted in PollOnce's single atomic
-//     state.yaml write. The loop reloads config, points a hooks.Runner
-//     at it, and runs the hooks. Hook results never affect scheduling
-//     or state and are never rolled back.
+//     state.yaml write, and each event carries its poll-time hook
+//     snapshot (SPEC-HOOKS-V2 section 4: resolved runs + merged vars).
+//     The loop executes exactly that snapshot via
+//     hooks.Runner.RunSnapshot without reloading config for hooks;
+//     config is reloaded only to compute the next poll delay. Hook
+//     results never affect scheduling or state and are never rolled
+//     back.
 //   - Shutdown is context cancellation (the CLI wires SIGTERM/SIGINT
 //     to it). If shutdown is requested during a poll, the poll runs to
 //     completion on a background context so its atomic state write
@@ -71,8 +75,10 @@ type Loop struct {
 	Poller *poll.Poller
 	// Client is the poll fetcher when Poller is nil (nil = real gh client).
 	Client poll.Fetcher
-	// Runner, when set, is reused across polls with its Config field
-	// refreshed per poll; nil constructs a fresh Runner per poll.
+	// Runner, when set, is reused across polls for snapshot
+	// execution (its Config is not refreshed per poll — snapshot
+	// runs carry their own command/timeout); nil constructs a fresh
+	// Runner per poll.
 	Runner *hooks.Runner
 	// Now supplies timestamps; nil means time.Now.
 	Now func() time.Time
@@ -375,38 +381,33 @@ func (l *Loop) runCycle(ctx context.Context) time.Duration {
 		return delay
 	}
 
-	cfg := store.Config{}
-	cfgLoaded := false
 	if len(result.Events) > 0 {
 		if ctx.Err() != nil {
 			l.logf("shutdown requested: skipping hooks for %d event(s) (dedup already persisted by the poll)", len(result.Events))
 		} else {
-			loaded, cfgErr := LoadConfigLenient(l.Store)
-			if cfgErr != nil {
-				l.logf("reload config for hooks failed (skipping %d event(s)): %v", len(result.Events), cfgErr)
-			} else {
-				cfg = loaded
-				cfgLoaded = true
-				results := l.runnerFor(cfg).RunEvents(ctx, result.Events)
-				for _, er := range results {
-					if er.Error != "" {
-						l.logf("hook event %s: %s", er.Event, er.Error)
-					}
-					for _, cr := range er.Commands {
-						if cr.Error != "" {
-							l.logf("hook %s command %q: %s", er.Event, cr.Command, cr.Error)
-						}
+			// Execute the poll-time snapshot exactly as PollOnce
+			// resolved it (SPEC-HOOKS-V2 section 4): no config
+			// reload for hooks, so a mid-poll edit cannot change
+			// what fires for already-spent events.
+			results := l.runner().RunSnapshot(ctx, result.Events)
+			for _, er := range results {
+				if er.Error != "" {
+					l.logf("hook event %s: %s", er.Event, er.Error)
+				}
+				for _, cr := range er.Commands {
+					if cr.Error != "" {
+						l.logf("hook %s command %q: %s", er.Event, cr.Command, cr.Error)
 					}
 				}
 			}
 		}
 	}
-	if !cfgLoaded {
-		// Delay needs the interval even when no hooks ran (or hooks
-		// were skipped / failed to reload above).
-		if loaded, cfgErr := LoadConfigLenient(l.Store); cfgErr == nil {
-			cfg = loaded
-		}
+	// Delay computation may reload config for the interval
+	// (SPEC-HOOKS-V2 section 4c) — this reload feeds NextDelay only,
+	// never hook execution.
+	cfg := store.Config{}
+	if loaded, cfgErr := LoadConfigLenient(l.Store); cfgErr == nil {
+		cfg = loaded
 	}
 	delay := l.applyDelay(result, cfg, NextDelay(result, cfg))
 	if len(result.Failures) == 0 {
@@ -418,9 +419,14 @@ func (l *Loop) runCycle(ctx context.Context) time.Duration {
 	return delay
 }
 
-func (l *Loop) runnerFor(cfg store.Config) *hooks.Runner {
+// runner returns the hooks runner for snapshot execution. Its
+// Config is deliberately untouched: snapshot runs carry their own
+// command/timeout/vars (SPEC-HOOKS-V2 section 4), so no per-poll
+// config reload feeds hook execution. (RunSnapshot is strict — a
+// nil-Runs event, which PollOnce never produces, records an error
+// rather than falling back to a reused Runner's Config.)
+func (l *Loop) runner() *hooks.Runner {
 	if l.Runner != nil {
-		l.Runner.Config = cfg
 		if l.Runner.Store == nil {
 			l.Runner.Store = l.Store
 		}
@@ -432,7 +438,7 @@ func (l *Loop) runnerFor(cfg store.Config) *hooks.Runner {
 		}
 		return l.Runner
 	}
-	return &hooks.Runner{Store: l.Store, Dir: l.Store.Dir, Config: cfg, Now: l.Now}
+	return &hooks.Runner{Store: l.Store, Dir: l.Store.Dir, Now: l.Now}
 }
 
 // wait blocks until the delay elapses, a wake arrives, or ctx is

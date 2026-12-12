@@ -154,12 +154,56 @@ type EventContext struct {
 	ChangesRequestedReviewers []string `json:"changes_requested_reviewers,omitempty"`
 }
 
+// HookScope is the scope a resolved hook run came from
+// (SPEC-HOOKS-V2 section 3). The zero value is never a resolved run's
+// scope; hooks.Runner records "global" for legacy config-resolved runs
+// and "none" for the synthesised no-hooks record.
+type HookScope string
+
+const (
+	ScopeGlobal  HookScope = "global"
+	ScopeFeature HookScope = "feature"
+	ScopePR      HookScope = "pr"
+)
+
+// ResolvedRun is one hook command resolved at poll time into a poll
+// snapshot (SPEC-HOOKS-V2 section 4): the immutable (scope, command,
+// timeout) triple plus the merged vars and the rendering context for
+// that run. PollOnce builds these from the config/tracking decode of
+// the same poll that detected the event; the runner executes exactly
+// this list and never re-reads files for it. Vars are resolved per
+// context kind, not per scope (D4): a PR-context run carries G+F+P
+// (nearer wins), a feature-context run G+F. Command is the raw
+// template — fixed-placeholder rendering happens in the runner at
+// execution time from Context; {{vars.*}} rendering and the
+// unset-var skip are the runner's A5 step and read Vars then.
+// Schedule is "" until stage (d): schedule runs will carry their
+// schedule name here and ride in the same snapshot list shape.
+type ResolvedRun struct {
+	Scope          HookScope    `json:"scope"`
+	Feature        string       `json:"feature,omitempty"`
+	Command        string       `json:"command"`
+	TimeoutSeconds int          `json:"timeout_seconds"`
+	Vars           store.VarMap `json:"-"`
+	Context        EventContext `json:"context"`
+	Schedule       string       `json:"schedule,omitempty"`
+}
+
 // Event is one detected event with its dedup key ("" for
 // reminder_due, which is throttled by last_reminded_at instead).
+//
+// Runs is the poll-time snapshot of resolved hook runs for this
+// event, in run order (global, feature, PR; SPEC-HOOKS-V2 section 4).
+// PollOnce always sets it non-nil (possibly empty) on every event it
+// returns; a nil Runs marks a legacy event with no snapshot (built
+// by hand for `hooks test` or keybindings), which the runner resolves
+// from its Config exactly as before. The runner synthesises the
+// no-hooks record when a snapshot event's Runs is empty.
 type Event struct {
-	Name     EventName    `json:"event"`
-	DedupKey string       `json:"dedup_key,omitempty"`
-	Context  EventContext `json:"context"`
+	Name     EventName     `json:"event"`
+	DedupKey string        `json:"dedup_key,omitempty"`
+	Context  EventContext  `json:"context"`
+	Runs     []ResolvedRun `json:"-"`
 }
 
 // DetectInput is everything detection needs for one PR. Previous is

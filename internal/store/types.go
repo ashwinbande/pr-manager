@@ -57,6 +57,25 @@ type HookDefaultsConfig struct {
 	TimeoutSeconds int `yaml:"timeout_seconds,omitempty"`
 }
 
+// DefaultHookTimeoutSeconds is the per-command timeout when neither
+// a hook nor hook_defaults sets one (SPEC section 8.3).
+const DefaultHookTimeoutSeconds = 30
+
+// EffectiveTimeoutSeconds resolves one hook's timeout: the hook's
+// own timeout_seconds, else hook_defaults.timeout_seconds, else
+// DefaultHookTimeoutSeconds. It lives in store (a leaf package both
+// poll and hooks import) so poll-time snapshot resolution and the
+// runner share exactly one implementation.
+func EffectiveTimeoutSeconds(hook HookConfig, cfg Config) int {
+	if hook.TimeoutSeconds != nil && *hook.TimeoutSeconds > 0 {
+		return *hook.TimeoutSeconds
+	}
+	if cfg.HookDefaults.TimeoutSeconds > 0 {
+		return cfg.HookDefaults.TimeoutSeconds
+	}
+	return DefaultHookTimeoutSeconds
+}
+
 // HookConfig is one configured hook command (SPEC section 8.1).
 // Mode is the per-entry feature-hook mode (SPEC-HOOKS-V2 section 3):
 // ""/"per_pr" runs per PR, "feature" runs once per feature. It is

@@ -93,10 +93,14 @@ type Result struct {
 	// tracking order (SPEC 7.2 table order within each PR;
 	// stack_unblocked/ready_to_merge are evaluated against the
 	// fully recomputed post-fetch snapshots). Non-nil, possibly
-	// empty. Hooks are NOT run by PollOnce: the daemon (Task 10)
-	// runs them for these events after this poll's single
-	// state.yaml write has persisted their dedup keys (and, for
-	// reminder_due, last_reminded_at = now).
+	// empty. Each event carries its poll-time hook snapshot
+	// (Event.Runs: resolved scope/command/timeout + merged vars,
+	// resolved from this poll's config/tracking decode before any
+	// fetch; SPEC-HOOKS-V2 section 4). Hooks are NOT run by
+	// PollOnce: the daemon runs exactly the snapshot for these
+	// events after this poll's single state.yaml write has
+	// persisted their dedup keys (and, for reminder_due,
+	// last_reminded_at = now), without reloading config.
 	Events []engine.Event
 	// GeneratedAt is state.yaml's generated_at after this poll: now on
 	// full success, the last successful poll's time otherwise (zero if
@@ -349,7 +353,12 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 	// fully recomputed snapshots. Per PR in tracking order, table
 	// order within the PR. Lifecycle updates are written back into
 	// `next` entries here and persisted by the single SaveState
-	// below, atomically with the snapshots.
+	// below, atomically with the snapshots. Every returned event
+	// also gets its poll-time hook snapshot (SPEC-HOOKS-V2 section
+	// 4, snapshot.go) resolved from this same decode, in tracking
+	// order — that ordering is what makes mode: feature's
+	// first-matching-PR trigger deterministic.
+	snapshot := newSnapshotBuilder(cfg)
 	for _, feature := range tracking.Features {
 		for _, tracked := range feature.PRs {
 			info, fetched := fetchedThisPoll[tracked.URL]
@@ -394,7 +403,9 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 			entry.CRReviewers = detected.CRReviewers
 			entry.StackBlockedBy = detected.StackBlockedBy
 			next.PRs[tracked.URL] = entry
-			result.Events = append(result.Events, detected.Events...)
+			for _, ev := range detected.Events {
+				result.Events = append(result.Events, snapshot.resolve(ev, feature, tracked))
+			}
 		}
 	}
 

@@ -42,6 +42,19 @@ type LogEntry struct {
 	StdoutTail      string    `json:"stdout_tail"`
 	StderrTail      string    `json:"stderr_tail"`
 	Via             string    `json:"via"`
+	// Scope/Feature/Schedule are the SPEC-HOOKS-V2 section 4 run
+	// record additions: the resolved run's scope ("global",
+	// "feature", "pr"), its feature, and its schedule name
+	// (stage (d); always "" in A4). The synthesised no-hooks
+	// record carries scope "none". No normalization happens here:
+	// a missing scope in pre-A4 lines stays "" on read for now —
+	// treating "" as "global" is deferred to the A9 `hooks log
+	// --scope` filter, because keybinding records also carry
+	// scope "" and would be mislabelled "global" by a blanket
+	// normalization now.
+	Scope    string `json:"scope,omitempty"`
+	Feature  string `json:"feature,omitempty"`
+	Schedule string `json:"schedule,omitempty"`
 }
 
 // LogWriter appends LogEntries to one actions.log file under its
