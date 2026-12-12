@@ -767,8 +767,37 @@ type HookTestRun struct {
 type HookTestSkipped struct {
 	Scope   string `json:"scope"`
 	Event   string `json:"event"`
-	Command string `json:"command"`
-	Reason  string `json:"reason"`
+	Command string `json:"command,omitempty"`
+	// Kind/NotifyTitle/NotifyBody carry the notify payload of a
+	// skipped notify hook (SPEC-ACTIONS section 4) so it never
+	// shows an empty command; omitted for command hooks.
+	Kind        string `json:"kind,omitempty"`
+	NotifyTitle string `json:"notify_title,omitempty"`
+	NotifyBody  string `json:"notify_body,omitempty"`
+	Reason      string `json:"reason"`
+}
+
+// hookTestTimeout resolves one test run's timeout with the notify
+// pin (SPEC-ACTIONS section 4): notify items always stamp 0.
+func hookTestTimeout(hook store.HookConfig, cfg store.Config) int {
+	if hook.Notify != nil {
+		return 0
+	}
+	return store.EffectiveTimeoutSeconds(hook, cfg)
+}
+
+// hookTestSkipped builds the skipped record for one dropped hook:
+// notify hooks carry kind + raw templates, command hooks the command.
+func hookTestSkipped(scope, event string, hook store.HookConfig, reason string) HookTestSkipped {
+	sk := HookTestSkipped{Scope: scope, Event: event, Reason: reason}
+	if hook.Notify != nil {
+		sk.Kind = "notify"
+		sk.NotifyTitle = hook.Notify.Title
+		sk.NotifyBody = hook.Notify.Body
+	} else {
+		sk.Command = hook.Command
+	}
+	return sk
 }
 
 type HookTestRuns struct {
@@ -906,32 +935,32 @@ func (s *Service) HookTestRunsForPR(ref PRRef, eventName, scope string) (HookTes
 	if want("global") {
 		for _, hook := range cfg.Hooks[eventName] {
 			if hook.Mode != "" {
-				out.Skipped = append(out.Skipped, HookTestSkipped{Scope: "global", Event: eventName, Command: hook.Command, Reason: fmt.Sprintf("global hook with mode %q: mode is only valid on feature hooks; hook skipped", hook.Mode)})
+				out.Skipped = append(out.Skipped, hookTestSkipped("global", eventName, hook, fmt.Sprintf("global hook with mode %q: mode is only valid on feature hooks; hook skipped", hook.Mode)))
 				continue
 			}
-			out.Runs = append(out.Runs, HookTestRun{Scope: "global", Feature: featureName, Hook: hook, TimeoutSeconds: store.EffectiveTimeoutSeconds(hook, cfg), Context: prCtx, Vars: varsPR})
+			out.Runs = append(out.Runs, HookTestRun{Scope: "global", Feature: featureName, Hook: hook, TimeoutSeconds: hookTestTimeout(hook, cfg), Context: prCtx, Vars: varsPR})
 		}
 	}
 	if want("feature") {
 		for ordinal, hook := range f.Hooks[eventName] {
 			if hook.Mode != "" && hook.Mode != "per_pr" && hook.Mode != "feature" {
-				out.Skipped = append(out.Skipped, HookTestSkipped{Scope: "feature", Event: eventName, Command: hook.Command, Reason: fmt.Sprintf("invalid hook mode %q at ordinal %d: hook skipped", hook.Mode, ordinal)})
+				out.Skipped = append(out.Skipped, hookTestSkipped("feature", eventName, hook, fmt.Sprintf("invalid hook mode %q at ordinal %d: hook skipped", hook.Mode, ordinal)))
 				continue
 			}
 			if effectiveHookMode("feature", eventName, hook.Mode) == "feature" {
-				out.Runs = append(out.Runs, HookTestRun{Scope: "feature", Feature: featureName, Hook: hook, TimeoutSeconds: store.EffectiveTimeoutSeconds(hook, cfg), Context: featureCtx, Vars: varsFeature})
+				out.Runs = append(out.Runs, HookTestRun{Scope: "feature", Feature: featureName, Hook: hook, TimeoutSeconds: hookTestTimeout(hook, cfg), Context: featureCtx, Vars: varsFeature})
 				continue
 			}
-			out.Runs = append(out.Runs, HookTestRun{Scope: "feature", Feature: featureName, Hook: hook, TimeoutSeconds: store.EffectiveTimeoutSeconds(hook, cfg), Context: prCtx, Vars: varsPR})
+			out.Runs = append(out.Runs, HookTestRun{Scope: "feature", Feature: featureName, Hook: hook, TimeoutSeconds: hookTestTimeout(hook, cfg), Context: prCtx, Vars: varsPR})
 		}
 	}
 	if want("pr") {
 		for ordinal, hook := range prHooks[eventName] {
 			if hook.Mode != "" {
-				out.Skipped = append(out.Skipped, HookTestSkipped{Scope: "pr", Event: eventName, Command: hook.Command, Reason: fmt.Sprintf("PR hook with mode %q at ordinal %d: mode is only valid on feature hooks; hook skipped", hook.Mode, ordinal)})
+				out.Skipped = append(out.Skipped, hookTestSkipped("pr", eventName, hook, fmt.Sprintf("PR hook with mode %q at ordinal %d: mode is only valid on feature hooks; hook skipped", hook.Mode, ordinal)))
 				continue
 			}
-			out.Runs = append(out.Runs, HookTestRun{Scope: "pr", Feature: featureName, Hook: hook, TimeoutSeconds: store.EffectiveTimeoutSeconds(hook, cfg), Context: prCtx, Vars: varsPR})
+			out.Runs = append(out.Runs, HookTestRun{Scope: "pr", Feature: featureName, Hook: hook, TimeoutSeconds: hookTestTimeout(hook, cfg), Context: prCtx, Vars: varsPR})
 		}
 	}
 	if out.Runs == nil {
@@ -987,16 +1016,16 @@ func (s *Service) HookTestRunsForFeature(name, eventName, scope string) (HookTes
 	if want("global") {
 		for _, hook := range cfg.Hooks[eventName] {
 			if hook.Mode != "" {
-				out.Skipped = append(out.Skipped, HookTestSkipped{Scope: "global", Event: eventName, Command: hook.Command, Reason: fmt.Sprintf("global hook with mode %q: mode is only valid on feature hooks; hook skipped", hook.Mode)})
+				out.Skipped = append(out.Skipped, hookTestSkipped("global", eventName, hook, fmt.Sprintf("global hook with mode %q: mode is only valid on feature hooks; hook skipped", hook.Mode)))
 				continue
 			}
-			out.Runs = append(out.Runs, HookTestRun{Scope: "global", Feature: name, Hook: hook, TimeoutSeconds: store.EffectiveTimeoutSeconds(hook, cfg), Context: ctx, Vars: vars})
+			out.Runs = append(out.Runs, HookTestRun{Scope: "global", Feature: name, Hook: hook, TimeoutSeconds: hookTestTimeout(hook, cfg), Context: ctx, Vars: vars})
 		}
 	}
 	if want("feature") {
 		for ordinal, hook := range f.Hooks[eventName] {
 			if hook.Mode != "" && hook.Mode != "per_pr" && hook.Mode != "feature" {
-				out.Skipped = append(out.Skipped, HookTestSkipped{Scope: "feature", Event: eventName, Command: hook.Command, Reason: fmt.Sprintf("invalid hook mode %q at ordinal %d: hook skipped", hook.Mode, ordinal)})
+				out.Skipped = append(out.Skipped, hookTestSkipped("feature", eventName, hook, fmt.Sprintf("invalid hook mode %q at ordinal %d: hook skipped", hook.Mode, ordinal)))
 				continue
 			}
 			if hook.Mode == "per_pr" && config.IsFeatureEvent(eventName) {
@@ -1004,13 +1033,13 @@ func (s *Service) HookTestRunsForFeature(name, eventName, scope string) (HookTes
 				// (resolveFeature): per_pr on a feature-event
 				// hook never runs (SPEC section 3 cut);
 				// hand-written entries skip+record here.
-				out.Skipped = append(out.Skipped, HookTestSkipped{Scope: "feature", Event: eventName, Command: hook.Command, Reason: fmt.Sprintf("feature hook with mode %q at ordinal %d on a feature event: per_pr is not valid on feature-event hooks; hook skipped", hook.Mode, ordinal)})
+				out.Skipped = append(out.Skipped, hookTestSkipped("feature", eventName, hook, fmt.Sprintf("feature hook with mode %q at ordinal %d on a feature event: per_pr is not valid on feature-event hooks; hook skipped", hook.Mode, ordinal)))
 				continue
 			}
 			// Absent mode on a feature-event hook resolves (and
 			// renders) as effective mode feature — the same pure
 			// feature context every run in this form carries.
-			out.Runs = append(out.Runs, HookTestRun{Scope: "feature", Feature: name, Hook: hook, TimeoutSeconds: store.EffectiveTimeoutSeconds(hook, cfg), Context: ctx, Vars: vars})
+			out.Runs = append(out.Runs, HookTestRun{Scope: "feature", Feature: name, Hook: hook, TimeoutSeconds: hookTestTimeout(hook, cfg), Context: ctx, Vars: vars})
 		}
 	}
 	if out.Runs == nil {

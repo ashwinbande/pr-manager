@@ -408,8 +408,12 @@ func (m Model) logLines(width, height int) []string {
 		lines = append(lines, "(no log entries for this PR)")
 	}
 	for _, e := range m.logEntries {
+		display := e.RenderedCommand
+		if e.Kind == "notify" {
+			display = fmt.Sprintf("notify: %s — %s", e.RenderedNotifyTitle, e.RenderedCommand)
+		}
 		lines = append(lines, fmt.Sprintf("%s %s via=%s exit=%d %s",
-			e.Ts.UTC().Format(time.RFC3339), e.Event, e.Via, e.ExitCode, e.RenderedCommand))
+			e.Ts.UTC().Format(time.RFC3339), e.Event, e.Via, e.ExitCode, display))
 		if e.StdoutTail != "" {
 			lines = append(lines, "  stdout: "+strings.TrimSpace(e.StdoutTail))
 		}

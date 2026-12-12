@@ -210,25 +210,37 @@ func checkVarCollisions(assignments []VarAssignment, scopes ...store.VarMap) err
 // varNodeToAny converts a verbatim var value node to a JSON value:
 // scalars keep their verbatim text as a string (null -> nil),
 // sequences become []any, mappings map[string]any. Aliases unwrap to
-// their target.
+// their target. A cyclic alias chain (a var node that contains an
+// alias to itself) converts the revisited branch to nil instead of
+// recursing forever (SPEC-ACTIONS T2: the hooks-test precedence
+// path reaches this view builder via ShowPR).
 func varNodeToAny(node *yaml.Node) any {
+	return varNodeToAnySeen(node, map[*yaml.Node]bool{})
+}
+
+func varNodeToAnySeen(node *yaml.Node, seen map[*yaml.Node]bool) any {
 	for node != nil && node.Kind == yaml.AliasNode && node.Alias != nil {
 		node = node.Alias
 	}
 	if node == nil {
 		return nil
 	}
+	if seen[node] {
+		return nil
+	}
+	seen[node] = true
+	defer delete(seen, node)
 	switch node.Kind {
 	case yaml.MappingNode:
 		out := make(map[string]any, len(node.Content)/2)
 		for i := 0; i+1 < len(node.Content); i += 2 {
-			out[node.Content[i].Value] = varNodeToAny(node.Content[i+1])
+			out[node.Content[i].Value] = varNodeToAnySeen(node.Content[i+1], seen)
 		}
 		return out
 	case yaml.SequenceNode:
 		out := make([]any, 0, len(node.Content))
 		for _, elem := range node.Content {
-			out = append(out, varNodeToAny(elem))
+			out = append(out, varNodeToAnySeen(elem, seen))
 		}
 		return out
 	default:

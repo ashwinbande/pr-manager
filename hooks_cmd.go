@@ -58,7 +58,10 @@ func (c *cli) cmdHooks(args []string) int {
 // --- hooks list -------------------------------------------------------------
 
 type hooksListCommand struct {
-	Command        string `json:"command"`
+	Kind           string `json:"kind,omitempty"`
+	Command        string `json:"command,omitempty"`
+	NotifyTitle    string `json:"notify_title,omitempty"`
+	NotifyBody     string `json:"notify_body,omitempty"`
 	TimeoutSeconds *int   `json:"timeout_seconds,omitempty"`
 }
 
@@ -100,7 +103,15 @@ func (c *cli) cmdHooksList(args []string) int {
 	for _, event := range hooks.OrderedEvents(cfg) {
 		ev := hooksListEvent{Event: event, Commands: []hooksListCommand{}}
 		for _, hook := range cfg.Hooks[event] {
-			ev.Commands = append(ev.Commands, hooksListCommand{Command: hook.Command, TimeoutSeconds: hook.TimeoutSeconds})
+			if hook.Notify != nil {
+				zero := 0
+				ev.Commands = append(ev.Commands, hooksListCommand{
+					Kind: "notify", NotifyTitle: hook.Notify.Title, NotifyBody: hook.Notify.Body,
+					TimeoutSeconds: &zero,
+				})
+			} else {
+				ev.Commands = append(ev.Commands, hooksListCommand{Command: hook.Command, TimeoutSeconds: hook.TimeoutSeconds})
+			}
 		}
 		data.Events = append(data.Events, ev)
 	}
@@ -117,6 +128,10 @@ func (c *cli) cmdHooksList(args []string) int {
 			fmt.Fprintln(c.stdout, "  (no commands)")
 		}
 		for _, cmd := range ev.Commands {
+			if cmd.Kind == "notify" {
+				fmt.Fprintf(c.stdout, "  - %s\n", notifyRawLine(cmd.NotifyTitle, cmd.NotifyBody))
+				continue
+			}
 			timeout := ""
 			if cmd.TimeoutSeconds != nil {
 				timeout = fmt.Sprintf(" (timeout %ds)", *cmd.TimeoutSeconds)
@@ -132,6 +147,115 @@ func (c *cli) cmdHooksList(args []string) int {
 type hooksTestCommand struct {
 	hooks.CommandResult
 	TimeoutSeconds int `json:"timeout_seconds"`
+}
+
+// notifyRawLine is the pinned notify text form over raw templates
+// (SPEC-ACTIONS section 4): `notify: <title|pr-manager> — <body>`.
+func notifyRawLine(title, body string) string {
+	if strings.TrimSpace(title) == "" {
+		title = "pr-manager"
+	}
+	return fmt.Sprintf("notify: %s — %s", title, body)
+}
+
+// notifyRenderedLine is the pinned notify text form over rendered
+// fields: `notify: <RenderedNotifyTitle> — <RenderedCommand>`.
+func notifyRenderedLine(cr hooks.CommandResult) string {
+	return fmt.Sprintf("notify: %s — %s", cr.RenderedNotifyTitle, cr.RenderedCommand)
+}
+
+// hookTestPreRender is one test run's pre-render outcome.
+type hookTestPreRender struct {
+	rendered      string
+	renderedTitle string
+	unsetVar      string
+	emptyBody     bool
+}
+
+// preRenderHookTestRun dispatches by kind (SPEC-ACTIONS section 4):
+// command runs use hooks.Render; notify runs use the shared pair
+// helper hooks.RenderPlainPair (never two sequential RenderPlain
+// calls). An unset var is reported in the result, not as an error;
+// any other render error fails the whole test.
+func preRenderHookTestRun(run core.HookTestRun) (hookTestPreRender, error) {
+	if run.Hook.Notify != nil {
+		rt, rb, err := hooks.RenderPlainPair(run.Hook.Notify.Title, run.Hook.Notify.Body, run.Context, run.Vars)
+		if err != nil {
+			var unset *hooks.UnsetVarError
+			if errors.As(err, &unset) {
+				return hookTestPreRender{unsetVar: unset.Var}, nil
+			}
+			return hookTestPreRender{}, err
+		}
+		return hookTestPreRender{
+			rendered: rb, renderedTitle: rt,
+			emptyBody: strings.TrimSpace(rb) == "",
+		}, nil
+	}
+	r, err := hooks.Render(run.Hook.Command, run.Context, run.Vars)
+	if err != nil {
+		var unset *hooks.UnsetVarError
+		if errors.As(err, &unset) {
+			return hookTestPreRender{unsetVar: unset.Var}, nil
+		}
+		return hookTestPreRender{}, err
+	}
+	return hookTestPreRender{rendered: r}, nil
+}
+
+// hookTestCommandResult builds the dry-run CommandResult for one
+// pre-rendered test run (SPEC-ACTIONS section 4 outcomes).
+func hookTestCommandResult(run core.HookTestRun, pre hookTestPreRender, schedule string) hooks.CommandResult {
+	cr := hooks.CommandResult{
+		Scope: run.Scope, Feature: run.Feature, Schedule: schedule,
+		Command: run.Hook.Command, RenderedCommand: pre.rendered, ExitCode: hooks.ExitCodeNotRun,
+	}
+	if run.Hook.Notify != nil {
+		cr.Kind = "notify"
+		cr.NotifyTitle = run.Hook.Notify.Title
+		cr.NotifyBody = run.Hook.Notify.Body
+		cr.Command = ""
+		cr.RenderedCommand = pre.rendered
+		switch {
+		case pre.unsetVar != "":
+			cr.Outcome = hooks.OutcomeSkippedUnsetVar
+			cr.Var = pre.unsetVar
+			cr.RenderedCommand = ""
+		case pre.emptyBody:
+			cr.Outcome = hooks.OutcomeSkippedEmpty
+			cr.RenderedCommand = ""
+			if strings.TrimSpace(pre.renderedTitle) != "" {
+				cr.RenderedNotifyTitle = pre.renderedTitle
+			}
+		default:
+			cr.RenderedNotifyTitle = hooks.EffectiveNotifyTitle(pre.renderedTitle)
+		}
+		return cr
+	}
+	if pre.unsetVar != "" {
+		cr.Outcome = hooks.OutcomeSkippedUnsetVar
+		cr.Var = pre.unsetVar
+	}
+	return cr
+}
+
+// resolvedRunFromTestRun copies kind + payload into the snapshot run
+// `hooks test --execute` hands the runner (SPEC-ACTIONS section 4).
+func resolvedRunFromTestRun(run core.HookTestRun, schedule string) engine.ResolvedRun {
+	rr := engine.ResolvedRun{
+		Scope: engine.HookScope(run.Scope), Feature: run.Feature, Schedule: schedule,
+		Command: run.Hook.Command, TimeoutSeconds: run.TimeoutSeconds,
+		Vars: run.Vars, Context: run.Context,
+	}
+	if run.Hook.Notify != nil {
+		rr.Kind = "notify"
+		rr.NotifyTitle = run.Hook.Notify.Title
+		rr.NotifyBody = run.Hook.Notify.Body
+		rr.Command = ""
+	} else {
+		rr.Kind = "command"
+	}
+	return rr
 }
 
 type hooksTestData struct {
@@ -234,19 +358,13 @@ func (c *cli) cmdHooksTest(args []string) int {
 	// per command here, and --execute lets the runner skip that
 	// command, log skipped_unset_var via=hooks-test, and still run
 	// its siblings.
-	rendered := make([]string, len(runs))
-	unsetVars := make([]string, len(runs))
+	preRendered := make([]hookTestPreRender, len(runs))
 	for i, run := range runs {
-		r, rerr := hooks.Render(run.Hook.Command, run.Context, run.Vars)
+		pre, rerr := preRenderHookTestRun(run)
 		if rerr != nil {
-			var unset *hooks.UnsetVarError
-			if errors.As(rerr, &unset) {
-				unsetVars[i] = unset.Var
-				continue
-			}
 			return c.fail("hook_render_failed", rerr.Error(), "Fix the command (bare placeholders only) and re-run")
 		}
-		rendered[i] = r
+		preRendered[i] = pre
 	}
 
 	data := hooksTestData{
@@ -277,16 +395,8 @@ func (c *cli) cmdHooksTest(args []string) int {
 		data.EmptyFields = []string{}
 	}
 	for i, run := range runs {
-		cr := hooks.CommandResult{
-			Scope: run.Scope, Feature: run.Feature,
-			Command: run.Hook.Command, RenderedCommand: rendered[i], ExitCode: hooks.ExitCodeNotRun,
-		}
-		if unsetVars[i] != "" {
-			cr.Outcome = hooks.OutcomeSkippedUnsetVar
-			cr.Var = unsetVars[i]
-		}
 		data.Commands = append(data.Commands, hooksTestCommand{
-			CommandResult:  cr,
+			CommandResult:  hookTestCommandResult(run, preRendered[i], ""),
 			TimeoutSeconds: run.TimeoutSeconds,
 		})
 	}
@@ -296,11 +406,7 @@ func (c *cli) cmdHooksTest(args []string) int {
 	if execute {
 		resolved := make([]engine.ResolvedRun, len(runs))
 		for i, run := range runs {
-			resolved[i] = engine.ResolvedRun{
-				Scope: engine.HookScope(run.Scope), Feature: run.Feature,
-				Command: run.Hook.Command, TimeoutSeconds: run.TimeoutSeconds,
-				Vars: run.Vars, Context: run.Context,
-			}
+			resolved[i] = resolvedRunFromTestRun(run, "")
 		}
 		ev := engine.Event{Name: engine.EventName(eventName), Context: built.Context, Runs: resolved}
 		result := runner.RunResolved(context.Background(), ev, hooks.ViaHooksTest)
@@ -360,7 +466,11 @@ func (c *cli) printHooksTestText(data hooksTestData, execute bool) {
 	if len(data.Skipped) > 0 {
 		fmt.Fprintf(c.stdout, "skipped: %d\n", len(data.Skipped))
 		for _, sk := range data.Skipped {
-			fmt.Fprintf(c.stdout, "  - [%s] %s (%s)\n", sk.Scope, sk.Command, sk.Reason)
+			display := sk.Command
+			if sk.Kind == "notify" {
+				display = notifyRawLine(sk.NotifyTitle, sk.NotifyBody)
+			}
+			fmt.Fprintf(c.stdout, "  - [%s] %s (%s)\n", sk.Scope, display, sk.Reason)
 		}
 	}
 	if len(data.Commands) == 0 {
@@ -372,6 +482,17 @@ func (c *cli) printHooksTestText(data hooksTestData, execute bool) {
 	}
 	for i, cmd := range data.Commands {
 		if !execute {
+			if cmd.Kind == "notify" {
+				switch cmd.Outcome {
+				case hooks.OutcomeSkippedUnsetVar:
+					fmt.Fprintf(c.stdout, "%d. %s (skipped_unset_var: %s)\n", i+1, notifyRawLine(cmd.NotifyTitle, cmd.NotifyBody), cmd.Var)
+				case hooks.OutcomeSkippedEmpty:
+					fmt.Fprintf(c.stdout, "%d. %s (skipped_empty)\n", i+1, notifyRawLine(cmd.NotifyTitle, cmd.NotifyBody))
+				default:
+					fmt.Fprintf(c.stdout, "%d. %s\n", i+1, notifyRenderedLine(cmd.CommandResult))
+				}
+				continue
+			}
 			if cmd.Outcome == hooks.OutcomeSkippedUnsetVar {
 				fmt.Fprintf(c.stdout, "%d. %s (unset var: %s — would skip)\n", i+1, cmd.Command, cmd.Var)
 				continue
@@ -384,7 +505,17 @@ func (c *cli) printHooksTestText(data hooksTestData, execute bool) {
 			status += " timed_out=true"
 		}
 		display := cmd.RenderedCommand
-		if cmd.Outcome == hooks.OutcomeSkippedUnsetVar {
+		if cmd.Kind == "notify" {
+			switch cmd.Outcome {
+			case hooks.OutcomeSkippedUnsetVar:
+				display = fmt.Sprintf("%s (skipped_unset_var: %s)", notifyRawLine(cmd.NotifyTitle, cmd.NotifyBody), cmd.Var)
+				status += fmt.Sprintf(" unset_var=%s", cmd.Var)
+			case hooks.OutcomeSkippedEmpty:
+				display = notifyRawLine(cmd.NotifyTitle, cmd.NotifyBody) + " (skipped_empty)"
+			default:
+				display = notifyRenderedLine(cmd.CommandResult)
+			}
+		} else if cmd.Outcome == hooks.OutcomeSkippedUnsetVar {
 			display = cmd.Command
 			status += fmt.Sprintf(" unset_var=%s", cmd.Var)
 		}
@@ -484,19 +615,13 @@ func (c *cli) cmdHooksTestSchedule(positional []string, values map[string][]stri
 		return c.fail("config_invalid", err.Error(), "Fix the YAML in config.yaml; nothing was run")
 	}
 	runs := built.Runs
-	rendered := make([]string, len(runs))
-	unsetVars := make([]string, len(runs))
+	preRendered := make([]hookTestPreRender, len(runs))
 	for i, run := range runs {
-		r, rerr := hooks.Render(run.Hook.Command, run.Context, run.Vars)
+		pre, rerr := preRenderHookTestRun(run)
 		if rerr != nil {
-			var unset *hooks.UnsetVarError
-			if errors.As(rerr, &unset) {
-				unsetVars[i] = unset.Var
-				continue
-			}
 			return c.fail("hook_render_failed", rerr.Error(), "Fix the command (bare placeholders only) and re-run")
 		}
-		rendered[i] = r
+		preRendered[i] = pre
 	}
 	data := hooksTestScheduleData{
 		Schedule: name, Event: string(engine.EventScheduleDue), Scope: scope,
@@ -513,14 +638,7 @@ func (c *cli) cmdHooksTestSchedule(positional []string, values map[string][]stri
 		data.EmptyFields = []string{}
 	}
 	for i, run := range runs {
-		cr := hooks.CommandResult{
-			Scope: run.Scope, Feature: run.Feature, Schedule: name,
-			Command: run.Hook.Command, RenderedCommand: rendered[i], ExitCode: hooks.ExitCodeNotRun,
-		}
-		if unsetVars[i] != "" {
-			cr.Outcome = hooks.OutcomeSkippedUnsetVar
-			cr.Var = unsetVars[i]
-		}
+		cr := hookTestCommandResult(run, preRendered[i], name)
 		data.Commands = append(data.Commands, hooksTestScheduleCommand{CommandResult: cr, TimeoutSeconds: run.TimeoutSeconds, PRURL: run.Context.PRURL})
 	}
 	runner := &hooks.Runner{Store: s, Config: cfg, Now: c.now}
@@ -528,11 +646,7 @@ func (c *cli) cmdHooksTestSchedule(positional []string, values map[string][]stri
 	if execute && len(runs) > 0 {
 		resolved := make([]engine.ResolvedRun, len(runs))
 		for i, run := range runs {
-			resolved[i] = engine.ResolvedRun{
-				Scope: engine.HookScope(run.Scope), Feature: run.Feature, Schedule: name,
-				Command: run.Hook.Command, TimeoutSeconds: run.TimeoutSeconds,
-				Vars: run.Vars, Context: run.Context,
-			}
+			resolved[i] = resolvedRunFromTestRun(run, name)
 		}
 		ev := engine.Event{Name: engine.EventScheduleDue, Context: built.Context, Runs: resolved}
 		result := runner.RunResolved(context.Background(), ev, hooks.ViaHooksTest)
@@ -595,6 +709,17 @@ func (c *cli) printHooksTestScheduleText(data hooksTestScheduleData, execute boo
 			fmt.Fprintf(c.stdout, "pr: %s\n", cmd.PRURL)
 		}
 		if !execute {
+			if cmd.Kind == "notify" {
+				switch cmd.Outcome {
+				case hooks.OutcomeSkippedUnsetVar:
+					fmt.Fprintf(c.stdout, "%d. %s (skipped_unset_var: %s)\n", i+1, notifyRawLine(cmd.NotifyTitle, cmd.NotifyBody), cmd.Var)
+				case hooks.OutcomeSkippedEmpty:
+					fmt.Fprintf(c.stdout, "%d. %s (skipped_empty)\n", i+1, notifyRawLine(cmd.NotifyTitle, cmd.NotifyBody))
+				default:
+					fmt.Fprintf(c.stdout, "%d. %s\n", i+1, notifyRenderedLine(cmd.CommandResult))
+				}
+				continue
+			}
 			if cmd.Outcome == hooks.OutcomeSkippedUnsetVar {
 				fmt.Fprintf(c.stdout, "%d. %s (unset var: %s — would skip)\n", i+1, cmd.Command, cmd.Var)
 				continue
@@ -607,7 +732,17 @@ func (c *cli) printHooksTestScheduleText(data hooksTestScheduleData, execute boo
 			status += " timed_out=true"
 		}
 		display := cmd.RenderedCommand
-		if cmd.Outcome == hooks.OutcomeSkippedUnsetVar {
+		if cmd.Kind == "notify" {
+			switch cmd.Outcome {
+			case hooks.OutcomeSkippedUnsetVar:
+				display = fmt.Sprintf("%s (skipped_unset_var: %s)", notifyRawLine(cmd.NotifyTitle, cmd.NotifyBody), cmd.Var)
+				status += fmt.Sprintf(" unset_var=%s", cmd.Var)
+			case hooks.OutcomeSkippedEmpty:
+				display = notifyRawLine(cmd.NotifyTitle, cmd.NotifyBody) + " (skipped_empty)"
+			default:
+				display = notifyRenderedLine(cmd.CommandResult)
+			}
+		} else if cmd.Outcome == hooks.OutcomeSkippedUnsetVar {
 			display = cmd.Command
 			status += fmt.Sprintf(" unset_var=%s", cmd.Var)
 		}
@@ -696,8 +831,12 @@ func (c *cli) cmdHooksLog(args []string) int {
 		return 0
 	}
 	for _, e := range entries {
+		display := e.RenderedCommand
+		if e.Kind == "notify" {
+			display = fmt.Sprintf("notify: %s — %s", e.RenderedNotifyTitle, e.RenderedCommand)
+		}
 		fmt.Fprintf(c.stdout, "%s %s %s exit=%d duration=%dms via=%s %s\n",
-			e.Ts.UTC().Format("2006-01-02T15:04:05Z07:00"), e.Event, e.PRURL, e.ExitCode, e.DurationMs, e.Via, e.RenderedCommand)
+			e.Ts.UTC().Format("2006-01-02T15:04:05Z07:00"), e.Event, e.PRURL, e.ExitCode, e.DurationMs, e.Via, display)
 		if e.TimedOut {
 			fmt.Fprintln(c.stdout, "  timed_out: true")
 		}

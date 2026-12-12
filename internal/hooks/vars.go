@@ -50,6 +50,10 @@ var (
 // referenced var is unset in its run's resolved vars (D13).
 const OutcomeSkippedUnsetVar = "skipped_unset_var"
 
+// OutcomeSkippedEmpty is the actions.log outcome for a notify action
+// whose rendered body trims to empty (SPEC-ACTIONS A8).
+const OutcomeSkippedEmpty = "skipped_empty"
+
 // UnsetVarError is returned by Render when a command references a var
 // that is absent from the supplied vars map. The runner turns it into
 // the skipped_unset_var log record; every other caller must treat it

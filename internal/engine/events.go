@@ -286,6 +286,13 @@ type ResolvedRun struct {
 	Vars           store.VarMap `json:"-"`
 	Context        EventContext `json:"context"`
 	Schedule       string       `json:"schedule,omitempty"`
+	// Kind is the action kind (SPEC-ACTIONS section 4): "command"
+	// or "notify". "" reads as "command" (keybindings and legacy
+	// internal constructors). Notify runs carry the raw title/body
+	// templates here; Command stays "" for them.
+	Kind        string `json:"kind,omitempty"`
+	NotifyTitle string `json:"notify_title,omitempty"`
+	NotifyBody  string `json:"notify_body,omitempty"`
 }
 
 // Event is one detected event with its dedup key ("" for

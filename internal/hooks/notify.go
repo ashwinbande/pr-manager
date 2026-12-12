@@ -1,0 +1,108 @@
+package hooks
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"runtime"
+	"syscall"
+	"time"
+
+	"pr-manager/internal/engine"
+	"pr-manager/internal/store"
+)
+
+// Notify execution (SPEC-ACTIONS section 4): one file, runtime GOOS
+// switch, no build-tagged variants. macOS sends text only via env to
+// a constant osascript script; Linux passes title/body as argv to
+// notify-send. A caller-created 10s child context caps every call;
+// the seam (Runner.ExecNotify) must honour ctx, and the real exec
+// mirrors execute() (Setpgid + Wait goroutine + process-group kill).
+
+const notifyTimeout = 10 * time.Second
+
+const notifyDarwinScript = `display notification (system attribute "PR_MANAGER_NOTIFY_BODY") with title (system attribute "PR_MANAGER_NOTIFY_TITLE")`
+
+// notifyGOOS / notifyLookPath are test seams (same-package tests
+// override them to exercise the darwin/linux branches and the
+// missing-tool records on any host).
+var (
+	notifyGOOS     = runtime.GOOS
+	notifyLookPath = exec.LookPath
+)
+
+// execNotify builds the platform argv/env for one rendered notify
+// and runs it under a 10s child context. It returns the exit code
+// (ExitCodeNotRun on any failure to run) and the pinned Error string
+// ("" when the notifier ran, whatever its exit code).
+func (r *Runner) execNotify(parent context.Context, ectx engine.EventContext, vars store.VarMap, scope, title, body string) (int, string) {
+	var argv []string
+	switch notifyGOOS {
+	case "darwin":
+		// Absent tool is a pinned record; with an injected seam the
+		// fake replaces the tool entirely, so no LookPath runs.
+		if r.ExecNotify == nil {
+			if _, err := notifyLookPath("osascript"); err != nil {
+				return ExitCodeNotRun, "notify: osascript not found in PATH"
+			}
+		}
+		argv = []string{"osascript", "-e", notifyDarwinScript}
+	case "linux":
+		if r.ExecNotify == nil {
+			if _, err := notifyLookPath("notify-send"); err != nil {
+				return ExitCodeNotRun, "notify-send not found in PATH"
+			}
+		}
+		argv = []string{"notify-send", "-a", "pr-manager", title, body}
+	default:
+		return ExitCodeNotRun, fmt.Sprintf("notify unsupported on %s", notifyGOOS)
+	}
+	env := envForScope(ectx, vars, scope)
+	env = append(env,
+		"PR_MANAGER_NOTIFY_TITLE="+title,
+		"PR_MANAGER_NOTIFY_BODY="+body,
+	)
+
+	ctx, cancel := context.WithTimeout(parent, notifyTimeout)
+	defer cancel()
+
+	if r.ExecNotify != nil {
+		code, err := r.ExecNotify(ctx, argv, env)
+		if err == nil {
+			return code, ""
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return ExitCodeNotRun, "notify timed out after 10s"
+		}
+		if errors.Is(err, context.Canceled) {
+			return ExitCodeNotRun, "notify aborted: context canceled"
+		}
+		return ExitCodeNotRun, fmt.Sprintf("start hook command: %v", err)
+	}
+
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = r.dir()
+	cmd.Env = env
+	cmd.Stdin = nil // /dev/null: stdin closed
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return ExitCodeNotRun, fmt.Errorf("start hook command: %w", err).Error()
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-done:
+		if cmd.ProcessState != nil {
+			return cmd.ProcessState.ExitCode(), ""
+		}
+		return ExitCodeNotRun, ""
+	case <-ctx.Done():
+		killProcessGroup(cmd)
+		<-done
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return ExitCodeNotRun, "notify timed out after 10s"
+		}
+		return ExitCodeNotRun, "notify aborted: context canceled"
+	}
+}

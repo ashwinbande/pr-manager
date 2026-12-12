@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -84,6 +85,45 @@ func (b *snapshotBuilder) addSkip(unit store.SkippedUnit) {
 	b.skipped = append(b.skipped, unit)
 }
 
+// hookKindSkipReason is the SPEC-ACTIONS section 4 kind guard: an
+// item with both or neither kind is invalid and is checked before
+// any mode guard. It returns the pinned skip reason and whether
+// the item is kind-invalid.
+func hookKindSkipReason(hook store.HookConfig, ordinal int) (string, bool) {
+	switch {
+	case strings.TrimSpace(hook.Command) != "" && hook.Notify != nil:
+		return fmt.Sprintf("hook action at ordinal %d has both command and notify: skipped", ordinal), true
+	case strings.TrimSpace(hook.Command) == "" && hook.Notify == nil:
+		return fmt.Sprintf("hook action at ordinal %d has neither command nor notify: skipped", ordinal), true
+	}
+	return "", false
+}
+
+// resolvedRunForAction translates one validated action item into its
+// snapshot run (SPEC-ACTIONS section 4): kind + payload copied raw,
+// notify timeout pinned to 0 (EffectiveTimeoutSeconds never runs
+// for notify), command timeout resolved like a hook's.
+func resolvedRunForAction(scope engine.HookScope, feature, schedule string, hook store.HookConfig, cfg store.Config, ctx engine.EventContext, vars store.VarMap) engine.ResolvedRun {
+	run := engine.ResolvedRun{
+		Scope:    scope,
+		Feature:  feature,
+		Vars:     cloneVars(vars),
+		Context:  ctx,
+		Schedule: schedule,
+	}
+	if hook.Notify != nil {
+		run.Kind = "notify"
+		run.NotifyTitle = hook.Notify.Title
+		run.NotifyBody = hook.Notify.Body
+		run.TimeoutSeconds = 0
+		return run
+	}
+	run.Kind = "command"
+	run.Command = hook.Command
+	run.TimeoutSeconds = store.EffectiveTimeoutSeconds(hook, cfg)
+	return run
+}
+
 // mergedChecked merges var scopes nearer-wins, then applies the A6
 // runtime drop rule (config.DropInvalidVars): bad-charset,
 // unrenderable/oversize, env-colliding and over-total-cap vars are
@@ -155,16 +195,13 @@ func (b *snapshotBuilder) resolve(ev engine.Event, feature store.TrackingFeature
 	mergedPR := b.mergedChecked(feature.Name, tracked.URL, b.cfg.Vars, feature.Vars, tracked.Vars)
 	runs := []engine.ResolvedRun{}
 	appendRun := func(scope engine.HookScope, hook store.HookConfig, ctx engine.EventContext, vars store.VarMap) {
-		runs = append(runs, engine.ResolvedRun{
-			Scope:          scope,
-			Feature:        feature.Name,
-			Command:        hook.Command,
-			TimeoutSeconds: store.EffectiveTimeoutSeconds(hook, b.cfg),
-			Vars:           cloneVars(vars),
-			Context:        ctx,
-		})
+		runs = append(runs, resolvedRunForAction(scope, feature.Name, "", hook, b.cfg, ctx, vars))
 	}
 	for ordinal, hook := range b.cfg.Hooks[eventName] {
+		if reason, bad := hookKindSkipReason(hook, ordinal); bad {
+			b.addSkip(store.SkippedUnit{Feature: feature.Name, Block: "hooks", Item: eventName, Reason: reason})
+			continue
+		}
 		if hook.Mode != "" {
 			// MED-1: mode exists only on feature hooks. A global
 			// hook carrying one can never be a deliberate run;
@@ -180,6 +217,10 @@ func (b *snapshotBuilder) resolve(ev engine.Event, feature store.TrackingFeature
 		appendRun(engine.ScopeGlobal, hook, ev.Context, mergedPR)
 	}
 	for ordinal, hook := range feature.Hooks[eventName] {
+		if reason, bad := hookKindSkipReason(hook, ordinal); bad {
+			b.addSkip(store.SkippedUnit{Feature: feature.Name, Block: "hooks", Item: eventName, Reason: reason})
+			continue
+		}
 		if hook.Mode != "" && hook.Mode != "per_pr" && hook.Mode != "feature" {
 			// A6 semantic validation: an invalid mode value can
 			// never be a deliberate run; skip this one hook and
@@ -209,6 +250,10 @@ func (b *snapshotBuilder) resolve(ev engine.Event, feature store.TrackingFeature
 		appendRun(engine.ScopeFeature, hook, ev.Context, mergedPR)
 	}
 	for ordinal, hook := range tracked.Hooks[eventName] {
+		if reason, bad := hookKindSkipReason(hook, ordinal); bad {
+			b.addSkip(store.SkippedUnit{Feature: feature.Name, PRURL: tracked.URL, Block: "hooks", Item: eventName, Reason: reason})
+			continue
+		}
 		if hook.Mode != "" {
 			// MED-1: PR hooks carry no mode field (schedule scope
 			// table, SPEC-HOOKS-V2 section 2.2); skip + record.
@@ -256,16 +301,13 @@ func (b *snapshotBuilder) resolveFeature(ev engine.Event, feature store.Tracking
 	mergedFeature, _ := config.DropInvalidVars(mergedVars(b.cfg.Vars, feature.Vars))
 	runs := []engine.ResolvedRun{}
 	appendRun := func(scope engine.HookScope, hook store.HookConfig) {
-		runs = append(runs, engine.ResolvedRun{
-			Scope:          scope,
-			Feature:        feature.Name,
-			Command:        hook.Command,
-			TimeoutSeconds: store.EffectiveTimeoutSeconds(hook, b.cfg),
-			Vars:           cloneVars(mergedFeature),
-			Context:        ev.Context,
-		})
+		runs = append(runs, resolvedRunForAction(scope, feature.Name, "", hook, b.cfg, ev.Context, mergedFeature))
 	}
 	for ordinal, hook := range b.cfg.Hooks[eventName] {
+		if reason, bad := hookKindSkipReason(hook, ordinal); bad {
+			b.addSkip(store.SkippedUnit{Feature: feature.Name, Block: "hooks", Item: eventName, Reason: reason})
+			continue
+		}
 		if hook.Mode != "" {
 			b.addSkip(store.SkippedUnit{
 				Feature: feature.Name,
@@ -278,6 +320,10 @@ func (b *snapshotBuilder) resolveFeature(ev engine.Event, feature store.Tracking
 		appendRun(engine.ScopeGlobal, hook)
 	}
 	for ordinal, hook := range feature.Hooks[eventName] {
+		if reason, bad := hookKindSkipReason(hook, ordinal); bad {
+			b.addSkip(store.SkippedUnit{Feature: feature.Name, Block: "hooks", Item: eventName, Reason: reason})
+			continue
+		}
 		switch hook.Mode {
 		case "", "feature":
 			appendRun(engine.ScopeFeature, hook)
@@ -301,103 +347,83 @@ func (b *snapshotBuilder) resolveFeature(ev engine.Event, feature store.Tracking
 	return ev
 }
 
-// firstScheduleAction is the T1 compile bridge for schedule sites:
-// SPEC-ACTIONS T3 replaces it with per-action expansion (contexts x
-// actions in pinned order) plus notify kind dispatch. Until then a
-// schedule's first action is its only run.
-func firstScheduleAction(cfg store.ScheduleConfig) store.HookConfig {
-	if len(cfg.Actions) > 0 {
-		return cfg.Actions[0]
+// scheduleRuns expands one schedule's actions into snapshot runs
+// for one context (SPEC-ACTIONS section 4): contexts first (the
+// callers here are per-context), then actions in list order. The
+// kind guard runs per action with the schedule unit identity
+// (Feature + Block "schedules" + Item schedule name, no PRURL), so
+// a kind-invalid action logs once per poll per
+// (feature, schedule, ordinal) even under per_pr fan-out.
+func (b *snapshotBuilder) scheduleRuns(scope engine.HookScope, featureName, name string, cfg store.ScheduleConfig, ctx engine.EventContext, vars store.VarMap) []engine.ResolvedRun {
+	runs := []engine.ResolvedRun{}
+	for ordinal, action := range cfg.Actions {
+		if reason, bad := hookKindSkipReason(action, ordinal); bad {
+			b.addSkip(store.SkippedUnit{Feature: featureName, Block: "schedules", Item: name, Reason: reason})
+			continue
+		}
+		runs = append(runs, resolvedRunForAction(scope, featureName, name, action, b.cfg, ctx, vars))
 	}
-	return store.HookConfig{}
+	return runs
 }
 
-// resolveSchedulePR attaches the single schedule run to one fired
-// PR schedule_due event (SPEC-HOOKS-V2 section 6, D3): the
-// schedule's own command is the only run (schedule_due binds no
-// hooks at any scope, D21), in PR context with G+F+P vars (nearer
-// wins, invalid vars dropped via mergedChecked exactly like PR
-// events), scope "pr" (the entry owning the schedule), and the
-// schedule's timeout resolved like a hook's (its own, else
-// hook_defaults, else 30s). ctx is the PR context the scheduler
+// resolveSchedulePR attaches the schedule's runs to one fired PR
+// schedule_due event (SPEC-HOOKS-V2 section 6, D3): every action is
+// a run (schedule_due binds no hooks at any scope, D21), in PR
+// context with G+F+P vars (nearer wins, invalid vars dropped via
+// mergedChecked exactly like PR events), scope "pr" (the entry
+// owning the schedule), and per-action timeouts resolved like
+// hooks' (notify pinned to 0). ctx is the PR context the scheduler
 // built via engine.PRContextForSchedule; the poll's per-feature
 // counts are stamped here (section 7 unconditional), as on PR
-// events. The ResolvedRun carries Schedule=name so the runner's
-// actions.log record names it.
+// events. Runs carry Schedule=name so the runner's actions.log
+// records name it.
 func (b *snapshotBuilder) resolveSchedulePR(ctx engine.EventContext, feature store.TrackingFeature, tracked store.TrackedPR, name string, cfg store.ScheduleConfig) engine.Event {
 	ctx = b.countsFor(feature.Name).Stamp(ctx)
-	action := firstScheduleAction(cfg)
-	ev := engine.Event{
+	vars := b.mergedChecked(feature.Name, tracked.URL, b.cfg.Vars, feature.Vars, tracked.Vars)
+	return engine.Event{
 		Name:    engine.EventScheduleDue,
 		Context: ctx,
-		Runs: []engine.ResolvedRun{{
-			Scope:          engine.ScopePR,
-			Feature:        feature.Name,
-			Command:        action.Command,
-			TimeoutSeconds: store.EffectiveTimeoutSeconds(action, b.cfg),
-			Vars:           cloneVars(b.mergedChecked(feature.Name, tracked.URL, b.cfg.Vars, feature.Vars, tracked.Vars)),
-			Context:        ctx,
-			Schedule:       name,
-		}},
+		Runs:    b.scheduleRuns(engine.ScopePR, feature.Name, name, cfg, ctx, vars),
 	}
-	return ev
 }
 
-// resolveSchedulePerPR attaches one fan-out run to one fired
-// mode: per_pr feature schedule_due event (D4): the schedule's own
-// command in that PR's PR context (ctx built by the scheduler via
+// resolveSchedulePerPR attaches the schedule's runs for one PR to
+// one fired mode: per_pr feature schedule_due event (D4): every
+// action in that PR's PR context (ctx built by the scheduler via
 // engine.PRContextForSchedule, counts stamped here) with G+F+P
 // vars mergedChecked per PR (invalid-var drops recorded with that
-// PR's URL, like PR events). Scope is "feature" — the OWNING
-// entry's scope (D4 decision, consistent with D3: a schedule run's
-// scope names its owning entry, while its context names the PR).
-// LogEntry.Scope therefore reads "feature" and LogEntry.Schedule
-// the schedule name on every fan-out run.
+// PR's URL, like PR events) — contexts first, then actions in list
+// order inside each. Scope is "feature" — the OWNING entry's scope
+// (D4 decision, consistent with D3: a schedule run's scope names
+// its owning entry, while its context names the PR). LogEntry.Scope
+// therefore reads "feature" and LogEntry.Schedule the schedule
+// name on every fan-out run.
 func (b *snapshotBuilder) resolveSchedulePerPR(ctx engine.EventContext, feature store.TrackingFeature, tracked store.TrackedPR, name string, cfg store.ScheduleConfig) engine.Event {
 	ctx = b.countsFor(feature.Name).Stamp(ctx)
-	action := firstScheduleAction(cfg)
-	ev := engine.Event{
+	vars := b.mergedChecked(feature.Name, tracked.URL, b.cfg.Vars, feature.Vars, tracked.Vars)
+	return engine.Event{
 		Name:    engine.EventScheduleDue,
 		Context: ctx,
-		Runs: []engine.ResolvedRun{{
-			Scope:          engine.ScopeFeature,
-			Feature:        feature.Name,
-			Command:        action.Command,
-			TimeoutSeconds: store.EffectiveTimeoutSeconds(action, b.cfg),
-			Vars:           cloneVars(b.mergedChecked(feature.Name, tracked.URL, b.cfg.Vars, feature.Vars, tracked.Vars)),
-			Context:        ctx,
-			Schedule:       name,
-		}},
+		Runs:    b.scheduleRuns(engine.ScopeFeature, feature.Name, name, cfg, ctx, vars),
 	}
-	return ev
 }
 
-// resolveScheduleFeature attaches the single schedule run to one
-// fired feature-mode schedule_due event (D3): the schedule's own
-// command in pure feature context (counts stamped, PR fields
-// empty), G+F vars, scope "feature". Invalid-var drops are silent
-// here, mirroring resolveFeature's dedupe contract (one drop
-// record per bad var per poll comes from PR-context resolution;
-// the runner's unset-var skip still logs at execution time, D13).
-// mode per_pr fan-out is D4 (resolveSchedulePerPR above).
+// resolveScheduleFeature attaches the schedule's runs to one fired
+// feature-mode schedule_due event (D3): every action in pure
+// feature context (counts stamped, PR fields empty), G+F vars,
+// scope "feature". Invalid-var drops are silent here, mirroring
+// resolveFeature's dedupe contract (one drop record per bad var
+// per poll comes from PR-context resolution; the runner's
+// unset-var skip still logs at execution time, D13). mode per_pr
+// fan-out is D4 (resolveSchedulePerPR above).
 func (b *snapshotBuilder) resolveScheduleFeature(ctx engine.EventContext, feature store.TrackingFeature, name string, cfg store.ScheduleConfig) engine.Event {
 	ctx = b.countsFor(feature.Name).Stamp(ctx)
 	mergedFeature, _ := config.DropInvalidVars(mergedVars(b.cfg.Vars, feature.Vars))
-	action := firstScheduleAction(cfg)
-	ev := engine.Event{
+	return engine.Event{
 		Name:    engine.EventScheduleDue,
 		Context: ctx,
-		Runs: []engine.ResolvedRun{{
-			Scope:          engine.ScopeFeature,
-			Feature:        feature.Name,
-			Command:        action.Command,
-			TimeoutSeconds: store.EffectiveTimeoutSeconds(action, b.cfg),
-			Vars:           cloneVars(mergedFeature),
-			Context:        ctx,
-			Schedule:       name,
-		}},
+		Runs:    b.scheduleRuns(engine.ScopeFeature, feature.Name, name, cfg, ctx, mergedFeature),
 	}
-	return ev
 }
 
 // mergedVars merges var maps left-to-right, nearer (later) scopes

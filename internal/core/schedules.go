@@ -779,11 +779,11 @@ func parseScheduleTimeout(raw string) (int, error) {
 // scheduleTestRun builds one HookTestRun for a schedule config.
 func scheduleTestRun(scope, feature, name string, cfg store.ScheduleConfig, global store.Config, ctx engine.EventContext, vars store.VarMap) HookTestRun {
 	// T1 bridge: first action only (T3 expands all actions; T2 pins
-	// notify timeout to 0).
+	// notify timeout to 0 via hookTestTimeout).
 	hook := firstScheduleAction(cfg)
 	return HookTestRun{
 		Scope: scope, Feature: feature, Hook: hook,
-		TimeoutSeconds: store.EffectiveTimeoutSeconds(hook, global),
+		TimeoutSeconds: hookTestTimeout(hook, global),
 		Context:        ctx, Vars: vars,
 	}
 }

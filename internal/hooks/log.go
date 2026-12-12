@@ -63,6 +63,16 @@ type LogEntry struct {
 	Outcome string `json:"outcome,omitempty"`
 	Var     string `json:"var,omitempty"`
 	Command string `json:"command,omitempty"`
+	// Kind/NotifyTitle/NotifyBody/RenderedNotifyTitle carry the
+	// SPEC-ACTIONS section 4 notify contract (additive, A9):
+	// command records emit none of them (byte-identical to the
+	// pre-notify shape); notify records carry kind "notify", the
+	// raw templates, and the effective rendered title.
+	// RenderedCommand holds the rendered body for notify records.
+	Kind                string `json:"kind,omitempty"`
+	NotifyTitle         string `json:"notify_title,omitempty"`
+	NotifyBody          string `json:"notify_body,omitempty"`
+	RenderedNotifyTitle string `json:"rendered_notify_title,omitempty"`
 	// Expired/Superseded carry the SPEC-HOOKS-V2 section 6 / D27
 	// dropped-slot summary record (one per schedule per poll,
 	// outcome "dropped"): slots dropped by the expiry filter and
@@ -210,6 +220,15 @@ const readChunkSize = 32 * 1024
 // NormalizeScope resolves a decoded entry's effective scope (A9):
 // a missing scope ("") reads as "keybinding" for pre-A7 keybinding
 // lines (via=keybinding, no scope field) and as "global" otherwise.
+// NormalizeKind resolves a decoded entry's effective action kind
+// (SPEC-ACTIONS A9): a missing kind ("") reads as "command".
+func NormalizeKind(e LogEntry) string {
+	if e.Kind == "" {
+		return "command"
+	}
+	return e.Kind
+}
+
 func NormalizeScope(e LogEntry) string {
 	if e.Scope != "" {
 		return e.Scope
@@ -319,6 +338,7 @@ func ReadTailFiltered(path string, filter LogFilter, n int) ([]LogEntry, error) 
 				continue
 			}
 			entry.Scope = NormalizeScope(entry)
+			entry.Kind = NormalizeKind(entry)
 			if filter.PRURL != "" && entry.PRURL != filter.PRURL {
 				continue
 			}

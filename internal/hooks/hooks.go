@@ -390,16 +390,26 @@ type CommandResult struct {
 	// Outcome/Var record an unset-var skip (D13, A5): Outcome is
 	// OutcomeSkippedUnsetVar and Var is the first missing referenced
 	// key; RenderedCommand stays "" and nothing executed.
-	Outcome         string `json:"outcome,omitempty"`
-	Var             string `json:"var,omitempty"`
-	Command         string `json:"command"`
-	RenderedCommand string `json:"rendered_command"`
-	ExitCode        int    `json:"exit_code"`
-	TimedOut        bool   `json:"timed_out"`
-	DurationMs      int64  `json:"duration_ms"`
-	StdoutTail      string `json:"stdout_tail"`
-	StderrTail      string `json:"stderr_tail"`
-	Error           string `json:"error,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
+	Var     string `json:"var,omitempty"`
+	// Kind/NotifyTitle/NotifyBody/RenderedNotifyTitle carry the
+	// SPEC-ACTIONS section 4 notify contract: Kind "notify" (omitted
+	// for command results, whose JSON stays byte-identical),
+	// raw title/body templates, and the effective rendered title.
+	// Command holds "" for notify (stays non-omitempty); for notify,
+	// RenderedCommand holds the rendered body.
+	Kind                string `json:"kind,omitempty"`
+	NotifyTitle         string `json:"notify_title,omitempty"`
+	NotifyBody          string `json:"notify_body,omitempty"`
+	RenderedNotifyTitle string `json:"rendered_notify_title,omitempty"`
+	Command             string `json:"command"`
+	RenderedCommand     string `json:"rendered_command"`
+	ExitCode            int    `json:"exit_code"`
+	TimedOut            bool   `json:"timed_out"`
+	DurationMs          int64  `json:"duration_ms"`
+	StdoutTail          string `json:"stdout_tail"`
+	StderrTail          string `json:"stderr_tail"`
+	Error               string `json:"error,omitempty"`
 }
 
 // EventResult is the outcome of running all configured commands for
@@ -436,6 +446,12 @@ type Runner struct {
 	// (tests). LogMaxBytes overrides the rotation threshold when > 0.
 	Log         *LogWriter
 	LogMaxBytes int64
+
+	// ExecNotify is the notify injection seam (SPEC-ACTIONS
+	// section 4): when set it receives the platform argv/env under
+	// a 10s-capped context and must honour ctx; nil means the real
+	// exec path in notify.go.
+	ExecNotify func(ctx context.Context, argv []string, env []string) (int, error)
 }
 
 func (r *Runner) now() time.Time {
@@ -673,6 +689,12 @@ func (r *Runner) runResolved(parent context.Context, eventName engine.EventName,
 	if ectx.ConfigDir == "" {
 		ectx.ConfigDir = r.dir()
 	}
+	// Dispatch by kind BEFORE timeout coercion (SPEC-ACTIONS
+	// section 4): notify carries TimeoutSeconds 0 and must never
+	// be coerced to the command default. Kind "" reads as command.
+	if run.Kind == "notify" {
+		return r.runNotify(parent, ectx, run.NotifyTitle, run.NotifyBody, via, string(run.Scope), run.Feature, run.Schedule, run.Vars)
+	}
 	timeoutSeconds := run.TimeoutSeconds
 	if timeoutSeconds <= 0 {
 		timeoutSeconds = DefaultTimeoutSeconds
@@ -731,7 +753,93 @@ func (r *Runner) RunCommandWithVars(ctx context.Context, command string, ectx en
 // resolved var set (Config.Vars for event hooks, the caller's map
 // for keybindings).
 func (r *Runner) runOne(parent context.Context, ectx engine.EventContext, hook store.HookConfig, via, scope string, vars store.VarMap) CommandResult {
+	// Dispatch by kind before timeout resolution (SPEC-ACTIONS
+	// section 4): a notify hook never resolves a command timeout.
+	if hook.Notify != nil {
+		return r.runNotify(parent, ectx, hook.Notify.Title, hook.Notify.Body, via, scope, ectx.Feature, "", vars)
+	}
 	return r.runCmd(parent, ectx, hook.Command, EffectiveTimeoutSeconds(hook, r.Config), via, scope, ectx.Feature, "", vars)
+}
+
+// runNotify renders and executes one notify action (SPEC-ACTIONS
+// section 4): pair-render with all-missing precedence, unset/empty
+// skips recorded without calling the notifier, render errors with
+// Error only and no record, executed/spawn records with the raw
+// templates and the effective rendered title. timed_out is always
+// false for notify; stdout/stderr tails are always "".
+func (r *Runner) runNotify(parent context.Context, ectx engine.EventContext, titleRaw, bodyRaw, via, scope, feature, schedule string, vars store.VarMap) CommandResult {
+	result := CommandResult{
+		Scope: scope, Feature: feature, Schedule: schedule,
+		Kind: "notify", NotifyTitle: titleRaw, NotifyBody: bodyRaw,
+		Command: "", ExitCode: ExitCodeNotRun,
+	}
+	appendLog := func(entry LogEntry) {
+		entry.Kind = "notify"
+		entry.NotifyTitle = titleRaw
+		entry.NotifyBody = bodyRaw
+		if err := r.logWriter().Append(entry); err != nil {
+			logErr := fmt.Sprintf("log append: %v", err)
+			if result.Error != "" {
+				result.Error += "; " + logErr
+			} else {
+				result.Error = logErr
+			}
+		}
+	}
+
+	renderedTitle, renderedBody, err := RenderPlainPair(titleRaw, bodyRaw, ectx, vars)
+	if err != nil {
+		var unset *UnsetVarError
+		if errors.As(err, &unset) {
+			result.Outcome = OutcomeSkippedUnsetVar
+			result.Var = unset.Var
+			appendLog(LogEntry{
+				Ts: r.now(), Event: string(ectx.Event), PRURL: ectx.PRURL,
+				RenderedCommand: "", ExitCode: ExitCodeNotRun,
+				Via: via, Scope: scope, Feature: feature, Schedule: schedule,
+				Outcome: OutcomeSkippedUnsetVar, Var: unset.Var,
+			})
+			return result
+		}
+		result.Error = err.Error()
+		return result
+	}
+
+	if strings.TrimSpace(renderedBody) == "" {
+		result.Outcome = OutcomeSkippedEmpty
+		if strings.TrimSpace(renderedTitle) != "" {
+			result.RenderedNotifyTitle = renderedTitle
+		}
+		appendLog(LogEntry{
+			Ts: r.now(), Event: string(ectx.Event), PRURL: ectx.PRURL,
+			RenderedCommand: "", RenderedNotifyTitle: result.RenderedNotifyTitle,
+			ExitCode: ExitCodeNotRun,
+			Via:      via, Scope: scope, Feature: feature, Schedule: schedule,
+			Outcome: OutcomeSkippedEmpty,
+		})
+		return result
+	}
+
+	effectiveTitle := EffectiveNotifyTitle(renderedTitle)
+	result.RenderedNotifyTitle = effectiveTitle
+	result.RenderedCommand = renderedBody
+
+	start := time.Now()
+	exitCode, execErrText := r.execNotify(parent, ectx, vars, scope, effectiveTitle, renderedBody)
+	result.ExitCode = exitCode
+	result.TimedOut = false
+	result.DurationMs = time.Since(start).Milliseconds()
+	if execErrText != "" {
+		result.Error = execErrText
+	}
+	appendLog(LogEntry{
+		Ts: r.now(), Event: string(ectx.Event), PRURL: ectx.PRURL,
+		RenderedCommand: renderedBody, RenderedNotifyTitle: effectiveTitle,
+		ExitCode: exitCode, TimedOut: false,
+		DurationMs: result.DurationMs, StdoutTail: "", StderrTail: "",
+		Via: via, Scope: scope, Feature: feature, Schedule: schedule,
+	})
+	return result
 }
 
 // runCmd renders and executes a single command with an already
