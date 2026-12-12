@@ -148,15 +148,20 @@ func TestPollReminderLifecycleAndApprovalPersisted(t *testing.T) {
 	if entry.WaitingSince != nil || entry.LastRemindedAt != nil {
 		t.Fatalf("poll5 clock = %v/%v, want cleared on approval", entry.WaitingSince, entry.LastRemindedAt)
 	}
+	// B2: dedup state lives in EventValues (both fields = cur on a
+	// fire poll); the legacy Fired map is cleared by detection.
 	wantFired := map[string]string{
 		"review_approved": "alice:2026-12-11T15:00:00Z",
 		"ci_passed":       "head7002:2026-12-11T15:30:00Z",
 		"ready_to_merge":  "head7002",
 	}
 	for name, want := range wantFired {
-		if got := entry.Fired[name]; got != want {
-			t.Errorf("poll5 fired[%s] = %q, want %q", name, got, want)
+		if got := entry.EventValues[name]; got != (store.EventValue{Observed: want, Fired: want}) {
+			t.Errorf("poll5 event_values[%s] = %+v, want {%q %q}", name, got, want, want)
 		}
+	}
+	if len(entry.Fired) != 0 {
+		t.Errorf("poll5 legacy fired = %v, want cleared (B2 writes EventValues only)", entry.Fired)
 	}
 }
 
@@ -201,8 +206,8 @@ func TestPollStackUnblockedAfterLowerMerges(t *testing.T) {
 	if entry.StackBlockedBy != 0 {
 		t.Fatalf("poll2 upper stack_blocked_by = %d, want 0 after unblock", entry.StackBlockedBy)
 	}
-	if got := entry.Fired["stack_unblocked"]; got != "head7003:7002" {
-		t.Fatalf("poll2 upper fired = %v, want stack_unblocked key persisted", entry.Fired)
+	if got := entry.EventValues["stack_unblocked"]; got != (store.EventValue{Observed: "head7003:7002", Fired: "head7003:7002"}) {
+		t.Fatalf("poll2 upper event_values[stack_unblocked] = %+v, want head7003:7002 persisted", got)
 	}
 
 	// Poll 3: unchanged upper snapshot, merged lower not refetched.

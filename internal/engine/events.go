@@ -21,13 +21,40 @@ import (
 // Semantics decided here where the SPEC allows more than one reading
 // (all covered by tests):
 //
-//   - First-seen OPEN snapshot: there is no previous snapshot, so the
-//     per-dimension previous values are the zero values (decision "",
-//     CI category of an empty check list under this repo's require_ci,
-//     not conflicting, zero unresolved threads, failing set empty).
-//     Dimension events whose condition holds therefore fire on the
-//     first poll of a never-polled open PR — SPEC section 5 only makes
-//     first-seen *terminal* snapshots silent.
+//   - First observation seeds silently (SPEC-HOOKS-V2 D15/D17, B2):
+//     when a D17 event has no stored EventValue, detection seeds
+//     observed=fired=current and fires nothing for that event — for
+//     all 10 D17 events, including the existing 11's ten (this
+//     replaces the v1 zero-previous firing on first-seen OPEN
+//     snapshots; the owner-confirmed change means a newly tracked
+//     already-failing PR does not fire ci_failed until a later
+//     transition into failed). Trigger is absent stored value, not
+//     Previous == nil: an upgrade-day poll with a prior snapshot
+//     but no EventValues seeds the same way (accepted loss, D15).
+//     Conditions are still evaluated against the Previous snapshot
+//     with zero-value previous dimensions when Previous == nil, as
+//     they were in v1; only the dedup mechanism changed (below).
+//     pr_added (B4) will be the sole first-poll exception.
+//   - D17 two-value dedup (all events except reminder_due): per
+//     event, fire iff condition holds AND cur != stored fired.
+//     Post-poll update, in order: (1) if fired, fired = cur;
+//     (2) if the condition does not hold this poll, fired = cur
+//     silently (exit reset — this is what makes oscillation
+//     refire, e.g. ready->blocked->ready on the same head);
+//     (3) observed = cur every poll. cur is the event's dimension
+//     value; for events whose qualifying state is a condition on
+//     the current snapshot (approved, CR present, CI green/failed,
+//     conflicting, ready status, terminal state) the non-qualifying
+//     cur is "" so the exit reset stores a value that differs from
+//     any qualifying cur. new_unresolved_comment's cur is always
+//     head:count:epoch (the count itself is the dimension, so an
+//     exit poll naturally stores a different value) and
+//     stack_unblocked's cur is head:removedBlocker on the unblock
+//     poll and "" otherwise (blocked or already unblocked). The
+//     per-event table is in Detect next to the cur computations.
+//     reminder_due is excluded from D17 entirely: no EventValue is
+//     stored for it; it keeps the last_reminded_at throttle and
+//     the waiting lifecycle exactly as before.
 //   - First-seen terminal snapshot (Baseline, or Previous == nil with
 //     a MERGED/CLOSED current snapshot): wholly silent. No events at
 //     all (not just pr_merged/pr_closed) and the reminder clock is
@@ -213,7 +240,7 @@ type Event struct {
 
 // DetectInput is everything detection needs for one PR. Previous is
 // nil when the PR has no usable prior snapshot. The lifecycle fields
-// (WaitingSince, LastRemindedAt, UnresolvedEpoch, Fired,
+// (WaitingSince, LastRemindedAt, UnresolvedEpoch, EventValues,
 // PersistedCRReviewers) are the prior state.yaml values;
 // BeforeSiblings / AfterSiblings are the stack sibling lists before
 // this poll (prior snapshot states) and after it (fresh snapshot
@@ -240,7 +267,11 @@ type DetectInput struct {
 	WaitingSince         *time.Time
 	LastRemindedAt       *time.Time
 	UnresolvedEpoch      int
-	Fired                map[string]string
+	// EventValues is the prior D17 two-value dedup state
+	// (StatePR.EventValues). An absent entry for an event seeds
+	// observed=fired=current and fires nothing for it (D15). Nil
+	// means no event has ever been seeded (new PR or upgrade day).
+	EventValues map[string]store.EventValue
 
 	BeforeSiblings []Sibling
 	AfterSiblings  []Sibling
@@ -258,12 +289,12 @@ type DetectInput struct {
 
 // DetectResult is the updated lifecycle state for one PR plus the
 // events this poll produced, in SPEC 7.2 table order. The caller
-// persists Fired/WaitingSince/LastRemindedAt/UnresolvedEpoch/
+// persists EventValues/WaitingSince/LastRemindedAt/UnresolvedEpoch/
 // CRReviewers/StackBlockedBy together with the snapshot in one
 // state.yaml write (see the stamping handoff note above).
 type DetectResult struct {
 	Events          []Event
-	Fired           map[string]string
+	EventValues     map[string]store.EventValue
 	WaitingSince    *time.Time
 	LastRemindedAt  *time.Time
 	UnresolvedEpoch int
@@ -297,21 +328,33 @@ func Detect(in DetectInput, now time.Time) DetectResult {
 		before = &d
 	}
 
-	fired := copyFired(in.Fired)
+	// D17 state works on a copy of the prior EventValues map,
+	// always non-nil so the store helpers seed/update in place.
+	// The StatePR wrapper is only the helper surface: absent
+	// entries are seeded first (SeedEventValue), after which the
+	// Observed/Fired setters apply (they no-op on absent entries
+	// by contract — see store.SetEventObserved).
+	values := copyEventValues(in.EventValues)
+	d17 := store.StatePR{EventValues: values}
 	epoch := in.UnresolvedEpoch
 	if in.Previous != nil && curr.UnresolvedThreadCount < in.Previous.UnresolvedThreadCount {
 		epoch++
 	}
 	res := DetectResult{
-		Fired:           fired,
+		EventValues:     values,
 		UnresolvedEpoch: epoch,
 		CRReviewers:     after.UpdatedCRReviewers,
 		After:           after,
 		Events:          []Event{},
 	}
 
-	// Silent baseline: first-ever snapshot already terminal.
+	// Silent baseline: first-ever snapshot already terminal. The
+	// dimensions still seed (absent entries take both = current),
+	// so the stored state is complete; nothing fires.
 	if in.Baseline || (in.Previous == nil && isTerminalGitHubState(curr.State)) {
+		for _, dim := range eventDimensions(in, curr, after, before, epoch) {
+			d17.SeedEventValue(string(dim.name), dim.cur)
+		}
 		return res
 	}
 
@@ -347,118 +390,18 @@ func Detect(in DetectInput, now time.Time) DetectResult {
 			ChangesRequestedReviewers: crReviewers,
 		}
 	}
-	fire := func(name EventName, key string, ctx EventContext) {
-		if existing, ok := fired[string(name)]; ok && existing == key {
-			return
+	// Events 1-10 in SPEC 7.2 table order, each through the D17
+	// two-value rule (see eventDimensions for the per-event
+	// condition sources and cur encodings). DedupKey is the cur
+	// value, exactly the v1 dedup key material for qualifying
+	// polls.
+	for _, dim := range eventDimensions(in, curr, after, before, epoch) {
+		if !applyD17(&d17, dim) {
+			continue
 		}
-		fired[string(name)] = key
-		ctx.Event = name
-		res.Events = append(res.Events, Event{Name: name, DedupKey: key, Context: ctx})
-	}
-
-	prevDecision, prevMergeable, prevCount := "", "", 0
-	var prevFailing []string
-	prevCI := CIRollup(nil, in.RequireCI)
-	if in.Previous != nil {
-		prevDecision = in.Previous.ReviewDecision
-		prevMergeable = in.Previous.Mergeable
-		prevCount = in.Previous.UnresolvedThreadCount
-		prevFailing = failingCheckNames(in.Previous.Checks)
-		prevCI = CIRollup(in.Previous.Checks, in.RequireCI)
-	}
-
-	// 1. review_approved: decision transitions to APPROVED.
-	if prevDecision != "APPROVED" && curr.ReviewDecision == "APPROVED" {
-		approvers := approvingReviewers(curr)
-		reviewer, submitted := "", time.Time{}
-		if rev, ok := latestReviewWithState(curr, "APPROVED"); ok {
-			reviewer, submitted = rev.AuthorLogin, rev.SubmittedAt
-		}
-		key := strings.Join(approvers, ",") + ":" + formatKeyTime(submitted)
-		fire(EventReviewApproved, key, makeContext(reviewer, after.BlockedBy, approvers, nil))
-	}
-
-	// 2. review_changes_requested: latest CR reviewer's latest
-	// review became CHANGES_REQUESTED (exact review not already the
-	// previous latest for that reviewer).
-	if rev, ok := latestReviewWithState(curr, "CHANGES_REQUESTED"); ok {
-		isNew := true
-		if in.Previous != nil {
-			if prevRev, exists := latestReviewsByAuthor(*in.Previous)[strings.ToLower(rev.AuthorLogin)]; exists &&
-				prevRev.State == "CHANGES_REQUESTED" &&
-				prevRev.SubmittedAt.Equal(rev.SubmittedAt) &&
-				prevRev.CommitOid == rev.CommitOid {
-				isNew = false
-			}
-		}
-		if isNew {
-			key := fmt.Sprintf("%s:%s:%s", rev.AuthorLogin, formatKeyTime(rev.SubmittedAt), rev.CommitOid)
-			fire(EventReviewChangesRequested, key,
-				makeContext(rev.AuthorLogin, after.BlockedBy, nil, CurrentCRReviewers(curr)))
-		}
-	}
-
-	// 3. new_unresolved_comment: count increased (epoch already
-	// advanced above on a decrease).
-	if curr.UnresolvedThreadCount > prevCount {
-		key := fmt.Sprintf("%s:%d:%d", curr.HeadRefOid, curr.UnresolvedThreadCount, epoch)
-		fire(EventNewUnresolvedComment, key, makeContext("", after.BlockedBy, nil, nil))
-	}
-
-	// 4. ci_passed: transition into actual green (never from green,
-	// never for CI-none, which is not CIGreen).
-	if after.CI == CIGreen && prevCI != CIGreen {
-		key := curr.HeadRefOid + ":" + formatKeyTime(latestCompletedAt(curr.Checks))
-		fire(EventCIPassed, key, makeContext("", after.BlockedBy, nil, nil))
-	}
-
-	// 5. ci_failed: set gains a member on this head, category
-	// transitions non-failed -> failed, or the head changed (fresh
-	// failure episode on a new commit).
-	if after.CI == CIFailed {
-		freshEpisode := in.Previous == nil || in.Previous.HeadRefOid != curr.HeadRefOid || prevCI != CIFailed
-		if freshEpisode || gainsMember(after.FailingChecks, prevFailing) {
-			key := curr.HeadRefOid + ":" + strings.Join(after.FailingChecks, ",")
-			fire(EventCIFailed, key, makeContext("", after.BlockedBy, nil, nil))
-		}
-	}
-
-	// 6. pr_conflicted: mergeable becomes CONFLICTING.
-	if curr.Mergeable == "CONFLICTING" && prevMergeable != "CONFLICTING" {
-		key := curr.HeadRefOid + ":" + curr.BaseRefOid
-		fire(EventPRConflicted, key, makeContext("", after.BlockedBy, nil, nil))
-	}
-
-	// 7/8. Terminal transitions, once ever, never for a baseline
-	// (handled by the silent-baseline return above, plus the
-	// Previous != nil requirement here).
-	if in.Previous != nil {
-		if curr.State == "MERGED" && in.Previous.State != "MERGED" {
-			fire(EventPRMerged, "terminal", makeContext("", after.BlockedBy, nil, nil))
-		}
-		if curr.State == "CLOSED" && in.Previous.State != "CLOSED" {
-			fire(EventPRClosed, "terminal", makeContext("", after.BlockedBy, nil, nil))
-		}
-	}
-
-	// 9. ready_to_merge: transition into derived status row 8.
-	beforeStatus := Status("")
-	if before != nil {
-		beforeStatus = before.Status
-	}
-	if beforeStatus != StatusReadyToMerge && after.Status == StatusReadyToMerge {
-		fire(EventReadyToMerge, curr.HeadRefOid, makeContext("", after.BlockedBy, nil, nil))
-	}
-
-	// 10. stack_unblocked: blocked last poll, not blocked now,
-	// still open. BlockedBy in the context is the removed blocker.
-	if before != nil && before.StackBlocked && !after.StackBlocked && curr.State == "OPEN" {
-		removed := before.LowestPositionBlocker
-		if removed == 0 {
-			removed = before.BlockedBy
-		}
-		key := fmt.Sprintf("%s:%d", curr.HeadRefOid, removed)
-		fire(EventStackUnblocked, key, makeContext("", removed, nil, nil))
+		ctx := makeContext(dim.reviewer, dim.blockedBy, dim.approvers, dim.crReviewers)
+		ctx.Event = dim.name
+		res.Events = append(res.Events, Event{Name: dim.name, DedupKey: dim.cur, Context: ctx})
 	}
 
 	// 11. reminder_due: throttled by last_reminded_at (already
@@ -470,6 +413,230 @@ func Detect(in DetectInput, now time.Time) DetectResult {
 	}
 
 	return res
+}
+
+// eventDimension is one D17 event's poll computation: whether its
+// (v1-unchanged) condition holds against the Previous snapshot /
+// derived before-after pair, and its current dimension value cur.
+// reviewer/blockedBy/approvers/crReviewers are the event-context
+// payload, meaningful only when the dimension fires.
+type eventDimension struct {
+	name        EventName
+	cond        bool
+	cur         string
+	reviewer    string
+	blockedBy   int
+	approvers   []string
+	crReviewers []string
+}
+
+// eventDimensions computes the ten D17 dimensions in SPEC 7.2 table
+// order (reminder_due is excluded from D17 and handled separately
+// in Detect). Conditions are exactly the v1 conditions, evaluated
+// against the Previous snapshot (zero-value previous dimensions
+// when Previous == nil) and the derived before/after pair; only
+// the dedup mechanism changed in B2. Per-event cur encodings (the
+// qualifying value is the v1 dedup-key material, so Event.DedupKey
+// is unchanged on qualifying polls; the non-qualifying cur is the
+// "" exit sentinel that the D17 silent reset stores, except where
+// noted):
+//
+//	review_approved          cond: prev decision != APPROVED &&
+//	                           curr decision == APPROVED (Previous)
+//	                           cur: curr APPROVED ? sorted approvers
+//	                           joined "," + ":" + latest approval
+//	                           submittedAt : ""
+//	review_changes_requested cond: latest CR review exists and is
+//	                           not the same reviewer's exact latest
+//	                           review in Previous (reviewer+ts+
+//	                           commitOid). cur: latest CR review
+//	                           reviewer:ts:commitOid, or "" when no
+//	                           latest CR review. Single latest
+//	                           reviewer only (v1 limit kept; the
+//	                           full CR set rides in the context).
+//	new_unresolved_comment   cond: curr count > prev count
+//	                           (Previous; epoch already advanced
+//	                           on a decrease). cur: always
+//	                           headOid:count:epoch — the count is
+//	                           the dimension, so a decrease poll
+//	                           stores a different cur and the next
+//	                           rise to a previously fired count
+//	                           still differs from fired.
+//	ci_passed                cond: after CI green && prev CI not
+//	                           green. cur: green ? headOid:latest
+//	                           completedAt : "".
+//	ci_failed                cond: after CI failed && (fresh
+//	                           episode: Previous nil, head changed,
+//	                           or prev CI not failed — OR failing
+//	                           set gains a member vs Previous).
+//	                           cur: failed ? headOid:sorted failing
+//	                           set joined "," : "". Head prefix is
+//	                           kept from the v1 key so a new head
+//	                           failing the same set is a distinct
+//	                           value (the condition's fresh-episode
+//	                           arm). Losing a member: cond false,
+//	                           cur = smaller set, silent reset
+//	                           stores it, so regaining refires.
+//	pr_conflicted            cond: curr CONFLICTING && prev not.
+//	                           cur: conflicting ? headOid:baseRefOid
+//	                           : "". The "" exit on the clear poll
+//	                           is what fixes the v1 flaw where
+//	                           conflict->clear->conflict on the same
+//	                           head+base was suppressed forever.
+//	pr_merged / pr_closed    cond: Previous non-nil and state
+//	                           transitions into MERGED / CLOSED.
+//	                           cur: that terminal state ? "terminal"
+//	                           : "".
+//	ready_to_merge           cond: derived before status !=
+//	                           ready_to_merge && after status ==
+//	                           ready_to_merge (row 8). cur: ready ?
+//	                           headOid : "". The "" exit while
+//	                           blocked/not-ready refires a later
+//	                           ready poll on the same head (v1
+//	                           flaw fix).
+//	stack_unblocked          cond: before blocked && !after
+//	                           blocked && curr OPEN. cur:
+//	                           headOid:removedBlocker on the
+//	                           unblock poll, "" otherwise (blocked
+//	                           or already unblocked), so a
+//	                           re-block -> unblock cycle refires.
+func eventDimensions(in DetectInput, curr github.PR, after Derived, before *Derived, epoch int) []eventDimension {
+	prevDecision, prevMergeable, prevCount := "", "", 0
+	var prevFailing []string
+	prevCI := CIRollup(nil, in.RequireCI)
+	if in.Previous != nil {
+		prevDecision = in.Previous.ReviewDecision
+		prevMergeable = in.Previous.Mergeable
+		prevCount = in.Previous.UnresolvedThreadCount
+		prevFailing = failingCheckNames(in.Previous.Checks)
+		prevCI = CIRollup(in.Previous.Checks, in.RequireCI)
+	}
+
+	// 1. review_approved.
+	approvers := approvingReviewers(curr)
+	approvedReviewer, approvedSubmitted := "", time.Time{}
+	if rev, ok := latestReviewWithState(curr, "APPROVED"); ok {
+		approvedReviewer, approvedSubmitted = rev.AuthorLogin, rev.SubmittedAt
+	}
+	approvedCur := ""
+	if curr.ReviewDecision == "APPROVED" {
+		approvedCur = strings.Join(approvers, ",") + ":" + formatKeyTime(approvedSubmitted)
+	}
+
+	// 2. review_changes_requested.
+	crCur := ""
+	crCond := false
+	crReviewer := ""
+	var crReviewers []string
+	if rev, ok := latestReviewWithState(curr, "CHANGES_REQUESTED"); ok {
+		crCur = fmt.Sprintf("%s:%s:%s", rev.AuthorLogin, formatKeyTime(rev.SubmittedAt), rev.CommitOid)
+		crReviewer = rev.AuthorLogin
+		isNew := true
+		if in.Previous != nil {
+			if prevRev, exists := latestReviewsByAuthor(*in.Previous)[strings.ToLower(rev.AuthorLogin)]; exists &&
+				prevRev.State == "CHANGES_REQUESTED" &&
+				prevRev.SubmittedAt.Equal(rev.SubmittedAt) &&
+				prevRev.CommitOid == rev.CommitOid {
+				isNew = false
+			}
+		}
+		crCond = isNew
+		if isNew {
+			crReviewers = CurrentCRReviewers(curr)
+		}
+	}
+
+	// 7/8 inputs, computed here for table order below.
+	mergedCond := in.Previous != nil && curr.State == "MERGED" && in.Previous.State != "MERGED"
+	mergedCur := ""
+	if curr.State == "MERGED" {
+		mergedCur = "terminal"
+	}
+	closedCond := in.Previous != nil && curr.State == "CLOSED" && in.Previous.State != "CLOSED"
+	closedCur := ""
+	if curr.State == "CLOSED" {
+		closedCur = "terminal"
+	}
+
+	// 9. ready_to_merge.
+	beforeStatus := Status("")
+	if before != nil {
+		beforeStatus = before.Status
+	}
+	readyCur := ""
+	if after.Status == StatusReadyToMerge {
+		readyCur = curr.HeadRefOid
+	}
+
+	// 10. stack_unblocked.
+	stackCond := before != nil && before.StackBlocked && !after.StackBlocked && curr.State == "OPEN"
+	stackCur := ""
+	stackBlockedBy := after.BlockedBy
+	if stackCond {
+		removed := before.LowestPositionBlocker
+		if removed == 0 {
+			removed = before.BlockedBy
+		}
+		stackCur = fmt.Sprintf("%s:%d", curr.HeadRefOid, removed)
+		stackBlockedBy = removed
+	}
+
+	ciPassedCur := ""
+	if after.CI == CIGreen {
+		ciPassedCur = curr.HeadRefOid + ":" + formatKeyTime(latestCompletedAt(curr.Checks))
+	}
+	ciFailedCur := ""
+	ciFailedCond := false
+	if after.CI == CIFailed {
+		ciFailedCur = curr.HeadRefOid + ":" + strings.Join(after.FailingChecks, ",")
+		freshEpisode := in.Previous == nil || in.Previous.HeadRefOid != curr.HeadRefOid || prevCI != CIFailed
+		ciFailedCond = freshEpisode || gainsMember(after.FailingChecks, prevFailing)
+	}
+	conflictCur := ""
+	if curr.Mergeable == "CONFLICTING" {
+		conflictCur = curr.HeadRefOid + ":" + curr.BaseRefOid
+	}
+
+	return []eventDimension{
+		{name: EventReviewApproved, cond: prevDecision != "APPROVED" && curr.ReviewDecision == "APPROVED", cur: approvedCur, reviewer: approvedReviewer, blockedBy: after.BlockedBy, approvers: approvers},
+		{name: EventReviewChangesRequested, cond: crCond, cur: crCur, reviewer: crReviewer, blockedBy: after.BlockedBy, crReviewers: crReviewers},
+		{name: EventNewUnresolvedComment, cond: curr.UnresolvedThreadCount > prevCount, cur: fmt.Sprintf("%s:%d:%d", curr.HeadRefOid, curr.UnresolvedThreadCount, epoch), blockedBy: after.BlockedBy},
+		{name: EventCIPassed, cond: after.CI == CIGreen && prevCI != CIGreen, cur: ciPassedCur, blockedBy: after.BlockedBy},
+		{name: EventCIFailed, cond: ciFailedCond, cur: ciFailedCur, blockedBy: after.BlockedBy},
+		{name: EventPRConflicted, cond: curr.Mergeable == "CONFLICTING" && prevMergeable != "CONFLICTING", cur: conflictCur, blockedBy: after.BlockedBy},
+		{name: EventPRMerged, cond: mergedCond, cur: mergedCur, blockedBy: after.BlockedBy},
+		{name: EventPRClosed, cond: closedCond, cur: closedCur, blockedBy: after.BlockedBy},
+		{name: EventReadyToMerge, cond: beforeStatus != StatusReadyToMerge && after.Status == StatusReadyToMerge, cur: readyCur, blockedBy: after.BlockedBy},
+		{name: EventStackUnblocked, cond: stackCond, cur: stackCur, blockedBy: stackBlockedBy},
+	}
+}
+
+// applyD17 runs one dimension through the D17 two-value rule
+// (SPEC-HOOKS-V2 D17) against d17's stored EventValues and reports
+// whether the event fires this poll:
+//
+//   - absent stored value: seed observed=fired=cur, fire nothing
+//     (D15 seed-silently);
+//   - otherwise fire iff cond && cur != stored fired;
+//   - update: fired = cur if fired this poll, else fired = cur
+//     silently when cond does not hold (exit reset); observed =
+//     cur every poll.
+//
+// The setters are only called after the entry exists (seeded or
+// previously stored), per the store helper contract.
+func applyD17(d17 *store.StatePR, dim eventDimension) bool {
+	name := string(dim.name)
+	stored, ok := d17.GetEventValue(name)
+	if !ok {
+		d17.SeedEventValue(name, dim.cur)
+		return false
+	}
+	fire := dim.cond && dim.cur != stored.Fired
+	if fire || !dim.cond {
+		d17.SetEventFired(name, dim.cur)
+	}
+	d17.SetEventObserved(name, dim.cur)
+	return fire
 }
 
 type reminderLifecycle struct {
@@ -678,8 +845,8 @@ func formatKeyTime(t time.Time) string {
 	return t.UTC().Format(time.RFC3339Nano)
 }
 
-func copyFired(in map[string]string) map[string]string {
-	out := make(map[string]string, len(in))
+func copyEventValues(in map[string]store.EventValue) map[string]store.EventValue {
+	out := make(map[string]store.EventValue, len(in))
 	for k, v := range in {
 		out[k] = v
 	}

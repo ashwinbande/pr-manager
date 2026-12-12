@@ -230,11 +230,10 @@ type StatePR struct {
 	UnresolvedEpoch int        `yaml:"unresolved_epoch"`
 	CRReviewers     []string   `yaml:"cr_reviewers,omitempty"`
 	// Fired is the legacy v1 single-string dedup map (SPEC-HOOKS-V2
-	// section 8). B1 keeps it: engine.Detect still reads/writes it,
-	// so downgrade/new-binary behaviour is unchanged. B2 switches
-	// detection to EventValues (no longer writes Fired) and the v1
-	// strings are ignored (absent EventValues seed both values, D15).
-	// Kept for decode compat until B2 removes writes.
+	// section 8). B2 switched detection to EventValues: nothing
+	// writes Fired any more (the poll clears it on entries it
+	// detects) and the v1 strings are ignored (absent EventValues
+	// seed both values, D15). Kept for decode compat only.
 	Fired map[string]string `yaml:"fired,omitempty"`
 
 	// EventValues is the D17 two-value dedup (B1, additive schema

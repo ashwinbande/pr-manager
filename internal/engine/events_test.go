@@ -72,7 +72,12 @@ type evHarness struct {
 	waiting     *time.Time
 	last        *time.Time
 	epoch       int
-	fired       map[string]string
+	eventValues map[string]store.EventValue
+	// primed marks that the harness has already established (or
+	// deliberately skipped) the seeded EventValues for prev. Tests
+	// exercising upgrade-day seeding set primed=true with nil
+	// eventValues before the first run.
+	primed      bool
 	crReviewers []string
 	lastPoll    *time.Time
 	requireCI   bool
@@ -86,6 +91,36 @@ func (h *evHarness) run(now time.Time, curr github.PR, tracked store.TrackedPR, 
 	requireCI := h.requireCI
 	if opts.requireCI != nil {
 		requireCI = *opts.requireCI
+	}
+	// B2: a harness built with a previous snapshot represents a PR
+	// already polled at least once, so its EventValues are the ones
+	// that poll seeded from prev. Establish them by priming with an
+	// identical-snapshot Detect (absent values seed both = prev's
+	// cur values) on the first run only; the priming result's
+	// reminder/lifecycle outputs are discarded. Tests that want
+	// genuine first-observation seeding set h.primed = true (or
+	// construct the harness with prev == nil).
+	if !h.primed {
+		h.primed = true
+		if h.prev != nil && h.eventValues == nil {
+			primer := Detect(DetectInput{
+				URL:                  h.prev.URL,
+				Feature:              "Feature",
+				Repo:                 "owner/repo",
+				Previous:             h.prev,
+				Current:              *h.prev,
+				Tracked:              tracked,
+				RequireCI:            requireCI,
+				PersistedCRReviewers: h.crReviewers,
+				WaitingSince:         h.waiting,
+				LastRemindedAt:       h.last,
+				UnresolvedEpoch:      h.epoch,
+				BeforeSiblings:       opts.beforeSiblings,
+				AfterSiblings:        opts.beforeSiblings,
+				LastPollAt:           h.lastPoll,
+			}, now)
+			h.eventValues = primer.EventValues
+		}
 	}
 	res := Detect(DetectInput{
 		URL:                  curr.URL,
@@ -101,7 +136,7 @@ func (h *evHarness) run(now time.Time, curr github.PR, tracked store.TrackedPR, 
 		WaitingSince:         h.waiting,
 		LastRemindedAt:       h.last,
 		UnresolvedEpoch:      h.epoch,
-		Fired:                h.fired,
+		EventValues:          h.eventValues,
 		BeforeSiblings:       opts.beforeSiblings,
 		AfterSiblings:        opts.afterSiblings,
 		Baseline:             opts.baseline,
@@ -112,7 +147,7 @@ func (h *evHarness) run(now time.Time, curr github.PR, tracked store.TrackedPR, 
 	h.waiting = res.WaitingSince
 	h.last = res.LastRemindedAt
 	h.epoch = res.UnresolvedEpoch
-	h.fired = res.Fired
+	h.eventValues = res.EventValues
 	h.crReviewers = res.CRReviewers
 	h.lastPoll = timePtr(now)
 	return res
@@ -171,6 +206,16 @@ func detectOnce(pr github.PR, now time.Time, mutate func(*DetectInput)) DetectRe
 		mutate(&in)
 	}
 	return Detect(in, now)
+}
+
+// seededValuesFor returns the EventValues a poll of prev against
+// itself seeds (both fields = prev's cur values) — the stored
+// state a transition test's Previous snapshot implies under B2.
+func seededValuesFor(prev github.PR) map[string]store.EventValue {
+	return Detect(DetectInput{
+		URL: prev.URL, Feature: "Feature", Repo: "owner/repo",
+		Previous: &prev, Current: prev, Tracked: baseTracked(), RequireCI: true,
+	}, evNow).EventValues
 }
 
 func TestDetectUnresolvedEpochRefires(t *testing.T) {
@@ -815,8 +860,21 @@ func TestDetectBaselineTerminalSilent(t *testing.T) {
 				t.Fatalf("state %s baseline=%v: events = %+v, want silent", state, baseline, res.Events)
 			}
 			wantTimePtr(t, "waiting_since baseline", res.WaitingSince, nil)
-			if len(res.Fired) != 0 {
-				t.Fatalf("state %s baseline=%v: fired = %v, want empty", state, baseline, res.Fired)
+			// B2: baseline still fires nothing, but the D17
+			// dimensions seed (both = current) instead of the v1
+			// empty Fired map; reminder_due stays excluded.
+			if len(res.EventValues) != 10 {
+				t.Fatalf("state %s baseline=%v: event_values = %v, want 10 seeded dimensions", state, baseline, res.EventValues)
+			}
+			if _, ok := res.EventValues["reminder_due"]; ok {
+				t.Fatalf("state %s baseline=%v: reminder_due in event_values, want excluded from D17", state, baseline)
+			}
+			terminal := "pr_merged"
+			if state == "CLOSED" {
+				terminal = "pr_closed"
+			}
+			if ev := res.EventValues[terminal]; ev != (store.EventValue{Observed: "terminal", Fired: "terminal"}) {
+				t.Fatalf("state %s baseline=%v: %s = %+v, want seeded terminal", state, baseline, terminal, ev)
 			}
 		}
 	}
@@ -833,8 +891,8 @@ func TestDetectTerminalTransitionsFireOnce(t *testing.T) {
 	curr.State = "MERGED"
 	res := h.run(evNow, curr, baseTracked(), evStepOpts{})
 	wantEvents(t, res, "pr_merged")
-	if got := res.Fired["pr_merged"]; got != "terminal" {
-		t.Fatalf("fired pr_merged = %q, want terminal", got)
+	if got := res.EventValues["pr_merged"]; got != (store.EventValue{Observed: "terminal", Fired: "terminal"}) {
+		t.Fatalf("pr_merged event value = %+v, want {terminal terminal}", got)
 	}
 	wantTimePtr(t, "waiting_since after merge", res.WaitingSince, nil)
 	res = h.run(evNow.Add(time.Hour), curr, baseTracked(), evStepOpts{})
@@ -867,6 +925,7 @@ func TestDetectReviewEventKeys(t *testing.T) {
 	res := Detect(DetectInput{
 		URL: pr.URL, Feature: "Feature", Repo: "owner/repo",
 		Previous: &prev, Current: pr, Tracked: baseTracked(), RequireCI: true,
+		EventValues: seededValuesFor(prev),
 	}, evNow)
 	wantEvents(t, res, "review_approved")
 	ev := res.Events[0]
@@ -895,6 +954,7 @@ func TestDetectReviewEventKeys(t *testing.T) {
 	res = Detect(DetectInput{
 		URL: pr2.URL, Feature: "Feature", Repo: "owner/repo",
 		Previous: &prev2, Current: pr2, Tracked: baseTracked(), RequireCI: true,
+		EventValues: seededValuesFor(prev2),
 	}, evNow)
 	wantEvents(t, res, "review_changes_requested")
 	ev = res.Events[0]
@@ -987,7 +1047,7 @@ func TestDetectDedupSuppressesRefires(t *testing.T) {
 		name  string
 		prev  *github.PR
 		curr  github.PR
-		fired map[string]string
+		fired map[string]store.EventValue
 	}{
 		{
 			name: "review_approved same key",
@@ -1005,7 +1065,7 @@ func TestDetectDedupSuppressesRefires(t *testing.T) {
 				pr.Checks = []github.Check{pendingCheck("ci")}
 				return &pr
 			}(),
-			fired: map[string]string{"review_approved": "alice:2026-12-11T11:00:00Z"},
+			fired: map[string]store.EventValue{"review_approved": {Fired: "alice:2026-12-11T11:00:00Z"}},
 		},
 		{
 			name: "ci_passed same completedAt key",
@@ -1019,7 +1079,7 @@ func TestDetectDedupSuppressesRefires(t *testing.T) {
 				pr.Checks = []github.Check{pendingCheck("ci")}
 				return &pr
 			}(),
-			fired: map[string]string{"ci_passed": "head1:2026-12-11T10:00:00Z"},
+			fired: map[string]store.EventValue{"ci_passed": {Fired: "head1:2026-12-11T10:00:00Z"}},
 		},
 		{
 			name: "ci_failed gain but same set key",
@@ -1036,7 +1096,7 @@ func TestDetectDedupSuppressesRefires(t *testing.T) {
 				pr.Checks = []github.Check{failedAt("A", "2026-12-11T10:00:00Z")}
 				return &pr
 			}(),
-			fired: map[string]string{"ci_failed": "head1:A,B"},
+			fired: map[string]store.EventValue{"ci_failed": {Fired: "head1:A,B"}},
 		},
 		{
 			name: "pr_conflicted same base key",
@@ -1049,7 +1109,7 @@ func TestDetectDedupSuppressesRefires(t *testing.T) {
 				pr := evPR()
 				return &pr
 			}(),
-			fired: map[string]string{"pr_conflicted": "head1:base1"},
+			fired: map[string]store.EventValue{"pr_conflicted": {Fired: "head1:base1"}},
 		},
 		{
 			name: "pr_merged terminal key already stored",
@@ -1064,7 +1124,7 @@ func TestDetectDedupSuppressesRefires(t *testing.T) {
 				pr.Checks = []github.Check{pendingCheck("ci")}
 				return &pr
 			}(),
-			fired: map[string]string{"pr_merged": "terminal"},
+			fired: map[string]store.EventValue{"pr_merged": {Fired: "terminal"}},
 		},
 		{
 			name: "ready_to_merge same head key",
@@ -1079,7 +1139,7 @@ func TestDetectDedupSuppressesRefires(t *testing.T) {
 				pr.UnresolvedThreadCount = 1
 				return &pr
 			}(),
-			fired: map[string]string{"ready_to_merge": "head1"},
+			fired: map[string]store.EventValue{"ready_to_merge": {Fired: "head1"}},
 		},
 		{
 			name: "new_unresolved_comment same epoch key",
@@ -1093,7 +1153,7 @@ func TestDetectDedupSuppressesRefires(t *testing.T) {
 				pr.UnresolvedThreadCount = 1
 				return &pr
 			}(),
-			fired: map[string]string{"new_unresolved_comment": "head1:2:0"},
+			fired: map[string]store.EventValue{"new_unresolved_comment": {Fired: "head1:2:0"}},
 		},
 		{
 			name: "review_changes_requested same review key",
@@ -1116,7 +1176,7 @@ func TestDetectDedupSuppressesRefires(t *testing.T) {
 				}}
 				return &pr
 			}(),
-			fired: map[string]string{"review_changes_requested": "alice:2026-12-11T11:00:00Z:c9"},
+			fired: map[string]store.EventValue{"review_changes_requested": {Fired: "alice:2026-12-11T11:00:00Z:c9"}},
 		},
 	}
 	for _, tc := range cases {
@@ -1124,7 +1184,7 @@ func TestDetectDedupSuppressesRefires(t *testing.T) {
 			res := Detect(DetectInput{
 				URL: evURL, Feature: "Feature", Repo: "owner/repo",
 				Previous: tc.prev, Current: tc.curr, Tracked: baseTracked(),
-				RequireCI: true, Fired: tc.fired,
+				RequireCI: true, EventValues: tc.fired,
 			}, evNow)
 			if len(res.Events) != 0 {
 				t.Fatalf("events = %+v, want none (dedup key already fired)", res.Events)
@@ -1167,10 +1227,14 @@ func TestDetectUnchangedRepollFiresNothing(t *testing.T) {
 	}
 }
 
-func TestDetectFirstSeenOpenFiresDimensionEvents(t *testing.T) {
-	// No previous snapshot: zero-value previous dimensions, so the
-	// conditions that hold fire (SPEC 5 silences only terminal
-	// first-seen snapshots). Table order within the PR.
+func TestDetectFirstSeenOpenSeedsSilently(t *testing.T) {
+	// B2/D15 (deliberate change from the v1 expectation this test
+	// used to assert — zero-previous dimension firing): a
+	// first-seen OPEN snapshot with no stored EventValues seeds
+	// observed=fired=current for every D17 event and fires
+	// nothing, even though every dimension condition holds
+	// against the zero previous. pr_added (B4) will be the only
+	// first-poll event.
 	curr := evPR()
 	curr.ReviewDecision = "CHANGES_REQUESTED"
 	curr.LatestReviews = []github.Review{{
@@ -1185,11 +1249,25 @@ func TestDetectFirstSeenOpenFiresDimensionEvents(t *testing.T) {
 		URL: evURL, Feature: "Feature", Repo: "owner/repo",
 		Previous: nil, Current: curr, Tracked: baseTracked(), RequireCI: true,
 	}, evNow)
-	wantEvents(t, res,
-		"review_changes_requested",
-		"new_unresolved_comment",
-		"ci_failed",
-		"pr_conflicted")
+	wantEvents(t, res)
+	if len(res.EventValues) != 10 {
+		t.Fatalf("event_values = %v, want 10 seeded dimensions", res.EventValues)
+	}
+	wantSeeded := map[string]string{
+		"review_changes_requested": "alice:2026-12-11T11:00:00Z:head1",
+		"new_unresolved_comment":   "head1:2:0",
+		"ci_failed":                "head1:A",
+		"pr_conflicted":            "head1:base1",
+		"review_approved":          "",
+	}
+	for name, want := range wantSeeded {
+		if ev := res.EventValues[name]; ev != (store.EventValue{Observed: want, Fired: want}) {
+			t.Errorf("%s = %+v, want seeded {%q %q}", name, ev, want, want)
+		}
+	}
+	if _, ok := res.EventValues["reminder_due"]; ok {
+		t.Error("reminder_due stored in event_values, want excluded from D17")
+	}
 }
 
 func TestDetectOrderingWithinPR(t *testing.T) {
@@ -1210,6 +1288,7 @@ func TestDetectOrderingWithinPR(t *testing.T) {
 	res := Detect(DetectInput{
 		URL: evURL, Feature: "Feature", Repo: "owner/repo",
 		Previous: &prev, Current: curr, Tracked: baseTracked(), RequireCI: true,
+		EventValues: seededValuesFor(prev),
 	}, evNow)
 	wantEvents(t, res,
 		"review_approved",

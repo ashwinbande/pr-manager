@@ -266,6 +266,7 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 		PRs:          make(map[string]store.StatePR, len(prior.PRs)),
 	}
 	for u, entry := range prior.PRs {
+		entry.Fired = nil // legacy v1 dedup map: drop on carry-over (B2 LOW-1)
 		next.PRs[u] = entry
 	}
 
@@ -400,7 +401,7 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 				WaitingSince:         priorEntry.WaitingSince,
 				LastRemindedAt:       priorEntry.LastRemindedAt,
 				UnresolvedEpoch:      priorEntry.UnresolvedEpoch,
-				Fired:                priorEntry.Fired,
+				EventValues:          priorEntry.EventValues,
 				BeforeSiblings:       stackSiblings(feature, repo, prior.PRs, priorEntry.StackBlockedBy),
 				AfterSiblings:        stackSiblings(feature, repo, next.PRs, 0),
 				Baseline:             info.baseline,
@@ -410,7 +411,14 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 			entry.WaitingSince = detected.WaitingSince
 			entry.LastRemindedAt = detected.LastRemindedAt
 			entry.UnresolvedEpoch = detected.UnresolvedEpoch
-			entry.Fired = detected.Fired
+			// B2: detection state is EventValues now. Legacy v1
+			// Fired is never written by the detection path; clear
+			// it on entries this poll detected so the stale map
+			// drops out of state.yaml (unfetched entries keep
+			// their prior entry untouched, legacy map included,
+			// until they are fetched again or pruned).
+			entry.EventValues = detected.EventValues
+			entry.Fired = nil
 			entry.CRReviewers = detected.CRReviewers
 			entry.StackBlockedBy = detected.StackBlockedBy
 			next.PRs[tracked.URL] = entry

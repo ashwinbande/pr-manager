@@ -69,28 +69,32 @@ func (pr *StatePR) SetEventValue(event, observed, fired string) {
 	pr.EventValues[event] = EventValue{Observed: observed, Fired: fired}
 }
 
-// SetEventObserved sets only Observed, preserving Fired. On an
-// absent event it creates the entry with Fired "" — callers that
-// need a seed should use SeedEventValue first (B2).
-func (pr *StatePR) SetEventObserved(event, observed string) {
-	if pr == nil {
-		return
+// SetEventObserved sets only Observed, preserving Fired, and
+// reports whether it applied. On an absent event (or nil receiver)
+// it is a no-op returning false: it must never silently create a
+// partial {observed: cur, fired: ""} entry — that would defeat D15
+// seeding, which keys on absence. Engine detection paths must call
+// SeedEventValue first (B2); SetEventValue remains the explicit
+// full write that creates an entry.
+func (pr *StatePR) SetEventObserved(event, observed string) bool {
+	v, ok := pr.GetEventValue(event)
+	if !ok {
+		return false
 	}
-	pr.ensureEventValues()
-	v := pr.EventValues[event]
 	v.Observed = observed
 	pr.EventValues[event] = v
+	return true
 }
 
-// SetEventFired sets only Fired, preserving Observed. On an absent
-// event it creates the entry with Observed "" (see
-// SetEventObserved).
-func (pr *StatePR) SetEventFired(event, fired string) {
-	if pr == nil {
-		return
+// SetEventFired sets only Fired, preserving Observed, with the
+// same absent-event contract as SetEventObserved: no-op returning
+// false on absent/nil, never a partial {observed: "", fired: cur}.
+func (pr *StatePR) SetEventFired(event, fired string) bool {
+	v, ok := pr.GetEventValue(event)
+	if !ok {
+		return false
 	}
-	pr.ensureEventValues()
-	v := pr.EventValues[event]
 	v.Fired = fired
 	pr.EventValues[event] = v
+	return true
 }

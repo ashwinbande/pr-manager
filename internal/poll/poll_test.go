@@ -488,6 +488,9 @@ func TestUntrackedPrunedThenRetrackStartsClean(t *testing.T) {
 	entry.UnresolvedEpoch = 5
 	entry.CRReviewers = []string{"alice"}
 	entry.Fired = map[string]string{"review_approved": "alice:2026-12-11T09:00:00Z"}
+	entry.EventValues = map[string]store.EventValue{
+		"review_approved": {Observed: "alice:2026-12-11T09:00:00Z", Fired: "alice:2026-12-11T09:00:00Z"},
+	}
 	state.PRs[backend7002] = entry
 	if err := st.SaveState(state); err != nil {
 		t.Fatalf("seed lifecycle state: %v", err)
@@ -526,6 +529,12 @@ func TestUntrackedPrunedThenRetrackStartsClean(t *testing.T) {
 	}
 	if entry.UnresolvedEpoch != 0 || len(entry.Fired) != 0 || len(entry.CRReviewers) != 0 {
 		t.Errorf("re-tracked entry = %+v, want epoch 0, no fired keys, no CR reviewers", entry)
+	}
+	// B2: the pruned lifecycle (legacy Fired and EventValues alike)
+	// does not carry over; the baseline re-track seeds fresh
+	// EventValues from the terminal snapshot.
+	if ev := entry.EventValues["pr_merged"]; ev != (store.EventValue{Observed: "terminal", Fired: "terminal"}) {
+		t.Errorf("re-tracked pr_merged event value = %+v, want freshly seeded terminal", ev)
 	}
 }
 
@@ -644,8 +653,11 @@ func TestCRReviewersAddPersistRemoveAcrossPolls(t *testing.T) {
 
 	// Seed lifecycle fields. Task 8 detection owns them now: poll2
 	// (effective changes-requested) and poll3 (approved) must each
-	// CLEAR the seeded clock per SPEC 7.3, while the epoch and the
-	// seeded CR dedup key carry through untouched.
+	// CLEAR the seeded clock per SPEC 7.3, while the epoch carries
+	// through untouched. B2: the seeded CR EventValue does NOT
+	// carry through — poll1 seeded it silently (first observation),
+	// and poll2's COMMENTED latest exits the CR dimension, so the
+	// D17 silent reset stores fired=observed="".
 	state := mustState(t, st)
 	entry = state.PRs[backend7004]
 	waiting := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
@@ -653,7 +665,9 @@ func TestCRReviewersAddPersistRemoveAcrossPolls(t *testing.T) {
 	entry.WaitingSince = &waiting
 	entry.LastRemindedAt = &reminded
 	entry.UnresolvedEpoch = 7
-	entry.Fired = map[string]string{"review_changes_requested": "alice:" + ts}
+	entry.EventValues = map[string]store.EventValue{
+		"review_changes_requested": {Observed: "alice:" + ts + ":head7004", Fired: "alice:" + ts + ":head7004"},
+	}
 	state.PRs[backend7004] = entry
 	if err := st.SaveState(state); err != nil {
 		t.Fatalf("seed lifecycle fields: %v", err)
@@ -670,8 +684,11 @@ func TestCRReviewersAddPersistRemoveAcrossPolls(t *testing.T) {
 		if got.UnresolvedEpoch != 7 {
 			t.Errorf("%s unresolved_epoch = %d, want preserved 7 (thread count never changed)", stage, got.UnresolvedEpoch)
 		}
-		if got.Fired["review_changes_requested"] != "alice:"+ts {
-			t.Errorf("%s fired = %v, want preserved dedup key", stage, got.Fired)
+		if ev := got.EventValues["review_changes_requested"]; ev != (store.EventValue{}) {
+			t.Errorf("%s CR event value = %+v, want silent-reset zero (no latest CR review)", stage, ev)
+		}
+		if len(got.Fired) != 0 {
+			t.Errorf("%s legacy fired = %v, want cleared by B2 detection", stage, got.Fired)
 		}
 	}
 
@@ -712,8 +729,8 @@ func TestCRReviewersAddPersistRemoveAcrossPolls(t *testing.T) {
 		t.Errorf("poll3 events = %+v, want single review_approved by alice", res.Events)
 	}
 	assertClockCleared("poll3")
-	if got, _ := snapshotOf(t, st, backend7004); got.Fired["review_approved"] != "alice:2026-12-11T11:00:00Z" {
-		t.Errorf("poll3 fired review_approved = %q, want alice approval key persisted", got.Fired["review_approved"])
+	if got, _ := snapshotOf(t, st, backend7004); got.EventValues["review_approved"] != (store.EventValue{Observed: "alice:2026-12-11T11:00:00Z", Fired: "alice:2026-12-11T11:00:00Z"}) {
+		t.Errorf("poll3 event_values review_approved = %+v, want alice approval key persisted", got.EventValues["review_approved"])
 	}
 }
 

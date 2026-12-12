@@ -77,17 +77,28 @@ func setupFakeGH(t *testing.T, responsesDir string) string {
 }
 
 // writeBasicResponses copies the committed `basic` scenario payload
-// (OPEN, APPROVED by alice, CI green — first poll fires
-// review_approved) as responses 001..n for repeated polls.
+// (OPEN, APPROVED by alice, CI green) as responses 001..n for
+// repeated polls. Response 001 is rewritten with a null
+// reviewDecision: under B2/D15 the first poll only seeds silently,
+// so the seed poll must precede the approval transition the loop
+// test waits its hook on.
 func writeBasicResponses(t *testing.T, n int) string {
 	t.Helper()
 	payload, err := os.ReadFile(filepath.Join(fakeGHDir(t), "scenarios", "basic", "001.json"))
 	if err != nil {
 		t.Fatalf("read basic scenario: %v", err)
 	}
+	seed := strings.Replace(string(payload), `"reviewDecision": "APPROVED"`, `"reviewDecision": null`, 1)
+	if seed == string(payload) {
+		t.Fatal("basic scenario payload missing APPROVED reviewDecision to rewrite")
+	}
 	dir := t.TempDir()
 	for i := 1; i <= n; i++ {
-		writeTestFile(t, filepath.Join(dir, sprintf3(i)+".json"), string(payload))
+		body := string(payload)
+		if i == 1 {
+			body = seed
+		}
+		writeTestFile(t, filepath.Join(dir, sprintf3(i)+".json"), body)
 	}
 	return dir
 }
@@ -166,22 +177,37 @@ func TestLoopPollsImmediatelyFiresHooksWakePollsEarlyAndCancelCleansUp(t *testin
 	done := make(chan error, 1)
 	go func() { done <- loop.Run(ctx, wake) }()
 
-	// Immediate poll on start fires the review_approved hook.
-	waitFor(t, 10*time.Second, "hook file from first poll", func() bool {
-		data, err := os.ReadFile(filepath.Join(st.Dir, "hooks.txt"))
-		return err == nil && strings.Contains(string(data), "review_approved-7002")
+	// Immediate poll on start only seeds silently (B2/D15): it
+	// fetches once and fires no hook.
+	waitFor(t, 10*time.Second, "first (seed) poll fetch", func() bool {
+		return invocationCount(logPath) >= 1
 	})
 	if got := invocationCount(logPath); got != 1 {
 		t.Fatalf("invocations after first poll = %d, want 1", got)
+	}
+	if _, err := os.Stat(filepath.Join(st.Dir, "hooks.txt")); !os.IsNotExist(err) {
+		t.Fatalf("hooks.txt after seed poll: stat err=%v, want absent (seed fires nothing)", err)
 	}
 	if _, present, err := ReadPIDFile(st.DaemonPIDPath()); err != nil || !present {
 		t.Fatalf("pidfile during run: present=%v err=%v, want present", present, err)
 	}
 
-	// Wake (the SIGUSR1 path) polls early despite the hour delay.
+	// Wake (the SIGUSR1 path) polls early despite the hour delay;
+	// that poll sees the APPROVED transition and fires the hook.
 	tryWake(wake)
-	waitFor(t, 10*time.Second, "second poll after wake", func() bool {
-		return invocationCount(logPath) >= 2
+	waitFor(t, 10*time.Second, "hook file from approval poll", func() bool {
+		data, err := os.ReadFile(filepath.Join(st.Dir, "hooks.txt"))
+		return err == nil && strings.Contains(string(data), "review_approved-7002")
+	})
+	if got := invocationCount(logPath); got != 2 {
+		t.Fatalf("invocations after approval poll = %d, want 2", got)
+	}
+
+	// Another wake polls early again (identical snapshot: no new
+	// hook line, but the fetch happens).
+	tryWake(wake)
+	waitFor(t, 10*time.Second, "third poll after wake", func() bool {
+		return invocationCount(logPath) >= 3
 	})
 
 	// Cancel (the SIGTERM path) stops cleanly and removes the pidfile.

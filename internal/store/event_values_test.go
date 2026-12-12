@@ -156,14 +156,35 @@ func TestEventValueHelpers(t *testing.T) {
 	if ev, _ := pr.GetEventValue("stack"); ev != (EventValue{Observed: "7003", Fired: "7003"}) {
 		t.Errorf("stack disturbed = %+v", ev)
 	}
-	// SetEventFired on absent event creates entry (Observed "").
-	pr.SetEventFired("fresh", "v")
-	if ev, ok := pr.GetEventValue("fresh"); !ok || ev != (EventValue{Observed: "", Fired: "v"}) {
-		t.Errorf("SetEventFired absent = %+v ok=%v", ev, ok)
+	// B2 helper contract: setters on an absent event are no-ops
+	// returning false — they must not silently create a partial
+	// entry (that would defeat D15 seed-on-absent). Callers seed
+	// first (SeedEventValue) or use SetEventValue (explicit full
+	// write, which does create).
+	if pr.SetEventFired("fresh", "v") {
+		t.Error("SetEventFired on absent event = true, want false (no-op)")
+	}
+	if _, ok := pr.GetEventValue("fresh"); ok {
+		t.Error("SetEventFired on absent event created an entry, want absent")
+	}
+	if pr.SetEventObserved("fresh", "v") {
+		t.Error("SetEventObserved on absent event = true, want false (no-op)")
+	}
+	if _, ok := pr.GetEventValue("fresh"); ok {
+		t.Error("SetEventObserved on absent event created an entry, want absent")
+	}
+	pr.SetEventValue("fresh", "obs", "fir")
+	if ev, ok := pr.GetEventValue("fresh"); !ok || ev != (EventValue{Observed: "obs", Fired: "fir"}) {
+		t.Errorf("SetEventValue on absent = %+v ok=%v, want explicit full write", ev, ok)
 	}
 	// Nil receiver is a safe no-op.
 	var nilPR *StatePR
-	nilPR.SetEventObserved("x", "y")
+	if nilPR.SetEventObserved("x", "y") {
+		t.Error("nil receiver SetEventObserved = true, want false")
+	}
+	if nilPR.SetEventFired("x", "y") {
+		t.Error("nil receiver SetEventFired = true, want false")
+	}
 	if nilPR.SeedEventValue("x", "y") {
 		t.Error("nil receiver SeedEventValue = true, want false")
 	}
