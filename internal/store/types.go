@@ -204,6 +204,14 @@ type State struct {
 	PollError    string             `yaml:"poll_error,omitempty"`
 	PRs          map[string]StatePR `yaml:"prs,omitempty"`
 
+	// Features is per-feature aggregate dedup state (SPEC-HOOKS-V2
+	// section 8, C1): keyed by feature name, garbage-collected by
+	// each poll to names present in tracking (archived features are
+	// still in tracking, so their state is kept). Nil on a legacy
+	// state.yaml without a features key (upgrade path). C1 only
+	// carries/GCs it; C2 computes and seeds the bools.
+	Features map[string]StateFeature `yaml:"features,omitempty"`
+
 	// Poll backoff bookkeeping (Task 5, additive within schema v1):
 	// PollErrorAt is when PollError was recorded; ConsecutivePollFailures
 	// counts consecutive polls with at least one per-repo fetch failure
@@ -214,6 +222,14 @@ type State struct {
 	PollErrorAt             *time.Time `yaml:"poll_error_at,omitempty"`
 	ConsecutivePollFailures int        `yaml:"consecutive_poll_failures,omitempty"`
 	NextPollDelaySeconds    int        `yaml:"next_poll_delay_seconds,omitempty"`
+}
+
+// StateFeature is one feature's daemon dedup state (SPEC-HOOKS-V2
+// section 8): Aggregates maps a feature-event name to its last stored
+// bool. C2 fires on a false->true flip in a poll and seeds silently
+// when no stored value exists yet (D15).
+type StateFeature struct {
+	Aggregates map[string]bool `yaml:"aggregates,omitempty"`
 }
 
 // StatePR is one PR's daemon snapshot record. Snapshot is opaque here: the

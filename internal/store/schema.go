@@ -255,6 +255,17 @@ var StateSchema = fieldsSchema(map[string]*Schema{
 			"last_poll_at": leafSchema(),
 		}),
 	},
+	// C1 per-feature aggregate bools (additive, schema v1): feature
+	// names and event names are dynamic keys; values are bool leaves.
+	"features": {
+		AllowAnyKeys: true,
+		Elem: fieldsSchema(map[string]*Schema{
+			"aggregates": {
+				AllowAnyKeys: true,
+				Elem:         leafSchema(),
+			},
+		}),
+	},
 })
 
 // UISchema is the known-key schema for ui.yaml (SPEC section 4.3).

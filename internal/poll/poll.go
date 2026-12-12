@@ -209,8 +209,12 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 	// abort before any fetch or write. (Empty URLs cannot reach
 	// here: the tolerant tracking decode aborts on a missing url.)
 	trackedSet := map[string]bool{}
+	// Feature names currently in tracking (archived included: they
+	// stay in tracking.Features), for the feature-state GC below.
+	trackedFeatureNames := map[string]bool{}
 	var orderedURLs []string
 	for _, feature := range tracking.Features {
+		trackedFeatureNames[feature.Name] = true
 		for _, tracked := range feature.PRs {
 			u := tracked.URL
 			if trackedSet[u] {
@@ -264,10 +268,26 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 		PollError:    prior.PollError,
 		PollErrorAt:  prior.PollErrorAt,
 		PRs:          make(map[string]store.StatePR, len(prior.PRs)),
+		Features:     make(map[string]store.StateFeature, len(prior.Features)),
 	}
 	for u, entry := range prior.PRs {
 		entry.Fired = nil // legacy v1 dedup map: drop on carry-over (B2 LOW-1)
 		next.PRs[u] = entry
+	}
+	// Feature aggregate state carries over untouched (deep copy, so
+	// the GC below and C2 writes never alias the prior map); the GC
+	// after the fetch loop prunes it to current tracking names. The
+	// detection pass below writes back only PR entries, so this map
+	// survives next-state building unchanged.
+	for name, feature := range prior.Features {
+		if feature.Aggregates != nil {
+			aggregates := make(map[string]bool, len(feature.Aggregates))
+			for event, value := range feature.Aggregates {
+				aggregates[event] = value
+			}
+			feature.Aggregates = aggregates
+		}
+		next.Features[name] = feature
 	}
 
 	client := p.Client
@@ -353,6 +373,21 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 		if !trackedSet[u] {
 			delete(next.PRs, u)
 			result.Pruned++
+		}
+	}
+
+	// Feature-state GC (SPEC-HOOKS-V2 section 8, C1): prune aggregates
+	// to names present in tracking. Archived features are still in
+	// tracking, so their state is retained (and goes stale while
+	// archived, D19; C4 owns unarchive reseeding). A rename (hand-edit
+	// of name in tracking.yaml) orphans the old name here; the new
+	// name stays absent until C2 seeds it. Accepted limitation:
+	// delete+recreate with the same name within one poll interval
+	// keeps the old state — GC runs only at poll, and the daemon is
+	// the sole state writer (the CLI cannot GC).
+	for name := range next.Features {
+		if !trackedFeatureNames[name] {
+			delete(next.Features, name)
 		}
 	}
 
