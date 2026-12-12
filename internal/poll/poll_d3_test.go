@@ -29,7 +29,10 @@ func writeTrackingD3(t *testing.T, st *store.Store, content string) {
 }
 
 // scheduleYAML renders one schedules entry at the given indent
-// (spaces before the schedule name). extra lines are appended as-is.
+// (spaces before the schedule name) in actions: form (SPEC-ACTIONS
+// A5). extra lines are schedule-level fields (mode/expiry) rendered
+// before actions:, except a timeout_seconds line, which lands on
+// the single command action.
 func scheduleYAML(indent, name, cron, tz, command, extra string) string {
 	var b strings.Builder
 	b.WriteString(indent + name + ":\n")
@@ -37,9 +40,18 @@ func scheduleYAML(indent, name, cron, tz, command, extra string) string {
 	if tz != "" {
 		b.WriteString(indent + "  timezone: " + tz + "\n")
 	}
-	b.WriteString(indent + "  command: " + strconv.Quote(command) + "\n")
-	if extra != "" {
-		b.WriteString(extra)
+	timeout := ""
+	for _, line := range strings.SplitAfter(extra, "\n") {
+		if strings.Contains(line, "timeout_seconds:") {
+			timeout = strings.TrimSpace(line)
+		} else if line != "" {
+			b.WriteString(line)
+		}
+	}
+	b.WriteString(indent + "  actions:\n")
+	b.WriteString(indent + "    - command: " + strconv.Quote(command) + "\n")
+	if timeout != "" {
+		b.WriteString(indent + "      " + timeout + "\n")
 	}
 	return b.String()
 }

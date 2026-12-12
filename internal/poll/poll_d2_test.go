@@ -73,7 +73,7 @@ func TestPollOnceScheduleStateGC(t *testing.T) {
 	t.Run("removed PR schedule pruned, kept schedule untouched", func(t *testing.T) {
 		st, _, poller, _ := newEnv(t, openResponses(t), backend7002)
 		seedPR(t, st, map[string]store.ScheduleState{"daily": daily, "weekly": weekly})
-		writeTrackingRaw(t, st, "tracking_version: 1\nfeatures:\n  - name: Feature\n    prs:\n      - url: "+backend7002+"\n        stack: 1\n        schedules:\n          daily:\n            cron: \"0 9 * * *\"\n            timezone: UTC\n            command: \"echo daily\"\n")
+		writeTrackingRaw(t, st, "tracking_version: 1\nfeatures:\n  - name: Feature\n    prs:\n      - url: "+backend7002+"\n        stack: 1\n        schedules:\n          daily:\n            cron: \"0 9 * * *\"\n            timezone: UTC\n            actions:\n            - command: \"echo daily\"\n")
 
 		res := mustPoll(t, &poller)
 		if !res.OK() || res.Fetched != 1 {
@@ -89,7 +89,7 @@ func TestPollOnceScheduleStateGC(t *testing.T) {
 	t.Run("renamed PR schedule: old pruned, new baselined by D3", func(t *testing.T) {
 		st, _, poller, _ := newEnv(t, openResponses(t), backend7002)
 		seedPR(t, st, map[string]store.ScheduleState{"daily": daily})
-		writeTrackingRaw(t, st, "tracking_version: 1\nfeatures:\n  - name: Feature\n    prs:\n      - url: "+backend7002+"\n        stack: 1\n        schedules:\n          daytime:\n            cron: \"0 9 * * *\"\n            timezone: UTC\n            command: \"echo daily\"\n")
+		writeTrackingRaw(t, st, "tracking_version: 1\nfeatures:\n  - name: Feature\n    prs:\n      - url: "+backend7002+"\n        stack: 1\n        schedules:\n          daytime:\n            cron: \"0 9 * * *\"\n            timezone: UTC\n            actions:\n            - command: \"echo daily\"\n")
 
 		res := mustPoll(t, &poller)
 		if !res.OK() || res.Fetched != 1 {
@@ -115,7 +115,7 @@ func TestPollOnceScheduleStateGC(t *testing.T) {
 		seedFeatures(t, st, map[string]store.StateFeature{
 			"Feature": {Schedules: map[string]store.ScheduleState{"monthly": monthly, "yearly": weekly}},
 		})
-		writeTrackingRaw(t, st, "tracking_version: 1\nfeatures:\n  - name: Feature\n    schedules:\n      monthly:\n        cron: \"0 0 1 * *\"\n        timezone: Europe/Berlin\n        command: \"echo monthly\"\n    prs: []\n")
+		writeTrackingRaw(t, st, "tracking_version: 1\nfeatures:\n  - name: Feature\n    schedules:\n      monthly:\n        cron: \"0 0 1 * *\"\n        timezone: Europe/Berlin\n        actions:\n        - command: \"echo monthly\"\n    prs: []\n")
 
 		res := mustPoll(t, &poller)
 		if !res.OK() || res.Fetched != 0 {
@@ -153,7 +153,7 @@ func TestPollOnceScheduleStateGC(t *testing.T) {
 			"Feature": {Schedules: map[string]store.ScheduleState{"monthly": monthly}},
 			"Gone":    {Schedules: map[string]store.ScheduleState{"monthly": monthly}},
 		})
-		writeTrackingRaw(t, st, "tracking_version: 1\nfeatures:\n  - name: Feature\n    schedules:\n      monthly:\n        cron: \"0 0 1 * *\"\n        timezone: Europe/Berlin\n        command: \"echo monthly\"\n    prs: []\n")
+		writeTrackingRaw(t, st, "tracking_version: 1\nfeatures:\n  - name: Feature\n    schedules:\n      monthly:\n        cron: \"0 0 1 * *\"\n        timezone: Europe/Berlin\n        actions:\n        - command: \"echo monthly\"\n    prs: []\n")
 
 		res := mustPoll(t, &poller)
 		if !res.OK() || res.Fetched != 0 {

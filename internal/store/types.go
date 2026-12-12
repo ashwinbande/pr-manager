@@ -76,14 +76,23 @@ func EffectiveTimeoutSeconds(hook HookConfig, cfg Config) int {
 	return DefaultHookTimeoutSeconds
 }
 
-// HookConfig is one configured hook command (SPEC section 8.1).
-// Mode is the per-entry feature-hook mode (SPEC-HOOKS-V2 section 3):
-// ""/"per_pr" runs per PR, "feature" runs once per feature. It is
-// absent on global and PR-scope hooks.
+// NotifyConfig is the notify action payload (SPEC-ACTIONS section 2):
+// a mapping with optional title and required body. No scalar shorthand.
+type NotifyConfig struct {
+	Title string `yaml:"title,omitempty"`
+	Body  string `yaml:"body"`
+}
+
+// HookConfig is one action item (SPEC-ACTIONS section 2): exactly one
+// kind — Command XOR Notify. Mode is the per-entry feature-hook mode
+// (SPEC-HOOKS-V2 section 3): ""/"per_pr" runs per PR, "feature" runs
+// once per feature. It is absent on global and PR-scope hooks and
+// rejected inside schedule actions (schedule-level mode governs).
 type HookConfig struct {
-	Command        string `yaml:"command"`
-	TimeoutSeconds *int   `yaml:"timeout_seconds,omitempty"`
-	Mode           string `yaml:"mode,omitempty"`
+	Command        string        `yaml:"command,omitempty"`
+	Notify         *NotifyConfig `yaml:"notify,omitempty"`
+	TimeoutSeconds *int          `yaml:"timeout_seconds,omitempty"`
+	Mode           string        `yaml:"mode,omitempty"`
 }
 
 // ScheduleConfig is one per-entry schedule (SPEC-HOOKS-V2 sections
@@ -92,12 +101,12 @@ type HookConfig struct {
 // stays a string here so a bad value cannot fail struct decode
 // wholesale at this stage.
 type ScheduleConfig struct {
-	Cron           string `yaml:"cron"`
-	Timezone       string `yaml:"timezone,omitempty"`
-	Mode           string `yaml:"mode,omitempty"`
-	Command        string `yaml:"command"`
-	TimeoutSeconds *int   `yaml:"timeout_seconds,omitempty"`
-	Expiry         string `yaml:"expiry,omitempty"`
+	Cron     string       `yaml:"cron"`
+	Timezone string       `yaml:"timezone,omitempty"`
+	Mode     string       `yaml:"mode,omitempty"`
+	Expiry   string       `yaml:"expiry,omitempty"`
+	Actions  []HookConfig `yaml:"actions"` // required, >= 1 valid action (SPEC-ACTIONS A5)
+	// Command / TimeoutSeconds deleted (A5 breaking change).
 }
 
 // VarMap is a vars block decoded verbatim: every value keeps its

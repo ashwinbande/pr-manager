@@ -146,7 +146,7 @@ features:
 }
 
 // D3 helper contract (D2): cron/tz change (trimmed compare) needs
-// a reset; identical or command/expiry-only changes do not.
+// a reset; identical or action/expiry-only changes do not.
 func TestScheduleStateNeedsReset(t *testing.T) {
 	stored := ScheduleState{Cron: "0 9 * * *", Timezone: "UTC"}
 	cases := []struct {
@@ -154,13 +154,13 @@ func TestScheduleStateNeedsReset(t *testing.T) {
 		cfg  ScheduleConfig
 		want bool
 	}{
-		{"same", ScheduleConfig{Cron: "0 9 * * *", Timezone: "UTC", Command: "echo a"}, false},
-		{"command only", ScheduleConfig{Cron: "0 9 * * *", Timezone: "UTC", Command: "echo b"}, false},
-		{"expiry only", ScheduleConfig{Cron: "0 9 * * *", Timezone: "UTC", Command: "echo a", Expiry: "1h"}, false},
-		{"cron changed", ScheduleConfig{Cron: "0 10 * * *", Timezone: "UTC", Command: "echo a"}, true},
-		{"tz changed", ScheduleConfig{Cron: "0 9 * * *", Timezone: "Europe/Berlin", Command: "echo a"}, true},
-		{"tz cleared", ScheduleConfig{Cron: "0 9 * * *", Command: "echo a"}, true},
-		{"surrounding space", ScheduleConfig{Cron: " 0 9 * * * ", Timezone: " UTC ", Command: "echo a"}, false},
+		{"same", ScheduleConfig{Cron: "0 9 * * *", Timezone: "UTC", Actions: []HookConfig{{Command: "echo a"}}}, false},
+		{"action only", ScheduleConfig{Cron: "0 9 * * *", Timezone: "UTC", Actions: []HookConfig{{Command: "echo b"}}}, false},
+		{"expiry only", ScheduleConfig{Cron: "0 9 * * *", Timezone: "UTC", Actions: []HookConfig{{Command: "echo a"}}, Expiry: "1h"}, false},
+		{"cron changed", ScheduleConfig{Cron: "0 10 * * *", Timezone: "UTC", Actions: []HookConfig{{Command: "echo a"}}}, true},
+		{"tz changed", ScheduleConfig{Cron: "0 9 * * *", Timezone: "Europe/Berlin", Actions: []HookConfig{{Command: "echo a"}}}, true},
+		{"tz cleared", ScheduleConfig{Cron: "0 9 * * *", Actions: []HookConfig{{Command: "echo a"}}}, true},
+		{"surrounding space", ScheduleConfig{Cron: " 0 9 * * * ", Timezone: " UTC ", Actions: []HookConfig{{Command: "echo a"}}}, false},
 	}
 	for _, tc := range cases {
 		if got := stored.NeedsReset(tc.cfg); got != tc.want {

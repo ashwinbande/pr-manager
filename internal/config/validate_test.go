@@ -179,7 +179,7 @@ func TestValidateHooksShapeAndEvents(t *testing.T) {
 		{
 			"missing command",
 			"config_version: 1\nhooks:\n  ci_failed:\n    - timeout_seconds: 10\n",
-			"missing its required command",
+			"must have command or notify",
 		},
 		{
 			"empty command",

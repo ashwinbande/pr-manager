@@ -62,8 +62,8 @@ vars: {}
 hooks: {}
 # Schedules have no global block in this file: they live on feature/PR entries in tracking.yaml (owner-trusted, SPEC section 8.7). Examples (commented, in tracking.yaml):
 # schedules:
-#   daily_nudge: {cron: "0 9 * * 1-5", timezone: Asia/Kolkata, expiry: 1h, command: "echo nudge $PR_MANAGER_PR_URL"} # PR entry example
-# Feature entry example: morning_digest: {cron: "0 9 * * 1-5", mode: feature, command: "echo digest {{feature_pr_count}}"}
+#   daily_nudge: {cron: "0 9 * * 1-5", timezone: Asia/Kolkata, expiry: 1h, actions: [{command: "echo nudge $PR_MANAGER_PR_URL"}]} # PR entry example
+# Feature entry example: morning_digest: {cron: "0 9 * * 1-5", mode: feature, actions: [{command: "echo digest {{feature_pr_count}}"}]}
 # Keybindings map extra owner keys to shell commands with the selected PR as context. It ships empty (no keys run commands).
 # To bind a key, replace keybindings: {} below with entries like the commented example:
 # G: "open -a Slack && echo watching {{pr_url}}"

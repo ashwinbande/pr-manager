@@ -80,24 +80,43 @@ type TrackingField struct {
 // AllowAnyKeys, values opaque YAML of any shape.
 var dynamicVarsSchema = &Schema{AllowAnyKeys: true}
 
-func dynamicHooksSchema(withMode bool) *Schema {
+// notifySchema is the notify: value schema (SPEC-ACTIONS section 2):
+// a mapping with keys title/body only. Unknown keys inside notify hit
+// the schema walk at the scope's bar.
+func notifySchema() *Schema {
+	return fieldsSchema(map[string]*Schema{
+		"title": leafSchema(),
+		"body":  leafSchema(),
+	})
+}
+
+// hookItemFields is the known-key set of one action item (global hook,
+// entry hook, or schedule action). withMode adds mode (feature hooks
+// only); schedule actions carry no mode.
+func hookItemFields(withMode bool) map[string]*Schema {
 	fields := map[string]*Schema{
 		"command":         leafSchema(),
+		"notify":          notifySchema(),
 		"timeout_seconds": leafSchema(),
 	}
 	if withMode {
 		fields["mode"] = leafSchema()
 	}
-	return &Schema{AllowAnyKeys: true, Elem: &Schema{Elem: fieldsSchema(fields)}}
+	return fields
+}
+
+func dynamicHooksSchema(withMode bool) *Schema {
+	return &Schema{AllowAnyKeys: true, Elem: &Schema{Elem: fieldsSchema(hookItemFields(withMode))}}
 }
 
 func dynamicSchedulesSchema(withMode bool) *Schema {
 	fields := map[string]*Schema{
-		"cron":            leafSchema(),
-		"timezone":        leafSchema(),
-		"command":         leafSchema(),
-		"timeout_seconds": leafSchema(),
-		"expiry":          leafSchema(),
+		"cron":     leafSchema(),
+		"timezone": leafSchema(),
+		"expiry":   leafSchema(),
+		// SPEC-ACTIONS A5: no schedule-level command/timeout_seconds.
+		// actions elements are action items with no mode.
+		"actions": {Elem: fieldsSchema(hookItemFields(false))},
 	}
 	if withMode {
 		fields["mode"] = leafSchema()
@@ -205,10 +224,7 @@ var ConfigSchema = fieldsSchema(map[string]*Schema{
 	"hooks": {
 		AllowAnyKeys: true,
 		Elem: &Schema{
-			Elem: fieldsSchema(map[string]*Schema{
-				"command":         leafSchema(),
-				"timeout_seconds": leafSchema(),
-			}),
+			Elem: fieldsSchema(hookItemFields(false)),
 		},
 	},
 	"keybindings": {AllowAnyKeys: true},

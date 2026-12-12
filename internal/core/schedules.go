@@ -135,8 +135,10 @@ func validateScheduleInput(scope string, in ScheduleInput) (store.ScheduleConfig
 	cfg := store.ScheduleConfig{
 		Cron:     strings.TrimSpace(in.Cron),
 		Timezone: strings.TrimSpace(in.Timezone),
-		Command:  in.Command,
 	}
+	// T1 bridge (T5 owns the full node reader/writer + notify flags):
+	// the single --command initial action is built at the successful
+	// end of this function (see below).
 	if cfg.Cron == "" {
 		return cfg, usageError("invalid_schedule_cron",
 			"schedule cron must not be empty",
@@ -173,13 +175,10 @@ func validateScheduleInput(scope string, in ScheduleInput) (store.ScheduleConfig
 		}
 		// d == 0 ("0"): unset — omit the field.
 	}
-	if in.Timeout != nil {
-		if *in.Timeout <= 0 {
-			return cfg, usageError("invalid_timeout",
-				fmt.Sprintf("schedule timeout must be positive, got %d", *in.Timeout),
-				"Pass --timeout <positive seconds> or omit --timeout")
-		}
-		cfg.TimeoutSeconds = in.Timeout
+	if in.Timeout != nil && *in.Timeout <= 0 {
+		return cfg, usageError("invalid_timeout",
+			fmt.Sprintf("schedule timeout must be positive, got %d", *in.Timeout),
+			"Pass --timeout <positive seconds> or omit --timeout")
 	}
 	switch scope {
 	case "pr":
@@ -202,7 +201,18 @@ func validateScheduleInput(scope string, in ScheduleInput) (store.ScheduleConfig
 			}
 		}
 	}
+	cfg.Actions = []store.HookConfig{{Command: in.Command, TimeoutSeconds: in.Timeout}}
 	return cfg, nil
+}
+
+// firstScheduleAction is the T1 bridge accessor (T5 replaces the
+// result/list views with affected-action shapes): the schedule's
+// first action, or an empty action for an actions-less schedule.
+func firstScheduleAction(cfg store.ScheduleConfig) store.HookConfig {
+	if len(cfg.Actions) > 0 {
+		return cfg.Actions[0]
+	}
+	return store.HookConfig{}
 }
 
 // --- Node-tree schedules-block helpers ---------------------------------------
@@ -235,8 +245,9 @@ func ensureSchedulesBlock(entry *yaml.Node) (*yaml.Node, error) {
 }
 
 // scheduleEntryNode builds the node for a stored schedule: cron,
-// timezone, mode, command, timeout_seconds, expiry (each optional
-// field only when set).
+// timezone?, mode?, expiry?, then actions: (T1 bridge shape; T5 owns
+// the full writer contract). Each action writes command first, then
+// timeout_seconds when set.
 func scheduleEntryNode(cfg store.ScheduleConfig) *yaml.Node {
 	item := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	add := func(key, value string) {
@@ -249,13 +260,19 @@ func scheduleEntryNode(cfg store.ScheduleConfig) *yaml.Node {
 	if cfg.Mode != "" {
 		add("mode", cfg.Mode)
 	}
-	add("command", cfg.Command)
-	if cfg.TimeoutSeconds != nil {
-		item.Content = append(item.Content, store.StringNode("timeout_seconds"), store.IntNode(int64(*cfg.TimeoutSeconds)))
-	}
 	if cfg.Expiry != "" {
 		add("expiry", cfg.Expiry)
 	}
+	actions := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+	for _, act := range cfg.Actions {
+		actionItem := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		actionItem.Content = append(actionItem.Content, store.StringNode("command"), store.StringNode(act.Command))
+		if act.TimeoutSeconds != nil {
+			actionItem.Content = append(actionItem.Content, store.StringNode("timeout_seconds"), store.IntNode(int64(*act.TimeoutSeconds)))
+		}
+		actions.Content = append(actions.Content, actionItem)
+	}
+	item.Content = append(item.Content, store.StringNode("actions"), actions)
 	return item
 }
 
@@ -361,13 +378,14 @@ func (s *Service) scheduleListEntries(scope string, schedules map[string]store.S
 	out := make([]ScheduleListEntry, 0, len(schedules))
 	for _, name := range sortedScheduleNames(schedules) {
 		cfg := schedules[name]
+		action := firstScheduleAction(cfg)
 		entry := ScheduleListEntry{
 			Name:           name,
 			Cron:           cfg.Cron,
 			Timezone:       cfg.Timezone,
 			Expiry:         cfg.Expiry,
-			TimeoutSeconds: cfg.TimeoutSeconds,
-			Command:        cfg.Command,
+			TimeoutSeconds: action.TimeoutSeconds,
+			Command:        action.Command,
 		}
 		if scope == "feature" {
 			entry.Mode = effectiveScheduleMode(cfg.Mode)
@@ -421,10 +439,11 @@ func featureScheduleSlots(st *store.State, name string) map[string]store.Schedul
 }
 
 func scheduleMutationResult(scope, feature, url, name string, cfg store.ScheduleConfig) ScheduleMutationResult {
+	action := firstScheduleAction(cfg)
 	return ScheduleMutationResult{
 		Scope: scope, Feature: feature, URL: url, Name: name,
 		Cron: cfg.Cron, Timezone: cfg.Timezone, Expiry: cfg.Expiry,
-		TimeoutSeconds: cfg.TimeoutSeconds, Command: cfg.Command, Mode: cfg.Mode,
+		TimeoutSeconds: action.TimeoutSeconds, Command: action.Command, Mode: cfg.Mode,
 	}
 }
 
@@ -521,8 +540,9 @@ func (s *Service) RemovePRSchedule(ref PRRef, name string) (ScheduleMutationResu
 		result.Cron = removed.Cron
 		result.Timezone = removed.Timezone
 		result.Expiry = removed.Expiry
-		result.TimeoutSeconds = removed.TimeoutSeconds
-		result.Command = removed.Command
+		action := firstScheduleAction(removed)
+		result.TimeoutSeconds = action.TimeoutSeconds
+		result.Command = action.Command
 		result.Mode = removed.Mode
 		return nil
 	})
@@ -662,8 +682,9 @@ func (s *Service) RemoveFeatureSchedule(featureName, name string) (ScheduleMutat
 		result.Cron = removed.Cron
 		result.Timezone = removed.Timezone
 		result.Expiry = removed.Expiry
-		result.TimeoutSeconds = removed.TimeoutSeconds
-		result.Command = removed.Command
+		action := firstScheduleAction(removed)
+		result.TimeoutSeconds = action.TimeoutSeconds
+		result.Command = action.Command
 		result.Mode = removed.Mode
 		return nil
 	})
@@ -716,11 +737,24 @@ func removeScheduleOnEntry(entry *yaml.Node, scope, name string) (store.Schedule
 		removed.Cron = scalarValue(node, "cron")
 		removed.Timezone = scalarValue(node, "timezone")
 		removed.Mode = scalarValue(node, "mode")
-		removed.Command = scalarValue(node, "command")
 		removed.Expiry = scalarValue(node, "expiry")
-		if tNode := store.MappingGet(node, "timeout_seconds"); tNode != nil {
-			if n, cerr := parseScheduleTimeout(tNode.Value); cerr == nil {
-				removed.TimeoutSeconds = &n
+		// T1 bridge: carry the first action's command/timeout (T5
+		// owns the full affected-action result). An old-shape node
+		// (no actions:) yields an empty action, as in section 6.
+		if actionsNode := store.MappingGet(node, "actions"); actionsNode != nil && actionsNode.Kind == yaml.SequenceNode && len(actionsNode.Content) > 0 {
+			if first := actionsNode.Content[0]; first != nil && first.Kind == yaml.MappingNode {
+				act := store.HookConfig{Command: scalarValue(first, "command")}
+				if act.Command == "" {
+					if notifyNode := store.MappingGet(first, "notify"); notifyNode != nil && notifyNode.Kind == yaml.MappingNode {
+						act.Notify = &store.NotifyConfig{Title: scalarValue(notifyNode, "title"), Body: scalarValue(notifyNode, "body")}
+					}
+				}
+				if tNode := store.MappingGet(first, "timeout_seconds"); tNode != nil {
+					if n, cerr := parseScheduleTimeout(tNode.Value); cerr == nil {
+						act.TimeoutSeconds = &n
+					}
+				}
+				removed.Actions = []store.HookConfig{act}
 			}
 		}
 	}
@@ -744,7 +778,9 @@ func parseScheduleTimeout(raw string) (int, error) {
 
 // scheduleTestRun builds one HookTestRun for a schedule config.
 func scheduleTestRun(scope, feature, name string, cfg store.ScheduleConfig, global store.Config, ctx engine.EventContext, vars store.VarMap) HookTestRun {
-	hook := store.HookConfig{Command: cfg.Command, TimeoutSeconds: cfg.TimeoutSeconds}
+	// T1 bridge: first action only (T3 expands all actions; T2 pins
+	// notify timeout to 0).
+	hook := firstScheduleAction(cfg)
 	return HookTestRun{
 		Scope: scope, Feature: feature, Hook: hook,
 		TimeoutSeconds: store.EffectiveTimeoutSeconds(hook, global),

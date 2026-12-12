@@ -538,11 +538,12 @@ features:
       zeta: 007
       alpha: 1.0 # alpha note
     schedules:
-      zeta_sched: {cron: "0 9 * * *", command: "echo z"}
+      zeta_sched: {cron: "0 9 * * *", actions: [{command: "echo z"}]}
       alpha_sched:
         cron: "0 8 * * *"
         # sched comment inside
-        command: "echo a"
+        actions:
+          - command: "echo a"
     prs:
       - url: https://github.com/a/b/pull/1
         stack: 1
@@ -551,7 +552,7 @@ features:
           ci_failed:
             - command: "echo pr"
         schedules:
-          daily: {cron: "0 9 * * 1-5", command: "echo daily"}
+          daily: {cron: "0 9 * * 1-5", actions: [{command: "echo daily"}]}
 `)
 	if err := CompleteTracking(doc); err != nil {
 		t.Fatalf("CompleteTracking: %v", err)
@@ -683,10 +684,12 @@ features:
     schedules:
       daily:
         cron: "0 9 * * *"
-        command: "echo 1"
+        actions:
+          - command: "echo 1"
       daily:
         cron: "0 10 * * *"
-        command: "echo 2"
+        actions:
+          - command: "echo 2"
     prs: []
 `,
 	}
@@ -748,9 +751,10 @@ features:
         cron: "0 9 * * 1-5"
         timezone: Asia/Kolkata
         mode: per_pr
-        command: "echo sched"
-        timeout_seconds: 30
         expiry: 1h
+        actions:
+          - command: "echo sched"
+            timeout_seconds: 30
     prs:
       - url: https://github.com/a/b/pull/1
         stack: 1
@@ -759,7 +763,7 @@ features:
           ci_failed:
             - command: "echo pr"
         schedules:
-          daily: {cron: "0 9 * * *", command: "echo daily"}
+          daily: {cron: "0 9 * * *", actions: [{command: "echo daily"}]}
 `
 	f := &NodeFile{doc: mustParseDocForComplete(t, text)}
 	tr, err := DecodeTracking(f)
@@ -790,8 +794,8 @@ features:
 	}
 	sc := feat.Schedules["morning"]
 	if sc.Cron != "0 9 * * 1-5" || sc.Timezone != "Asia/Kolkata" || sc.Mode != "per_pr" ||
-		sc.Command != "echo sched" || sc.Expiry != "1h" ||
-		sc.TimeoutSeconds == nil || *sc.TimeoutSeconds != 30 {
+		len(sc.Actions) != 1 || sc.Actions[0].Command != "echo sched" || sc.Expiry != "1h" ||
+		sc.Actions[0].TimeoutSeconds == nil || *sc.Actions[0].TimeoutSeconds != 30 {
 		t.Errorf("feature schedule = %+v", sc)
 	}
 	pr := feat.PRs[0]
@@ -801,7 +805,7 @@ features:
 	if hk := pr.Hooks["ci_failed"]; len(hk) != 1 || hk[0].Command != "echo pr" || hk[0].Mode != "" {
 		t.Errorf("PR hooks = %+v", hk)
 	}
-	if sc := pr.Schedules["daily"]; sc.Cron != "0 9 * * *" || sc.Command != "echo daily" {
+	if sc := pr.Schedules["daily"]; sc.Cron != "0 9 * * *" || len(sc.Actions) != 1 || sc.Actions[0].Command != "echo daily" {
 		t.Errorf("PR schedule = %+v", sc)
 	}
 	// Marshal round-trip keeps the verbatim scalar.
@@ -856,7 +860,8 @@ features:
           daily:
             # self_reviewed_at: see ticket ABC-1
             cron: "0 9 * * *"
-            command: "echo daily" # owner sched note
+            actions:
+              - command: "echo daily" # owner sched note
       - url: https://github.com/a/b/pull/2
         stack: 2
 `)

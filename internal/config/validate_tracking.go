@@ -70,11 +70,13 @@ func (r *Result) validateTrackingFile(cfgFile, trFile *store.NodeFile) {
 			}
 		}
 		r.validateEntryHooks(featNode, "feature", featPath, unionKeys)
+		r.validateTrackingScheduleActions(featNode, "feature", featPath, varKeySetOf(gf), unionKeys)
 
 		for _, pr := range prInfos {
 			gfp := mergeVarEntries(gf, pr.entries)
 			r.checkEffectiveVars(gfp, pr.path+".vars")
 			r.validateEntryHooks(pr.node, "pr", pr.path, varKeySetOf(gfp))
+			r.validateTrackingScheduleActions(pr.node, "pr", pr.path, varKeySetOf(gfp), varKeySetOf(gfp))
 		}
 	}
 
@@ -195,7 +197,7 @@ func (r *Result) validateEntryHooks(entryNode *yaml.Node, scope, entryPath strin
 		// Bindable matrix + known-event checks.
 		switch {
 		case event == ScheduleDueEvent:
-			r.trackingError(eventPath, keyNode, "%s is not a hook-bindable event at any scope (schedules carry their own command)", ScheduleDueEvent)
+			r.trackingError(eventPath, keyNode, "%s is not a hook-bindable event at any scope (schedules carry their own actions)", ScheduleDueEvent)
 		case scope == "pr" && IsFeatureEvent(event):
 			r.trackingError(eventPath, keyNode, "feature event %q cannot be bound on a PR hook (feature events bind at global and feature scope only)", event)
 		case !IsKnownHookEvent(event):
@@ -213,35 +215,106 @@ func (r *Result) validateEntryHooks(entryNode *yaml.Node, scope, entryPath strin
 		for idx, item := range listNode.Content {
 			itemPath := fmt.Sprintf("%s[%d]", eventPath, idx)
 			if item.Kind != yaml.MappingNode {
-				r.trackingError(itemPath, item, "hook entry must be a mapping with a command")
+				r.trackingError(itemPath, item, "hook entry must be a mapping with a command or notify")
 				continue
 			}
 			r.validateEntryHookMode(item, scope, event, itemPath)
-			_, commandNode, hasCommand := mappingEntry(item, "command")
-			switch {
-			case !hasCommand:
-				r.trackingError(itemPath+".command", item, "hook entry is missing its required command")
-			case commandNode.Kind != yaml.ScalarNode:
-				r.trackingError(itemPath+".command", commandNode, "hook command must be a string")
-			default:
-				command := commandNode.Value
-				if strings.TrimSpace(command) == "" {
-					r.trackingError(itemPath+".command", commandNode, "hook command must not be empty")
-				}
-				for _, problem := range ScanCommand(command) {
-					r.trackingError(itemPath+".command", commandNode, "%s", problem.Message)
-				}
-				for _, ref := range UnknownVarRefs(command, effectiveKeys) {
-					r.TrackingWarnings = append(r.TrackingWarnings, Issue{
-						Path:    itemPath + ".command",
-						Line:    commandNode.Line,
-						Message: fmt.Sprintf("hook references unknown var %q for this entry (not in its effective vars; the command will be skipped at runtime if unset)", ref.Key),
-					})
-				}
+			validateActionItem(item, itemPath, r.trackingActionReporters(effectiveKeys))
+		}
+	}
+}
+
+// trackingActionReporters builds the tracking-bar reporters for the
+// shared action validator: structural problems land in
+// TrackingIssues, unknown var references warn in TrackingWarnings
+// with the entry-hook wording pattern.
+func (r *Result) trackingActionReporters(effectiveKeys map[string]bool) actionReporters {
+	return actionReporters{
+		errorf:        r.trackingError,
+		checkTimeout:  r.checkTrackingPositiveInt,
+		effectiveKeys: effectiveKeys,
+		unknownVar: func(path string, node *yaml.Node, key string) {
+			noun := "command"
+			if strings.Contains(path, ".notify.") {
+				noun = "action"
 			}
-			if keyNode2, timeoutNode, ok := mappingEntry(item, "timeout_seconds"); ok {
-				r.checkTrackingPositiveInt(itemPath+".timeout_seconds", keyNode2, timeoutNode)
+			r.TrackingWarnings = append(r.TrackingWarnings, Issue{
+				Path:    path,
+				Line:    node.Line,
+				Message: fmt.Sprintf("hook references unknown var %q for this entry (not in its effective vars; the %s will be skipped at runtime if unset)", key, noun),
+			})
+		},
+	}
+}
+
+// validateTrackingScheduleActions is the schedule-actions shape walk
+// (SPEC-ACTIONS section 3.7): missing/empty actions: and every
+// section 3.1-3.5 rule per action item, reported into TrackingIssues
+// (warn-first) via the shared action validator, with unknown-var
+// references warning per the entry bar. Cron/tz validation stays
+// absent. mode: inside an action is an unknown key at this scope,
+// already reported by the schema walk — not re-reported here.
+// Effective var sets per schedule mode: a PR schedule uses
+// featureKeys (already G+F+P); a feature mode:feature schedule uses
+// featureKeys (G+F); a feature mode:per_pr schedule uses perPRKeys
+// (G+F plus the union of the feature's PR var keys).
+func (r *Result) validateTrackingScheduleActions(entryNode *yaml.Node, scope, entryPath string, featureKeys, perPRKeys map[string]bool) {
+	_, schedulesNode, found := mappingEntry(entryNode, "schedules")
+	if !found || isNullNode(schedulesNode) {
+		return
+	}
+	schedulesPath := entryPath + ".schedules"
+	if schedulesNode.Kind != yaml.MappingNode {
+		r.trackingError(schedulesPath, schedulesNode, "schedules must be a mapping of name -> schedule")
+		return
+	}
+	seen := map[string]bool{}
+	for i := 0; i+1 < len(schedulesNode.Content); i += 2 {
+		keyNode, schedNode := schedulesNode.Content[i], schedulesNode.Content[i+1]
+		if keyNode.Kind != yaml.ScalarNode {
+			r.trackingError(schedulesPath, keyNode, "schedules block has a non-scalar schedule name")
+			continue
+		}
+		name := keyNode.Value
+		schedPath := schedulesPath + "." + name
+		if seen[name] {
+			r.trackingError(schedPath, keyNode, "duplicate schedule name %q (first wins)", name)
+			continue
+		}
+		seen[name] = true
+		if isNullNode(schedNode) {
+			continue // null schedule = absent, as in tolerant decode
+		}
+		if schedNode.Kind != yaml.MappingNode {
+			r.trackingError(schedPath, schedNode, "schedule entry must be a mapping")
+			continue
+		}
+		effective := featureKeys
+		if scope == "feature" {
+			if _, modeNode, ok := mappingEntry(schedNode, "mode"); ok && modeNode.Kind == yaml.ScalarNode && modeNode.Value == "per_pr" {
+				effective = perPRKeys
 			}
+		}
+		actionsPath := schedPath + ".actions"
+		_, actionsNode, hasActions := mappingEntry(schedNode, "actions")
+		switch {
+		case !hasActions || isNullNode(actionsNode):
+			r.trackingError(actionsPath, schedNode, "schedule entry must have at least one action (actions: is missing or empty)")
+			continue
+		case actionsNode.Kind != yaml.SequenceNode:
+			r.trackingError(actionsPath, actionsNode, "schedule actions must be a list of actions")
+			continue
+		case len(actionsNode.Content) == 0:
+			r.trackingError(actionsPath, actionsNode, "schedule entry must have at least one action (actions: is missing or empty)")
+			continue
+		}
+		for idx, item := range actionsNode.Content {
+			itemPath := fmt.Sprintf("%s[%d]", actionsPath, idx)
+			if item.Kind != yaml.MappingNode {
+				r.trackingError(itemPath, item, "schedule action must be a mapping with a command or notify")
+				continue
+			}
+			validateActionItem(item, itemPath, r.trackingActionReporters(effective))
 		}
 	}
 }

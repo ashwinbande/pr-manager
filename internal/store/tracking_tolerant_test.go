@@ -36,14 +36,14 @@ func TestTolerantBadScheduleFieldTypeSkipsOnlyThatSchedule(t *testing.T) {
 features:
   - name: F
     schedules:
-      bad_cron_type: {cron: ["0", "9"], command: "echo bad"}
-      good: {cron: "0 9 * * *", command: "echo good"}
-      bad_timeout: {cron: "0 9 * * *", command: "echo x", timeout_seconds: soon}
+      bad_cron_type: {cron: ["0", "9"], actions: [{command: "echo bad"}]}
+      good: {cron: "0 9 * * *", actions: [{command: "echo good"}]}
+      bad_timeout: {cron: "0 9 * * *", actions: [{command: "echo x", timeout_seconds: soon}]}
     prs:
       - url: https://github.com/a/b/pull/1
         stack: 3
         schedules:
-          daily: {cron: "0 9 * * *", command: "echo daily"}
+          daily: {cron: "0 9 * * *", actions: [{command: "echo daily"}]}
 `
 	tr, skipped := decodeTolerantForTest(t, text)
 	feat := tr.Features[0]
@@ -53,7 +53,7 @@ features:
 	if _, ok := feat.Schedules["bad_timeout"]; ok {
 		t.Errorf("bad_timeout present, want skipped: %+v", feat.Schedules)
 	}
-	if got := feat.Schedules["good"]; got.Command != "echo good" || got.Cron != "0 9 * * *" {
+	if got := feat.Schedules["good"]; len(got.Actions) != 1 || got.Actions[0].Command != "echo good" || got.Cron != "0 9 * * *" {
 		t.Errorf("good schedule = %+v, want decoded sibling", got)
 	}
 	if len(skipped) != 2 {
@@ -70,7 +70,7 @@ features:
 	if pr.URL != "https://github.com/a/b/pull/1" || pr.Stack != 3 {
 		t.Errorf("pr = %+v, want url+stack decoded", pr)
 	}
-	if got := pr.Schedules["daily"]; got.Command != "echo daily" {
+	if got := pr.Schedules["daily"]; len(got.Actions) != 1 || got.Actions[0].Command != "echo daily" {
 		t.Errorf("pr schedule = %+v, want decoded", got)
 	}
 }
@@ -82,7 +82,7 @@ func TestTolerantBadCronStringStillDecodes(t *testing.T) {
 features:
   - name: F
     schedules:
-      weird: {cron: "not-a-cron", command: "echo x"}
+      weird: {cron: "not-a-cron", actions: [{command: "echo x"}]}
     prs: []
 `)
 	if len(skipped) != 0 {
@@ -333,7 +333,7 @@ features:
       ci_failed:
         - command: "echo x"
     schedules:
-      s: {cron: "0 9 * * *", command: "echo y"}
+      s: {cron: "0 9 * * *", actions: [{command: "echo y"}]}
     reminder: {timeout_hours: 5}
     prs:
       - url: https://github.com/a/b/pull/1
@@ -362,7 +362,7 @@ features:
     vars: {nothing: null, set: 1}
     schedules:
       gone: null
-      good: {cron: "0 9 * * *", command: "echo good"}
+      good: {cron: "0 9 * * *", actions: [{command: "echo good"}]}
     hooks:
       ci_failed:
         - null
@@ -377,7 +377,7 @@ features:
 	if _, ok := feat.Schedules["gone"]; ok {
 		t.Errorf("null schedule present, want absent: %+v", feat.Schedules)
 	}
-	if got := feat.Schedules["good"]; got.Command != "echo good" {
+	if got := feat.Schedules["good"]; len(got.Actions) != 1 || got.Actions[0].Command != "echo good" {
 		t.Errorf("good schedule = %+v, want decoded", got)
 	}
 	if hk := feat.Hooks["ci_failed"]; len(hk) != 1 || hk[0].Command != "echo hi" {
@@ -398,7 +398,7 @@ func TestTolerantSkipsReturnedWithStructuralError(t *testing.T) {
 features:
   - name: F1
     schedules:
-      bad: {cron: "0 9 * * *", command: "echo bad", timeout_seconds: soon}
+      bad: {cron: "0 9 * * *", actions: [{command: "echo bad", timeout_seconds: soon}]}
     prs: []
   - name: F2
     prs:

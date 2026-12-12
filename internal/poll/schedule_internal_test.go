@@ -31,7 +31,7 @@ func storedSlotD3(at time.Time, cron, tz string) store.ScheduleState {
 func TestEvaluateScheduleBaselines(t *testing.T) {
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	sched := mustCronD3(t, "* * * * *", "UTC")
-	cfg := store.ScheduleConfig{Cron: "* * * * *", Timezone: "UTC", Command: "echo x"}
+	cfg := store.ScheduleConfig{Cron: "* * * * *", Timezone: "UTC"}
 
 	cases := []struct {
 		name    string
@@ -64,7 +64,7 @@ func TestEvaluateScheduleBaselines(t *testing.T) {
 	}
 
 	// Baseline stores the trimmed compare form.
-	padded := store.ScheduleConfig{Cron: "  * * * * *  ", Timezone: " UTC ", Command: "echo x"}
+	padded := store.ScheduleConfig{Cron: "  * * * * *  ", Timezone: " UTC "}
 	got := evaluateSchedule(padded, store.ScheduleState{}, false, now, false, sched, 0)
 	if got.State.Cron != "* * * * *" || got.State.Timezone != "UTC" {
 		t.Errorf("padded baseline cron/tz = %q/%q, want trimmed", got.State.Cron, got.State.Timezone)
@@ -80,7 +80,7 @@ func TestEvaluateScheduleBaselines(t *testing.T) {
 func TestEvaluateScheduleDueSelectionAndExpiry(t *testing.T) {
 	base := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	sched := mustCronD3(t, "* * * * *", "UTC")
-	cfg := store.ScheduleConfig{Cron: "* * * * *", Timezone: "UTC", Command: "echo x"}
+	cfg := store.ScheduleConfig{Cron: "* * * * *", Timezone: "UTC"}
 	stored := storedSlotD3(base, "* * * * *", "UTC")
 
 	cases := []struct {
@@ -138,7 +138,7 @@ type fixedStepper struct{ next func(time.Time) time.Time }
 func (s fixedStepper) Next(t time.Time) time.Time { return s.next(t) }
 
 func TestEvaluateScheduleEnumerationTerminates(t *testing.T) {
-	cfg := store.ScheduleConfig{Cron: "* * * * *", Timezone: "UTC", Command: "echo x"}
+	cfg := store.ScheduleConfig{Cron: "* * * * *", Timezone: "UTC"}
 	base := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	stored := storedSlotD3(base, "* * * * *", "UTC")
 	now := base.Add(5 * time.Minute)
@@ -161,7 +161,7 @@ func TestEvaluateScheduleLongGapTerminates(t *testing.T) {
 	// A year of every-minute slots: ~525k Next calls, counted not
 	// stored. Spec section 6 accepts this enumeration cost.
 	sched := mustCronD3(t, "* * * * *", "UTC")
-	cfg := store.ScheduleConfig{Cron: "* * * * *", Timezone: "UTC", Command: "echo x"}
+	cfg := store.ScheduleConfig{Cron: "* * * * *", Timezone: "UTC"}
 	start := time.Date(2025, 12, 11, 12, 0, 0, 0, time.UTC)
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC) // 365 days = 525600 minutes
 	got := evaluateSchedule(cfg, storedSlotD3(start, "* * * * *", "UTC"), true, now, false, sched, 0)
@@ -179,7 +179,7 @@ func TestEvaluateScheduleDSTFallBothSlotsFire(t *testing.T) {
 		t.Fatalf("LoadLocation: %v", err)
 	}
 	sched := mustCronD3(t, "30 1 * * *", "America/New_York")
-	cfg := store.ScheduleConfig{Cron: "30 1 * * *", Timezone: "America/New_York", Command: "echo x"}
+	cfg := store.ScheduleConfig{Cron: "30 1 * * *", Timezone: "America/New_York"}
 	// Watermark 01:00 EDT on fall-back day (2026-11-01T05:00Z);
 	// 01:30 occurs twice: 05:30Z (EDT, -0400) and 06:30Z (EST, -0500).
 	stored := storedSlotD3(time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC), "30 1 * * *", "America/New_York")

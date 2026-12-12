@@ -139,11 +139,10 @@ func validate(f *store.NodeFile, strict bool, trackingKeys map[string]bool) Resu
 	result.validateRepos(root)
 	result.validateMerge(root)
 	result.validateTimeouts(root)
-	result.validateHooks(root)
+	result.validateHooks(root, trackingKeys)
 	result.validateKeybindings(root)
 	result.validateGlobalVars(root)
 	result.validateEnvironment(root)
-	result.validateGlobalVarRefs(root, trackingKeys)
 	return result
 }
 
@@ -190,16 +189,13 @@ func (r *Result) validateEnvironment(root *yaml.Node) {
 	}
 }
 
-// validateGlobalVarRefs checks global hook commands' var references
-// against global var keys (plus tracking keys in tracking-aware
-// mode). A var defined nowhere is an error in tracking-aware mode
+// globalEffectiveVarKeys is the effective var set for global hook
+// var bars: global vars plus (in tracking-aware mode) every tracking
+// var key. A var defined nowhere is an error in tracking-aware mode
 // (config validate with tracking.yaml present); config-only mode
-// warns, since tracking entries may define it (D4).
-func (r *Result) validateGlobalVarRefs(root *yaml.Node, trackingKeys map[string]bool) {
-	_, hooks, found := mappingEntry(root, "hooks")
-	if !found || isNullNode(hooks) || hooks.Kind != yaml.MappingNode {
-		return
-	}
+// warns, since tracking entries may define it (D4). The bar itself is
+// applied by the unknownVar reporter built in validateHooks.
+func globalEffectiveVarKeys(root *yaml.Node, trackingKeys map[string]bool) map[string]bool {
 	effective := map[string]bool{}
 	if _, varsNode, ok := mappingEntry(root, "vars"); ok && varsNode.Kind == yaml.MappingNode {
 		for _, e := range entriesFromVarsNode(varsNode, "vars", nil) {
@@ -209,31 +205,7 @@ func (r *Result) validateGlobalVarRefs(root *yaml.Node, trackingKeys map[string]
 	for k := range trackingKeys {
 		effective[k] = true
 	}
-	for i := 0; i+1 < len(hooks.Content); i += 2 {
-		event := hooks.Content[i].Value
-		listNode := hooks.Content[i+1]
-		if listNode.Kind != yaml.SequenceNode {
-			continue
-		}
-		for idx, item := range listNode.Content {
-			if item.Kind != yaml.MappingNode {
-				continue
-			}
-			_, commandNode, hasCommand := mappingEntry(item, "command")
-			if !hasCommand || commandNode.Kind != yaml.ScalarNode {
-				continue
-			}
-			path := fmt.Sprintf("hooks.%s[%d].command", event, idx)
-			for _, ref := range UnknownVarRefs(commandNode.Value, effective) {
-				display := ref.Key
-				if trackingKeys != nil {
-					r.addError(path, commandNode, "global hook references var %q which is defined in neither global vars nor any tracking entry", display)
-				} else {
-					r.Warnings = append(r.Warnings, Issue{Path: path, Line: commandNode.Line, Message: fmt.Sprintf("global hook references var %q which is not in global vars (it may be defined in tracking entries)", display)})
-				}
-			}
-		}
-	}
+	return effective
 }
 
 // mappingEntry returns the key and value nodes for key in mapping.
@@ -391,7 +363,7 @@ func (r *Result) checkPositiveInt(path string, keyNode, value *yaml.Node) {
 	}
 }
 
-func (r *Result) validateHooks(root *yaml.Node) {
+func (r *Result) validateHooks(root *yaml.Node, trackingKeys map[string]bool) {
 	_, hooks, found := mappingEntry(root, "hooks")
 	if !found || isNullNode(hooks) {
 		return
@@ -415,30 +387,25 @@ func (r *Result) validateHooks(root *yaml.Node) {
 			r.addError(eventPath, listNode, "hooks for event %q must be a list of commands", event)
 			continue
 		}
+		rep := actionReporters{
+			errorf:        r.addError,
+			checkTimeout:  r.checkPositiveInt,
+			effectiveKeys: globalEffectiveVarKeys(root, trackingKeys),
+			unknownVar: func(path string, node *yaml.Node, key string) {
+				if trackingKeys != nil {
+					r.addError(path, node, "global hook references var %q which is defined in neither global vars nor any tracking entry", key)
+				} else {
+					r.Warnings = append(r.Warnings, Issue{Path: path, Line: node.Line, Message: fmt.Sprintf("global hook references var %q which is not in global vars (it may be defined in tracking entries)", key)})
+				}
+			},
+		}
 		for idx, item := range listNode.Content {
 			itemPath := fmt.Sprintf("%s[%d]", eventPath, idx)
 			if item.Kind != yaml.MappingNode {
-				r.addError(itemPath, item, "hook entry must be a mapping with a command")
+				r.addError(itemPath, item, "hook entry must be a mapping with a command or notify")
 				continue
 			}
-			_, commandNode, hasCommand := mappingEntry(item, "command")
-			switch {
-			case !hasCommand:
-				r.addError(itemPath+".command", item, "hook entry is missing its required command")
-			case commandNode.Kind != yaml.ScalarNode:
-				r.addError(itemPath+".command", commandNode, "hook command must be a string")
-			default:
-				command := commandNode.Value
-				if strings.TrimSpace(command) == "" {
-					r.addError(itemPath+".command", commandNode, "hook command must not be empty")
-				}
-				for _, problem := range ScanCommand(command) {
-					r.addError(itemPath+".command", commandNode, "%s", problem.Message)
-				}
-			}
-			if keyNode2, timeoutNode, ok := mappingEntry(item, "timeout_seconds"); ok {
-				r.checkPositiveInt(itemPath+".timeout_seconds", keyNode2, timeoutNode)
-			}
+			validateActionItem(item, itemPath, rep)
 		}
 	}
 }

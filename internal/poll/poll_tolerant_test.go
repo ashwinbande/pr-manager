@@ -19,8 +19,8 @@ func TestPollBadUnitsSkippedNotAborted(t *testing.T) {
 features:
   - name: Feature
     schedules:
-      bad: {cron: "0 9 * * *", command: "echo bad", timeout_seconds: soon}
-      good: {cron: "0 9 * * *", command: "echo good"}
+      bad: {cron: "0 9 * * *", actions: [{command: "echo bad", timeout_seconds: soon}]}
+      good: {cron: "0 9 * * *", actions: [{command: "echo good"}]}
     prs:
       - url: ` + backend7002 + `
         stack: 1
@@ -64,7 +64,7 @@ func TestPollSkipsReturnedWithDecodeError(t *testing.T) {
 features:
   - name: F1
     schedules:
-      bad: {cron: "0 9 * * *", command: "echo bad", timeout_seconds: soon}
+      bad: {cron: "0 9 * * *", actions: [{command: "echo bad", timeout_seconds: soon}]}
     prs: []
   - name: F2
     prs:

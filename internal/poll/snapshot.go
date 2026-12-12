@@ -301,6 +301,17 @@ func (b *snapshotBuilder) resolveFeature(ev engine.Event, feature store.Tracking
 	return ev
 }
 
+// firstScheduleAction is the T1 compile bridge for schedule sites:
+// SPEC-ACTIONS T3 replaces it with per-action expansion (contexts x
+// actions in pinned order) plus notify kind dispatch. Until then a
+// schedule's first action is its only run.
+func firstScheduleAction(cfg store.ScheduleConfig) store.HookConfig {
+	if len(cfg.Actions) > 0 {
+		return cfg.Actions[0]
+	}
+	return store.HookConfig{}
+}
+
 // resolveSchedulePR attaches the single schedule run to one fired
 // PR schedule_due event (SPEC-HOOKS-V2 section 6, D3): the
 // schedule's own command is the only run (schedule_due binds no
@@ -315,14 +326,15 @@ func (b *snapshotBuilder) resolveFeature(ev engine.Event, feature store.Tracking
 // actions.log record names it.
 func (b *snapshotBuilder) resolveSchedulePR(ctx engine.EventContext, feature store.TrackingFeature, tracked store.TrackedPR, name string, cfg store.ScheduleConfig) engine.Event {
 	ctx = b.countsFor(feature.Name).Stamp(ctx)
+	action := firstScheduleAction(cfg)
 	ev := engine.Event{
 		Name:    engine.EventScheduleDue,
 		Context: ctx,
 		Runs: []engine.ResolvedRun{{
 			Scope:          engine.ScopePR,
 			Feature:        feature.Name,
-			Command:        cfg.Command,
-			TimeoutSeconds: store.EffectiveTimeoutSeconds(store.HookConfig{Command: cfg.Command, TimeoutSeconds: cfg.TimeoutSeconds}, b.cfg),
+			Command:        action.Command,
+			TimeoutSeconds: store.EffectiveTimeoutSeconds(action, b.cfg),
 			Vars:           cloneVars(b.mergedChecked(feature.Name, tracked.URL, b.cfg.Vars, feature.Vars, tracked.Vars)),
 			Context:        ctx,
 			Schedule:       name,
@@ -343,14 +355,15 @@ func (b *snapshotBuilder) resolveSchedulePR(ctx engine.EventContext, feature sto
 // the schedule name on every fan-out run.
 func (b *snapshotBuilder) resolveSchedulePerPR(ctx engine.EventContext, feature store.TrackingFeature, tracked store.TrackedPR, name string, cfg store.ScheduleConfig) engine.Event {
 	ctx = b.countsFor(feature.Name).Stamp(ctx)
+	action := firstScheduleAction(cfg)
 	ev := engine.Event{
 		Name:    engine.EventScheduleDue,
 		Context: ctx,
 		Runs: []engine.ResolvedRun{{
 			Scope:          engine.ScopeFeature,
 			Feature:        feature.Name,
-			Command:        cfg.Command,
-			TimeoutSeconds: store.EffectiveTimeoutSeconds(store.HookConfig{Command: cfg.Command, TimeoutSeconds: cfg.TimeoutSeconds}, b.cfg),
+			Command:        action.Command,
+			TimeoutSeconds: store.EffectiveTimeoutSeconds(action, b.cfg),
 			Vars:           cloneVars(b.mergedChecked(feature.Name, tracked.URL, b.cfg.Vars, feature.Vars, tracked.Vars)),
 			Context:        ctx,
 			Schedule:       name,
@@ -370,14 +383,15 @@ func (b *snapshotBuilder) resolveSchedulePerPR(ctx engine.EventContext, feature 
 func (b *snapshotBuilder) resolveScheduleFeature(ctx engine.EventContext, feature store.TrackingFeature, name string, cfg store.ScheduleConfig) engine.Event {
 	ctx = b.countsFor(feature.Name).Stamp(ctx)
 	mergedFeature, _ := config.DropInvalidVars(mergedVars(b.cfg.Vars, feature.Vars))
+	action := firstScheduleAction(cfg)
 	ev := engine.Event{
 		Name:    engine.EventScheduleDue,
 		Context: ctx,
 		Runs: []engine.ResolvedRun{{
 			Scope:          engine.ScopeFeature,
 			Feature:        feature.Name,
-			Command:        cfg.Command,
-			TimeoutSeconds: store.EffectiveTimeoutSeconds(store.HookConfig{Command: cfg.Command, TimeoutSeconds: cfg.TimeoutSeconds}, b.cfg),
+			Command:        action.Command,
+			TimeoutSeconds: store.EffectiveTimeoutSeconds(action, b.cfg),
 			Vars:           cloneVars(mergedFeature),
 			Context:        ctx,
 			Schedule:       name,

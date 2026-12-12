@@ -158,10 +158,10 @@ features:
       - url: `+cliBackend7002+`
         stack: 1
         schedules:
-          daily: {cron: "0 9 * * *", timezone: UTC, command: "echo daily"}
-          future: {cron: "0 9 * * *", timezone: UTC, command: "echo future"}
-          hourlybad: {cron: "bogus", command: "echo bad"}
-          noslot: {cron: "0 12 * * *", timezone: UTC, command: "echo noslot"}
+          daily: {cron: "0 9 * * *", timezone: UTC, actions: [{command: "echo daily"}]}
+          future: {cron: "0 9 * * *", timezone: UTC, actions: [{command: "echo future"}]}
+          hourlybad: {cron: "bogus", actions: [{command: "echo bad"}]}
+          noslot: {cron: "0 12 * * *", timezone: UTC, actions: [{command: "echo noslot"}]}
 `)
 	writeTextFile(t, filepath.Join(dir, "state.yaml"), `state_version: 1
 generated_at: 2026-12-11T11:59:00Z
@@ -223,14 +223,14 @@ features:
   - name: Alpha
     archived: false
     schedules:
-      featgood: {cron: "0 9 * * *", timezone: UTC, command: "echo featgood"}
-      featbad: {cron: "0 0 * * *", timezone: UTC, timeout_seconds: "abc", command: "echo featbad"}
+      featgood: {cron: "0 9 * * *", timezone: UTC, actions: [{command: "echo featgood"}]}
+      featbad: {cron: "0 0 * * *", timezone: UTC, actions: [{command: "echo featbad", timeout_seconds: "abc"}]}
     prs:
       - url: `+cliBackend7002+`
         stack: 1
         schedules:
-          good: {cron: "0 9 * * *", timezone: UTC, timeout_seconds: 5, command: "echo good"}
-          badshape: {cron: "0 0 * * *", timezone: UTC, timeout_seconds: "abc", command: "echo bad"}
+          good: {cron: "0 9 * * *", timezone: UTC, actions: [{command: "echo good", timeout_seconds: 5}]}
+          badshape: {cron: "0 0 * * *", timezone: UTC, actions: [{command: "echo bad", timeout_seconds: "abc"}]}
 `)
 	// PR list: exit 0 (hooksTestJSON/runHookJSON fatal otherwise),
 	// valid sibling listed, bad-shaped unit omitted.
@@ -343,11 +343,12 @@ features:
     vars:
       greeting: featval
     schedules:
-      feat_mode: {cron: "0 9 * * *", command: "printf %s {{schedule_name}}:{{feature}}:{{feature_pr_count}} > feat-sched.txt"}
+      feat_mode: {cron: "0 9 * * *", actions: [{command: "printf %s {{schedule_name}}:{{feature}}:{{feature_pr_count}} > feat-sched.txt"}]}
       perpr:
         cron: "0 9 * * *"
         mode: per_pr
-        command: "printf %s {{schedule_name}}:{{pr_number}} > perpr.txt"
+        actions:
+          - command: "printf %s {{schedule_name}}:{{pr_number}} > perpr.txt"
     prs:
       - url: `+cliBackend7002+`
         stack: 1
@@ -355,9 +356,10 @@ features:
         schedules:
           daily_nudge:
             cron: "0 9 * * *"
-            timeout_seconds: 5
-            command: "printf %s {{schedule_name}}:{{pr_number}}:{{vars.greeting}} > sched.txt"
-          unset_one: {cron: "0 9 * * *", command: "touch marker-{{vars.missing}}.txt"}
+            actions:
+              - command: "printf %s {{schedule_name}}:{{pr_number}}:{{vars.greeting}} > sched.txt"
+                timeout_seconds: 5
+          unset_one: {cron: "0 9 * * *", actions: [{command: "touch marker-{{vars.missing}}.txt"}]}
       - url: `+cliBackend7003+`
         stack: 2
       - url: https://github.com/delightiq/diq-backend/pull/7004
@@ -565,7 +567,7 @@ features:
       - url: https://github.com/delightiq/diq-backend/pull/7004
         stack: 1
         schedules:
-          lonely: {cron: "0 9 * * *", command: "echo {{schedule_name}} {{title}}"}
+          lonely: {cron: "0 9 * * *", actions: [{command: "echo {{schedule_name}} {{title}}"}]}
 `)
 	data := hooksTestJSON(t, dir, "hooks", "test", "schedule", "lonely", "--pr", "delightiq/diq-backend#7004")
 	if data["degraded"] != true {
@@ -633,7 +635,7 @@ features:
         stack: 1
         vars: {greeting: variantval}
         schedules:
-          daily: {cron: "0 9 * * *", command: "echo {{vars.greeting}} {{schedule_name}}"}
+          daily: {cron: "0 9 * * *", actions: [{command: "echo {{vars.greeting}} {{schedule_name}}"}]}
 `)
 	data := hooksTestJSON(t, dir, "hooks", "test", "schedule", "daily", "--pr", "delightiq/diq-backend#7002")
 	cmds := testCommands(t, data)
@@ -672,18 +674,18 @@ features:
   - name: Alpha
     archived: false
     schedules:
-      featdaily: {cron: "0 9 * * *", timezone: UTC, command: "echo f"}
+      featdaily: {cron: "0 9 * * *", timezone: UTC, actions: [{command: "echo f"}]}
     prs:
       - url: `+cliBackend7002+`
         stack: 1
         schedules:
-          prdaily: {cron: "0 8 * * *", timezone: UTC, command: "echo p"}
-          badshape: {cron: "0 0 * * *", timezone: UTC, timeout_seconds: "abc", command: "echo badshape"}
-          brokencron: {cron: "bogus", command: "echo b"}
+          prdaily: {cron: "0 8 * * *", timezone: UTC, actions: [{command: "echo p"}]}
+          badshape: {cron: "0 0 * * *", timezone: UTC, actions: [{command: "echo badshape", timeout_seconds: "abc"}]}
+          brokencron: {cron: "bogus", actions: [{command: "echo b"}]}
   - name: ArchivedOne
     archived: true
     schedules:
-      archdaily: {cron: "0 0 * * *", timezone: UTC, command: "echo a"}
+      archdaily: {cron: "0 0 * * *", timezone: UTC, actions: [{command: "echo a"}]}
     prs: []
 `)
 	writeTextFile(t, filepath.Join(dir, "state.yaml"), `state_version: 1

@@ -387,10 +387,16 @@ func decodeHooksTolerant(node *yaml.Node, base SkippedUnit, skipped *[]SkippedUn
 }
 
 // decodeSchedulesTolerant decodes one schedules block per schedule
-// name. A null schedule value reads as absent (no skip). A schedule
-// whose value is not a mapping, or does not decode
-// into ScheduleConfig (a field of the wrong type, e.g. `cron: ["0"]`
-// or `timeout_seconds: soon`), skips only that schedule. A well-shaped
+// name via the SPEC-ACTIONS section 5 manual walk: schedule-level
+// scalar fields and each action item's fields are read manually
+// (duplicate keys first-wins via MappingGet; unknown keys — including
+// the legacy schedule-level command:/timeout_seconds: — ignored, so a
+// both-present schedule runs its actions only). actions: absent or
+// empty drops the schedule unit with one skip line; actions: not a
+// sequence skips the whole schedule; a non-mapping or badly-shaped
+// action item (incl. a scalar/list notify:) skips only that item.
+// Zero valid actions drops the schedule (its skips already say why).
+// A null schedule value reads as absent (no skip). A well-shaped
 // schedule with a semantically bad cron string decodes here; cron
 // validation is stage (d).
 func decodeSchedulesTolerant(node *yaml.Node, base SkippedUnit, skipped *[]SkippedUnit) map[string]ScheduleConfig {
@@ -431,12 +437,125 @@ func decodeSchedulesTolerant(node *yaml.Node, base SkippedUnit, skipped *[]Skipp
 			*skipped = append(*skipped, skipUnit(base, name, "line %d: schedules[%q]: cannot unmarshal %s into a schedule mapping", line, name, describeKind(kind)))
 			continue
 		}
-		var sc ScheduleConfig
-		if err := valueNode.Decode(&sc); err != nil {
-			*skipped = append(*skipped, skipUnit(base, name, "schedules[%q]: %v", name, err))
+		sc, ok := decodeScheduleManual(resolvedValue, name, base, skipped)
+		if !ok {
 			continue
 		}
 		out[name] = sc
 	}
 	return out
+}
+
+// tolerantScalarField reads one scalar field of a mapping manually
+// (first-wins via MappingGet). A missing or null field reads "".
+// A non-scalar field reports bad=true.
+func tolerantScalarField(mapping *yaml.Node, key string) (value string, bad bool) {
+	node := resolveNodeAlias(MappingGet(mapping, key))
+	if node == nil || isNullNodeVal(node) {
+		return "", false
+	}
+	if node.Kind != yaml.ScalarNode {
+		return "", true
+	}
+	return node.Value, false
+}
+
+// decodeScheduleManual walks one schedule mapping: scalar schedule
+// fields first (a non-scalar one skips the whole schedule, as the old
+// struct decode did), then the actions: list item by item.
+func decodeScheduleManual(value *yaml.Node, name string, base SkippedUnit, skipped *[]SkippedUnit) (ScheduleConfig, bool) {
+	var sc ScheduleConfig
+	for _, f := range []struct {
+		key string
+		dst *string
+	}{
+		{"cron", &sc.Cron},
+		{"timezone", &sc.Timezone},
+		{"mode", &sc.Mode},
+		{"expiry", &sc.Expiry},
+	} {
+		v, bad := tolerantScalarField(value, f.key)
+		if bad {
+			node := resolveNodeAlias(MappingGet(value, f.key))
+			*skipped = append(*skipped, skipUnit(base, name, "line %d: schedules[%q].%s: cannot unmarshal %s into a string", node.Line, name, f.key, describeKind(node.Kind)))
+			return ScheduleConfig{}, false
+		}
+		*f.dst = v
+	}
+
+	actionsNode := resolveNodeAlias(MappingGet(value, "actions"))
+	if actionsNode == nil || isNullNodeVal(actionsNode) || (actionsNode.Kind == yaml.SequenceNode && len(actionsNode.Content) == 0) {
+		*skipped = append(*skipped, skipUnit(base, name, "schedules[%q]: missing or empty actions (schedule dropped)", name))
+		return ScheduleConfig{}, false
+	}
+	if actionsNode.Kind != yaml.SequenceNode {
+		*skipped = append(*skipped, skipUnit(base, name, "line %d: schedules[%q].actions: cannot unmarshal %s into an action list", actionsNode.Line, name, describeKind(actionsNode.Kind)))
+		return ScheduleConfig{}, false
+	}
+	for ai, elem := range actionsNode.Content {
+		hc, ok, badReason := decodeScheduleActionItem(elem)
+		if !ok {
+			*skipped = append(*skipped, skipUnit(base, name, "schedules[%q].actions[%d]: %s", name, ai, badReason))
+			continue
+		}
+		sc.Actions = append(sc.Actions, hc)
+	}
+	if len(sc.Actions) == 0 {
+		return ScheduleConfig{}, false
+	}
+	return sc, true
+}
+
+// decodeScheduleActionItem reads one schedule action item manually:
+// command scalar, notify mapping with scalar title/body,
+// timeout_seconds int (SPEC-ACTIONS section 5). Duplicate keys are
+// first-wins (MappingGet). A null item reads as a skip (it is not a
+// mapping). ok=false returns a one-line reason for the skip log.
+func decodeScheduleActionItem(elem *yaml.Node) (hc HookConfig, ok bool, badReason string) {
+	resolved := resolveNodeAlias(elem)
+	if resolved == nil || resolved.Kind != yaml.MappingNode {
+		line, kind := 0, yaml.Kind(0)
+		if resolved != nil {
+			line, kind = resolved.Line, resolved.Kind
+		}
+		return HookConfig{}, false, fmt.Sprintf("line %d: cannot unmarshal %s into an action mapping", line, describeKind(kind))
+	}
+	if v, bad := tolerantScalarField(resolved, "command"); bad {
+		node := resolveNodeAlias(MappingGet(resolved, "command"))
+		return HookConfig{}, false, fmt.Sprintf("line %d: command: cannot unmarshal %s into a string", node.Line, describeKind(node.Kind))
+	} else {
+		hc.Command = v
+	}
+	if notifyNode := resolveNodeAlias(MappingGet(resolved, "notify")); notifyNode != nil && !isNullNodeVal(notifyNode) {
+		if notifyNode.Kind != yaml.MappingNode {
+			return HookConfig{}, false, fmt.Sprintf("line %d: notify: cannot unmarshal %s into a mapping", notifyNode.Line, describeKind(notifyNode.Kind))
+		}
+		nc := &NotifyConfig{}
+		for _, f := range []struct {
+			key string
+			dst *string
+		}{
+			{"title", &nc.Title},
+			{"body", &nc.Body},
+		} {
+			v, bad := tolerantScalarField(notifyNode, f.key)
+			if bad {
+				node := resolveNodeAlias(MappingGet(notifyNode, f.key))
+				return HookConfig{}, false, fmt.Sprintf("line %d: notify.%s: cannot unmarshal %s into a string", node.Line, f.key, describeKind(node.Kind))
+			}
+			*f.dst = v
+		}
+		hc.Notify = nc
+	}
+	if timeoutNode := resolveNodeAlias(MappingGet(resolved, "timeout_seconds")); timeoutNode != nil && !isNullNodeVal(timeoutNode) {
+		if timeoutNode.Kind != yaml.ScalarNode {
+			return HookConfig{}, false, fmt.Sprintf("line %d: timeout_seconds: cannot unmarshal %s into an int", timeoutNode.Line, describeKind(timeoutNode.Kind))
+		}
+		var n int
+		if err := timeoutNode.Decode(&n); err != nil {
+			return HookConfig{}, false, fmt.Sprintf("line %d: timeout_seconds: %v", timeoutNode.Line, err)
+		}
+		hc.TimeoutSeconds = &n
+	}
+	return hc, true, ""
 }
