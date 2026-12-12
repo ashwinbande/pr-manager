@@ -909,8 +909,15 @@ func (m Model) submitMulti() (tea.Model, tea.Cmd) {
 	switch kind {
 	case "new-feature-urls":
 		return m.runSyncAction("create-feature", func() (string, error) {
-			if _, err := svc.CreateFeature(name, urls); err != nil {
+			res, err := svc.CreateFeature(name, urls)
+			if err != nil {
 				return "", err
+			}
+			if res.Noop {
+				return fmt.Sprintf("feature %q already exists (no change)", name), nil
+			}
+			if len(res.Feature.PRs) > len(urls) {
+				return fmt.Sprintf("added %d PR(s) to existing feature %q", len(urls), name), nil
 			}
 			return fmt.Sprintf("created feature %q with %d PR(s)", name, len(urls)), nil
 		})

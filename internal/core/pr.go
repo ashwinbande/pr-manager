@@ -288,17 +288,31 @@ func (s *Service) AddPRs(featureName string, rawURLs []string) (AddPRResult, err
 type AddPRsOptions struct {
 	Vars  []VarAssignment
 	Stack *int
+	// One-command extras (issue #4): JSON hooks/schedules and
+	// manual marks applied in the same transaction. Presence of
+	// any extra makes same-feature duplicate URLs strict errors.
+	Hooks        []HookSpec
+	Schedules    []ScheduleSpec
+	SelfReviewed bool
+	SnoozeFor    *time.Duration
+	SnoozeUntil  *time.Time
+	// StrictAdd marks the --hook/--schedule flags as present even
+	// when their JSON array is empty (review M3): presence alone
+	// selects the strict duplicate law, matching non-empty arrays.
+	StrictAdd bool
 }
 
 func (s *Service) AddPRsWithOptions(featureName string, rawURLs []string, opts AddPRsOptions) (AddPRResult, error) {
-	return s.addPRs(featureName, rawURLs, opts.Vars, opts.Stack)
+	return s.addPRs(featureName, rawURLs, opts)
 }
 
 func (s *Service) AddPRsWithVars(featureName string, rawURLs []string, vars []VarAssignment) (AddPRResult, error) {
-	return s.addPRs(featureName, rawURLs, vars, nil)
+	return s.addPRs(featureName, rawURLs, AddPRsOptions{Vars: vars})
 }
 
-func (s *Service) addPRs(featureName string, rawURLs []string, vars []VarAssignment, stack *int) (AddPRResult, error) {
+func (s *Service) addPRs(featureName string, rawURLs []string, opts AddPRsOptions) (AddPRResult, error) {
+	vars := opts.Vars
+	stack := opts.Stack
 	if err := s.requireStore(); err != nil {
 		return AddPRResult{}, err
 	}
@@ -322,7 +336,25 @@ func (s *Service) addPRs(featureName string, rawURLs []string, vars []VarAssignm
 	if err := ValidateVarAssignments(vars); err != nil {
 		return AddPRResult{}, err
 	}
-	allowSame := len(vars) > 0
+	// One-command extras (issue #4): validate every JSON spec and
+	// the snooze bar before anything is written. Any extra makes
+	// the add strict: a same-feature already-tracked URL is a
+	// duplicate error, not the legacy vars noop-apply path.
+	preparedHooks, err := prepareHookSpecs(opts.Hooks, "pr")
+	if err != nil {
+		return AddPRResult{}, err
+	}
+	preparedSchedules, err := prepareScheduleSpecs(opts.Schedules, "pr")
+	if err != nil {
+		return AddPRResult{}, err
+	}
+	strictAdd := opts.StrictAdd || len(preparedHooks) > 0 || len(preparedSchedules) > 0 || opts.SelfReviewed || opts.SnoozeFor != nil || opts.SnoozeUntil != nil
+	nowMark := s.now()
+	snoozeUntil, err := resolveSnoozeUntil(opts.SnoozeFor, opts.SnoozeUntil, nowMark)
+	if err != nil {
+		return AddPRResult{}, err
+	}
+	allowSame := len(vars) > 0 && !strictAdd
 	canonicals, repos, isNew, err := classifyAddURLs(tr, featureName, rawURLs, allowSame)
 	if err != nil {
 		return AddPRResult{}, err
@@ -365,6 +397,16 @@ func (s *Service) addPRs(featureName string, rawURLs []string, vars []VarAssignm
 				return AddPRResult{}, err
 			}
 		}
+	}
+	// Strict duplicates on the feature entry (pre-transaction
+	// check; the closure re-checks against the fresh decode).
+	// PR-scope targets are all new URLs under strictAdd (classify
+	// rejects already-tracked URLs), so they need no pre-check.
+	if err := checkPreparedHookDuplicates("feature", target.Hooks, preparedHooks); err != nil {
+		return AddPRResult{}, err
+	}
+	if err := checkPreparedScheduleDuplicates("feature", target.Schedules, preparedSchedules); err != nil {
+		return AddPRResult{}, err
 	}
 	_, warnings, err := s.ensureReposInConfig(repos)
 	if err != nil {
@@ -439,6 +481,22 @@ func (s *Service) addPRs(featureName string, rawURLs []string, vars []VarAssignm
 					return err
 				}
 			}
+			// One-command extras on this PR (issue #4), same
+			// transaction: PR-scope hooks/schedules + marks.
+			if err := applyPreparedHooks(prNode, "pr", preparedHooks); err != nil {
+				return err
+			}
+			if err := applyPreparedSchedules(prNode, "pr", preparedSchedules); err != nil {
+				return err
+			}
+			applyPRMarks(prNode, opts.SelfReviewed, snoozeUntil, nowMark)
+		}
+		// Feature-scope extras land once on the feature entry.
+		if err := applyPreparedHooks(node, "feature", preparedHooks); err != nil {
+			return err
+		}
+		if err := applyPreparedSchedules(node, "feature", preparedSchedules); err != nil {
+			return err
 		}
 		return nil
 	})
@@ -462,7 +520,19 @@ func (s *Service) addPRs(featureName string, rawURLs []string, vars []VarAssignm
 			varsApplied[u] = keys
 		}
 	}
-	return s.addPRResult(featureName, canonicals, isNew, varsApplied, warnings)
+	result, err := s.addPRResult(featureName, canonicals, isNew, varsApplied, warnings)
+	if err != nil {
+		return AddPRResult{}, err
+	}
+	if len(preparedHooks) > 0 || len(preparedSchedules) > 0 {
+		tr2, lerr := s.loadTrackingDecoded()
+		if lerr != nil {
+			return AddPRResult{}, lerr
+		}
+		result.HooksApplied = hookAppliedList(tr2, featureName, canonicals, preparedHooks)
+		result.SchedulesApplied = scheduleAppliedList(tr2, featureName, canonicals, preparedSchedules)
+	}
+	return result, nil
 }
 
 // validateExplicitStack checks an explicit --stack value against a

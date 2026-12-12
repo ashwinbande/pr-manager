@@ -1,5 +1,53 @@
 package core
 
+// NotifySpec is the nested notify object of a JSON hook/schedule
+// action item, mirroring the stored YAML shape
+// (notify: {title, body}). Pointer fields record JSON presence:
+// a missing body reaches core as an empty body (invalid_notify_body),
+// a missing title as the runtime default.
+type NotifySpec struct {
+	Title *string `json:"title,omitempty"`
+	Body  *string `json:"body,omitempty"`
+}
+
+// HookSpec is one item of the --hook JSON array accepted by
+// pr add / feature create (one-command flows, issue #4). Scope
+// defaults per command when empty. Command XOR Notify, exactly one
+// kind per item, mirroring the YAML action item shape.
+type HookSpec struct {
+	Event          string      `json:"event"`
+	Scope          string      `json:"scope,omitempty"`
+	Command        *string     `json:"command,omitempty"`
+	Notify         *NotifySpec `json:"notify,omitempty"`
+	TimeoutSeconds *int        `json:"timeout_seconds,omitempty"`
+	Mode           *string     `json:"mode,omitempty"`
+}
+
+// Input converts the spec to a HookInput for validateHookInput,
+// preserving JSON presence via the *Set fields.
+func (s HookSpec) Input() HookInput {
+	in := HookInput{Timeout: s.TimeoutSeconds}
+	if s.Command != nil {
+		in.Command = *s.Command
+		in.CommandSet = true
+	}
+	if s.Notify != nil {
+		in.NotifyBodySet = true
+		if s.Notify.Body != nil {
+			in.NotifyBody = *s.Notify.Body
+		}
+		if s.Notify.Title != nil {
+			in.NotifyTitle = *s.Notify.Title
+			in.NotifyTitleSet = true
+		}
+	}
+	if s.Mode != nil {
+		in.Mode = *s.Mode
+		in.ModeSet = true
+	}
+	return in
+}
+
 // HookInput is one add-hook request: the shell command template,
 // an optional timeout (seconds, must be > 0 when given), and the
 // feature-mode selection. ModeSet distinguishes "no --mode flag"

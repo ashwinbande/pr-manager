@@ -14,8 +14,8 @@ import (
 const featureUsage = `Usage: pr-manager feature <create|list|show|archive|unarchive|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules> [options]
 
 Commands:
-  create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--stack <n>]
-                                      Create a feature, optionally with PR URLs (atomic) and vars (default stack from base branches; --stack 0 = independent)
+  create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[...]'] [--schedule '[...]'] [--self-reviewed] [--snooze <dur>|--snooze-until <ts>]
+                                      Create a feature, or upsert-merge into an existing one (archived = exit 2), optionally with PR URLs (atomic), vars, JSON hooks/schedules (scope defaults to feature), and marks
   list [--archived]                 List features (archived only with --archived)
   show <name>                       Show a feature and its PRs
   archive <name> [--yes]            Archive a feature (confirm-gated)
@@ -87,14 +87,15 @@ func (c *cli) cmdFeature(args []string) int {
 
 func (c *cli) cmdFeatureCreate(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager feature create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--config-dir <path>] [--json]\n\nCreate a feature. --add takes one or more PR URLs (repeatable) and is atomic: all validate or none is added. --var/--as-list vars land on the feature. Stack for --add PRs: by default determined from base branches within the batch (URL order), else stack 0 independent. --stack 0 forces independent; --stack <n>=1 inserts the single added PR at that position (single --add only).\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager feature create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[{...}]'] [--schedule '[{...}]'] [--self-reviewed] [--snooze <dur>|--snooze-until <RFC3339>] [--config-dir <path>] [--json]\n\nCreate a feature, or upsert-merge into an existing non-archived feature of the same name (adds only new items; archived = exit 2). --add takes one or more PR URLs (repeatable) and is atomic: all validate or none is added. --var/--as-list vars land on the feature (a key already on an existing feature is a duplicate error). --hook/--schedule take one strict JSON array each (one item per action; nested notify:{title,body}; per-item \"scope\", default feature) in the SAME transaction — any invalid or duplicate item fails everything. --self-reviewed/--snooze/--snooze-until stamp every --add PR. Stack for --add PRs: by default determined from base branches within the batch (URL order), else stack 0 independent. --stack 0 forces independent; --stack <n>=1 inserts the single added PR at that position (single --add only).\n")
 		return 0
 	}
 	rest, assignments, err := varAssignmentsFromArgs(args)
 	if err != nil {
 		return c.failVarParse(err, "feature create")
 	}
-	positional, values, err := parseCmdFlags(rest, map[string]bool{"add": true, "stack": false}, map[string]*bool{})
+	selfReviewed := false
+	positional, values, err := parseCmdFlags(rest, map[string]bool{"add": true, "stack": false, "hook": false, "schedule": false, "snooze": false, "snooze-until": false}, map[string]*bool{"self-reviewed": &selfReviewed})
 	if err != nil {
 		return c.fail("usage_error", fmt.Sprintf("pr-manager feature create: %v", err), "Run 'pr-manager feature create --help' for usage")
 	}
@@ -109,17 +110,46 @@ func (c *cli) cmdFeatureCreate(args []string) int {
 	if serr != nil {
 		return c.fail("usage_error", fmt.Sprintf("pr-manager feature create: --stack %v", serr), "Use --stack 0 for independent, a positive 1-based position (single --add), or omit --stack")
 	}
-	result, err := svc.CreateFeatureWithOptions(positional[0], values["add"], core.CreateFeatureOptions{Vars: assignments, Stack: stack})
+	hookSpecs, bad := c.hookSpecsFromValues(values, "feature create")
+	if bad != 0 {
+		return bad
+	}
+	scheduleSpecs, bad := c.scheduleSpecsFromValues(values, "feature create")
+	if bad != 0 {
+		return bad
+	}
+	snoozeFor, snoozeUntil, bad := c.snoozeFlagsFromValues(values, "feature create")
+	if bad != 0 {
+		return bad
+	}
+	result, err := svc.CreateFeatureWithOptions(positional[0], values["add"], core.CreateFeatureOptions{
+		Vars: assignments, Stack: stack, Hooks: hookSpecs, Schedules: scheduleSpecs,
+		SelfReviewed: selfReviewed, SnoozeFor: snoozeFor, SnoozeUntil: snoozeUntil,
+	})
 	if err != nil {
 		return c.failCore(err)
 	}
 	lines := []string{fmt.Sprintf("Created feature %q", result.Feature.Name)}
+	if result.Noop {
+		lines[0] = fmt.Sprintf("Feature %q already exists (no change)", result.Feature.Name)
+	}
 	if len(result.VarsApplied) > 0 {
 		lines = append(lines, fmt.Sprintf("vars applied to feature %q: %s", result.Feature.Name, strings.Join(result.VarsApplied, ", ")))
 	}
-	for _, pr := range result.Feature.PRs {
-		lines = append(lines, "added "+formatPRLine(pr))
+	// Text lines list only PRs this command added (upsert must
+	// not re-announce pre-existing PRs as added, review m1).
+	addedSet := map[string]bool{}
+	for _, raw := range values["add"] {
+		if _, _, canon, cerr := core.ParsePRURL(raw); cerr == nil {
+			addedSet[canon] = true
+		}
 	}
+	for _, pr := range result.Feature.PRs {
+		if _, _, canon, cerr := core.ParsePRURL(pr.URL); cerr == nil && addedSet[canon] {
+			lines = append(lines, "added "+formatPRLine(pr))
+		}
+	}
+	lines = append(lines, appliedSummaryLines(result.Feature.Name, result.HooksApplied, result.SchedulesApplied)...)
 	return c.printSuccess(result, result.Warnings, lines...)
 }
 

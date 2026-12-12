@@ -804,7 +804,7 @@ pr-manager config path
 pr-manager daemon run | install | uninstall | restart | status [--json]
 
 pr-manager feature list [--archived] [--json]
-pr-manager feature create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--json]
+pr-manager feature create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[...]'] [--schedule '[...]'] [--self-reviewed] [--snooze <dur>|--snooze-until <RFC3339>] [--json]   # upsert: existing non-archived feature merges new items (archived = exit 2); JSON extras in same transaction, strict duplicates
 pr-manager feature show <name> [--json]
 pr-manager feature archive <name> [--yes] [--json]
 pr-manager feature unarchive <name> [--json]
@@ -814,7 +814,7 @@ pr-manager feature list-vars <name> [--json]
 pr-manager feature add-hook <name> <event> (--command "<shell>" [--timeout <s>] | --notify-body "<text>" [--notify-title "<title>"]) [--mode per_pr|feature] [--json]
 pr-manager feature remove-hook <name> <event> [--index N] [--json]
 pr-manager feature list-hooks <name> [--json]
-pr-manager feature add-schedule <name> <sname> --cron "<expr>" [--mode feature|per_pr] [--tz <zone>] [--expiry <dur>] (--command "<shell>" [--timeout <s>] | --notify-body "<text>" [--notify-title "<title>"]) [--json]   # v2 (§8.7); creates schedule with ONE initial action (--timeout lands on it, command kind only; schedule-level --timeout removed); existing name = exit 2; --mode feature default (stored without mode field)
+pr-manager feature add-schedule <name> <sname> --cron "<expr>" [--mode feature|per_pr] [--tz <zone>] [--expiry <dur>] (--command "<shell>" [--timeout <s>] | --notify-body "<text>" [--notify-title "<title>"] | --actions '[...]') [--json]   # v2 (§8.7); creates schedule with ONE initial action (--timeout lands on it, command kind only; schedule-level --timeout removed) or 1+ actions via --actions JSON (not both); existing name = exit 2; --mode feature default (stored without mode field)
 pr-manager feature add-schedule-action <name> <sname> (--command "<shell>" [--timeout <s>] | --notify-body "<text>" [--notify-title "<title>"]) [--json]   # actions; identical action present = noop exit 0; unknown schedule = exit 2
 pr-manager feature remove-schedule-action <name> <sname> [--index N] [--json]   # actions; --index optional iff exactly 1 action, required iff >1, out-of-range = exit 2; removing the last action = exit 2 (remove the schedule instead)
 pr-manager feature remove-schedule <name> <sname> [--json]   # v2; absent name = exit 2
@@ -822,7 +822,7 @@ pr-manager feature list-schedules <name> [--json]   # v2; next-due + last fired 
 
 pr-manager pr list [--feature <name>] [--repo <owner/repo>] [--status <s>] [--open-only] [--json]
 pr-manager pr show <PRREF> [--json]
-pr-manager pr add <url> ... [--feature <name>] [--var k=v ...] [--as-list k=a,b ...] [--json]     # feature required if stdin not a TTY; vars land on every PR
+pr-manager pr add <url> ... [--feature <name>] [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[...]'] [--schedule '[...]'] [--self-reviewed] [--snooze <dur>|--snooze-until <RFC3339>] [--json]     # feature required if stdin not a TTY; vars+marks land on every PR; JSON hooks/schedules same transaction (strict duplicates)
 pr-manager pr untrack <PRREF> [--yes] [--json]
 pr-manager pr move-feature <PRREF> --feature <name> [--json]  # TUI 'f'
 pr-manager pr stack <PRREF> <position> [--json]
@@ -844,7 +844,7 @@ pr-manager pr list-vars <PRREF> [--repo <owner/repo>] [--json]
 pr-manager pr add-hook <PRREF> <event> (--command "<shell>" [--timeout <s>] | --notify-body "<text>" [--notify-title "<title>"]) [--repo <owner/repo>] [--json]
 pr-manager pr remove-hook <PRREF> <event> [--index N] [--repo <owner/repo>] [--json]
 pr-manager pr list-hooks <PRREF> [--repo <owner/repo>] [--json]
-pr-manager pr add-schedule <PRREF> <name> --cron "<expr>" [--tz <zone>] [--expiry <dur>] (--command "<shell>" [--timeout <s>] | --notify-body "<text>" [--notify-title "<title>"]) [--repo <owner/repo>] [--json]   # v2 (§8.7); ONE initial action as feature form; existing name = exit 2; PR schedules have no --mode
+pr-manager pr add-schedule <PRREF> <name> --cron "<expr>" [--tz <zone>] [--expiry <dur>] (--command "<shell>" [--timeout <s>] | --notify-body "<text>" [--notify-title "<title>"] | --actions '[...]') [--repo <owner/repo>] [--json]   # v2 (§8.7); ONE initial action as feature form, or 1+ via --actions JSON (not both); existing name = exit 2; PR schedules have no --mode
 pr-manager pr add-schedule-action <PRREF> <name> (--command "<shell>" [--timeout <s>] | --notify-body "<text>" [--notify-title "<title>"]) [--repo <owner/repo>] [--json]   # actions; identical present = noop exit 0; unknown schedule = exit 2
 pr-manager pr remove-schedule-action <PRREF> <name> [--index N] [--repo <owner/repo>] [--json]   # actions; --index rules as feature form
 pr-manager pr remove-schedule <PRREF> <name> [--repo <owner/repo>] [--json]   # v2; absent name = exit 2
@@ -866,6 +866,7 @@ Notes:
 - Duration syntax (`--for`): `30m`, `24h`, `2d`, `1w` (and combos like `1h30m`).
 - `pr add` with multiple URLs is atomic: all validate (parseable GitHub PR URL, not already tracked) or none is added; output lists each result.
 - `feature create --add` applies the same atomic rule per URL set.
+- **One-command extras (issue #4):** `pr add`/`feature create` accept `--hook '<JSON array>'` and `--schedule '<JSON array>'` (strict decode, unknown fields exit 2; one item per action mirroring the YAML item shape `{"command": ..., "timeout_seconds": ...}` XOR `{"notify": {"title": ..., "body": ...}}`; per-item `"scope": "pr"|"feature"`, default `pr` on `pr add` / `feature` on `feature create`), plus `--self-reviewed` and `--snooze`/`--snooze-until`. All land in the creation transaction: any invalid item, or any duplicate (inside the array or already present on the target), fails the whole command with nothing written (`duplicate_hook`/`duplicate_schedule`/`duplicate_schedule_action`/`duplicate_var`, schedules reuse `schedule_exists`). Result JSON gains additive `hooks_applied`/`schedules_applied`. `feature create` on an existing non-archived feature upserts (new items only); archived stays exit 2. `add-schedule` gains `--actions '<JSON array>'` as an alternative to the single-action flags. Existing commands and their identity laws (e.g. `add-hook` identical = noop) are unchanged.
 - `pr list` default output is the same tree as the TUI in plain text (respecting archived filtering, no colours when piped). `--json` returns the machine structure (§10.5).
 - `pr diff --json` emits the patch as a JSON string (callers must expect large output; no pagination in v1).
 - **v2 vars/hooks/schedules notes:** all `pr` commands above accept `--repo` (existing PRREF rule, §10.3). No confirm gates on the new removes (`requires_yes: false`, catalogued explicitly — confirm-gated ops are still exactly §10.6's list). `pr add --var/--as-list` vars land on **every** added PR; on the same-feature already-tracked noop-URL path they **apply** to that PR (set-var semantics) and output reports `vars_applied` per URL — never silently ignored; a different-feature duplicate stays exit 2 atomic (no vars applied anywhere). `hooks log` gains `--scope`/`--feature` (missing scope = global). `pr show`/`feature show` JSON gains additive `vars` (per scope), `hooks`, and `schedules` views. `daemon status` JSON gains `next_schedule` (§6). `list-schedules` next-due = `Next` after `max(now, last fired slot)`; an actions-less/old-shape schedule is **omitted** from `list-schedules` (tolerant list decode - no empty `actions:`, no error field), and `remove-schedule` on an old-shape/malformed node **succeeds** (recovery path); `add-schedule-action` on an old-shape/malformed node exits 2 (`<file>_invalid`, byte-identical file - remove + re-add to recover).

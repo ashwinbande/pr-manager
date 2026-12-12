@@ -120,9 +120,37 @@ func validateScheduleInput(scope string, in ScheduleInput) (store.ScheduleConfig
 			fmt.Sprintf("invalid schedule cron/timezone: %v", err),
 			"Use a 5-field cron expression (no @every, no embedded CRON_TZ=) and a valid --tz zone")
 	}
-	action, aerr := scheduleActionFromInput(in)
-	if aerr != nil {
-		return cfg, aerr
+	// Action list: the --actions JSON form (in.Actions) wins when
+	// given; otherwise the legacy single action from the flat fields.
+	var actionInputs []HookInput
+	if len(in.Actions) > 0 {
+		actionInputs = in.Actions
+	} else {
+		actionInputs = []HookInput{{
+			Command: in.Command, NotifyTitle: in.NotifyTitle, NotifyBody: in.NotifyBody,
+			CommandSet: in.CommandSet, NotifyBodySet: in.NotifyBodySet, NotifyTitleSet: in.NotifyTitleSet,
+			Timeout: in.Timeout,
+		}}
+	}
+	var actions []store.HookConfig
+	for _, ai := range actionInputs {
+		si := ScheduleInput{
+			Command: ai.Command, NotifyTitle: ai.NotifyTitle, NotifyBody: ai.NotifyBody,
+			CommandSet: ai.CommandSet, NotifyBodySet: ai.NotifyBodySet, NotifyTitleSet: ai.NotifyTitleSet,
+			Timeout: ai.Timeout,
+		}
+		action, aerr := scheduleActionFromInput(si)
+		if aerr != nil {
+			return cfg, aerr
+		}
+		for _, prev := range actions {
+			if scheduleActionIdentityEqual(prev, action) {
+				return cfg, usageError("duplicate_schedule_action",
+					"duplicate action in schedule actions list (identical kind/payload/timeout)",
+					"Pass each action once; identical actions are not stored twice")
+			}
+		}
+		actions = append(actions, action)
 	}
 	if expiry := strings.TrimSpace(in.Expiry); expiry != "" {
 		d, err := time.ParseDuration(expiry)
@@ -157,7 +185,7 @@ func validateScheduleInput(scope string, in ScheduleInput) (store.ScheduleConfig
 			}
 		}
 	}
-	cfg.Actions = []store.HookConfig{action}
+	cfg.Actions = actions
 	return cfg, nil
 }
 

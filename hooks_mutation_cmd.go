@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -50,6 +52,155 @@ func (c *cli) hookInputFromValues(values map[string][]string, cmdName string, al
 		}
 	}
 	return in, hasKind, 0
+}
+
+// decodeStrictJSON decodes one JSON value with unknown-field
+// rejection and a trailing-data check (one-command --hook /
+// --schedule / --actions flags, issue #4; agent-first input).
+func decodeStrictJSON[T any](raw string, out *T) error {
+	if err := checkNoDuplicateJSONKeys(raw); err != nil {
+		return err
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(out); err != nil {
+		return err
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("trailing data after JSON value")
+		}
+		return err
+	}
+	return nil
+}
+
+// checkNoDuplicateJSONKeys rejects repeated object keys at any
+// depth (Go's decoder otherwise silently keeps the last value).
+func checkNoDuplicateJSONKeys(raw string) error {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.UseNumber()
+	return scanJSONValue(dec)
+}
+
+func scanJSONValue(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := map[string]bool{}
+		for dec.More() {
+			keyTok, kerr := dec.Token()
+			if kerr != nil {
+				return kerr
+			}
+			key, _ := keyTok.(string)
+			if seen[key] {
+				return fmt.Errorf("duplicate key %q", key)
+			}
+			seen[key] = true
+			if err := scanJSONValue(dec); err != nil {
+				return err
+			}
+		}
+		_, err := dec.Token() // consume }
+		return err
+	case '[':
+		for dec.More() {
+			if err := scanJSONValue(dec); err != nil {
+				return err
+			}
+		}
+		_, err := dec.Token() // consume ]
+		return err
+	}
+	return nil
+}
+
+// failSpecJSON reports a --hook/--schedule/--actions decode
+// failure as a usage error naming the flag.
+func (c *cli) failSpecJSON(cmdName, flag string, err error) int {
+	return c.fail("usage_error",
+		fmt.Sprintf("pr-manager %s: invalid --%s JSON: %v", cmdName, flag, err),
+		fmt.Sprintf("Pass one JSON array; field names mirror the tracking.yaml shape — see 'pr-manager %s --help'", cmdName))
+}
+
+func isJSONNull(raw string) bool {
+	return strings.TrimSpace(raw) == "null"
+}
+
+func (c *cli) hookSpecsFromValues(values map[string][]string, cmdName string) ([]core.HookSpec, int) {
+	raw, present := values["hook"]
+	if !present {
+		return nil, 0
+	}
+	if isJSONNull(raw[0]) {
+		return nil, c.failSpecJSON(cmdName, "hook", fmt.Errorf("must be a JSON array, got null"))
+	}
+	var specs []core.HookSpec
+	if err := decodeStrictJSON(raw[0], &specs); err != nil {
+		return nil, c.failSpecJSON(cmdName, "hook", err)
+	}
+	return specs, 0
+}
+
+func (c *cli) scheduleSpecsFromValues(values map[string][]string, cmdName string) ([]core.ScheduleSpec, int) {
+	raw, present := values["schedule"]
+	if !present {
+		return nil, 0
+	}
+	if isJSONNull(raw[0]) {
+		return nil, c.failSpecJSON(cmdName, "schedule", fmt.Errorf("must be a JSON array, got null"))
+	}
+	var specs []core.ScheduleSpec
+	if err := decodeStrictJSON(raw[0], &specs); err != nil {
+		return nil, c.failSpecJSON(cmdName, "schedule", err)
+	}
+	return specs, 0
+}
+
+// appliedSummaryLines renders hooks_applied/schedules_applied
+// result entries as text lines grouped by target entry.
+func appliedSummaryLines(featureName string, hooks []core.HookApplied, schedules []core.ScheduleApplied) []string {
+	var lines []string
+	hookGroups := map[string][]string{}
+	var hookOrder []string
+	label := func(scope, url string) string {
+		if scope == "feature" {
+			return fmt.Sprintf("feature %q", featureName)
+		}
+		return url
+	}
+	for _, h := range hooks {
+		k := label(h.Scope, h.URL)
+		if _, ok := hookGroups[k]; !ok {
+			hookOrder = append(hookOrder, k)
+		}
+		hookGroups[k] = append(hookGroups[k], h.Event)
+	}
+	for _, k := range hookOrder {
+		lines = append(lines, fmt.Sprintf("hooks applied to %s: %s", k, strings.Join(hookGroups[k], ", ")))
+	}
+	schedGroups := map[string][]string{}
+	var schedOrder []string
+	for _, s := range schedules {
+		k := label(s.Scope, s.URL)
+		if _, ok := schedGroups[k]; !ok {
+			schedOrder = append(schedOrder, k)
+		}
+		schedGroups[k] = append(schedGroups[k], s.Name)
+	}
+	for _, k := range schedOrder {
+		lines = append(lines, fmt.Sprintf("schedules applied to %s: %s", k, strings.Join(schedGroups[k], ", ")))
+	}
+	return lines
 }
 
 func hookMutationLine(result core.HookMutationResult, verb string) string {

@@ -16,8 +16,10 @@ interface.
 - Never run github-write commands (`pr approve`, `pr comment`, `pr merge`,
   `pr re-request`) or `hooks test --execute` unless the owner explicitly asked
   for that specific action on that specific PR in the current conversation.
-- Never run `add-hook`/`add-schedule`/`add-schedule-action` (including
-  `--notify-*` forms) or `set-var`/`unset-var`
+- Never run `add-hook`/`add-schedule`/`add-schedule-action`, the
+  `--hook`/`--schedule`/`--actions` JSON forms on
+  add/create/upsert/add-schedule (including `--notify-*` forms inside
+  them), or `set-var`/`unset-var`
   (`pr`/`feature`/`config` forms, and `--var` on add/create) unless the owner
   explicitly asked for that specific action in the current conversation:
   `add-hook`/`add-schedule`/`add-schedule-action` (including `--notify-*`
@@ -90,6 +92,34 @@ branch by default (stacked above a tracked sibling whose head branch is
 the new PR's base; otherwise `0`); `--stack 0` forces independent and
 `--stack <n>=1` inserts at a 1-based position (single URL only).
 `pr stack <PRREF> 0` unstacks an existing PR.
+
+## One-command add/create/upsert
+
+`pr add` and `feature create` (which upserts into an existing
+non-archived feature; archived = exit 2) accept `--hook '[...]'` and
+`--schedule '[...]'` — one strict JSON array each, one item per
+action, mirroring the `tracking.yaml` item shape. Items land in the
+same transaction as the PR/feature: any invalid or duplicate item
+fails the whole command, writing nothing. Duplicates are strict on
+these paths (inside the array, or already present on the target).
+
+```sh
+pr-manager pr add https://github.com/delightiq/cubejs/pull/219 --feature "Other PRs" \
+  --hook '[{"event":"draft_entered","scope":"feature","notify":{"body":"#{{pr_number}} went draft — {{pr_url}}"}},{"event":"ready_for_review","scope":"feature","notify":{"body":"#{{pr_number}} ready — {{pr_url}}"}},{"event":"review_approved","scope":"feature","notify":{"body":"#{{pr_number}} approved — {{pr_url}}"}}]'
+pr-manager feature create "X" --add <url> --var ws=one \
+  --schedule '[{"name":"daily","cron":"0 9 * * *","actions":[{"notify":{"body":"standup {{pr_number}}"}}]}]' \
+  --self-reviewed --snooze 24h
+pr-manager pr add-schedule <PRREF> daily --cron "0 9 * * *" \
+  --actions '[{"command":"echo one"},{"notify":{"body":"hi {{pr_number}}"}}]'
+```
+
+Item fields: `event`, `scope` (`pr` default on `pr add`, `feature`
+default on `feature create`), `command` XOR
+`notify:{title,body}`, `timeout_seconds`, `mode` (feature hooks).
+Schedules: `name`, `cron`, `timezone`, `expiry`, `mode`, `scope`,
+`actions`. Unknown fields exit 2. Results report additive
+`hooks_applied`/`schedules_applied`. `--snooze <dur>` and
+`--snooze-until <RFC3339>` are mutually exclusive.
 
 ## Derived statuses (SPEC section 7.1, first match wins)
 
