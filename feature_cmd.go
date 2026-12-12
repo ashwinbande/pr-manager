@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
 	"pr-manager/internal/core"
 )
@@ -10,21 +11,25 @@ import (
 // adapter over internal/core: parsing, confirm prompt for archive,
 // envelope/text rendering.
 
-const featureUsage = `Usage: pr-manager feature <create|list|show|archive|unarchive> [options]
+const featureUsage = `Usage: pr-manager feature <create|list|show|archive|unarchive|set-var|unset-var|list-vars> [options]
 
 Commands:
-  create <name> [--add <url> ...]   Create a feature, optionally with PR URLs (atomic)
+  create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...]
+                                      Create a feature, optionally with PR URLs (atomic) and vars
   list [--archived]                 List features (archived only with --archived)
   show <name>                       Show a feature and its PRs
   archive <name> [--yes]            Archive a feature (confirm-gated)
   unarchive <name>                  Unarchive a feature
+  set-var <name> <key> <value> [--as-list]  Set one feature var (same value = noop)
+  unset-var <name> <key>            Remove one feature var (missing = noop)
+  list-vars <name>                  List feature vars per scope (G / G+F)
 
 Global flags: --config-dir <path>, --json, --yes
 `
 
 func (c *cli) cmdFeature(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "pr-manager feature: missing subcommand (create, list, show, archive, unarchive)", "Run 'pr-manager feature --help' for usage")
+		return c.fail("usage_error", "pr-manager feature: missing subcommand (create, list, show, archive, unarchive, set-var, unset-var, list-vars)", "Run 'pr-manager feature --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -40,6 +45,12 @@ func (c *cli) cmdFeature(args []string) int {
 		return c.cmdFeatureArchive(args[1:])
 	case "unarchive":
 		return c.cmdFeatureUnarchive(args[1:])
+	case "set-var":
+		return c.cmdFeatureSetVar(args[1:])
+	case "unset-var":
+		return c.cmdFeatureUnsetVar(args[1:])
+	case "list-vars":
+		return c.cmdFeatureListVars(args[1:])
 	default:
 		return c.fail("usage_error", fmt.Sprintf("pr-manager feature: unknown subcommand %q", args[0]), "Run 'pr-manager feature --help' for usage")
 	}
@@ -47,10 +58,14 @@ func (c *cli) cmdFeature(args []string) int {
 
 func (c *cli) cmdFeatureCreate(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager feature create <name> [--add <url> ...] [--config-dir <path>] [--json]\n\nCreate a feature. --add takes one or more PR URLs (repeatable) and is atomic: all validate or none is added.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager feature create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--config-dir <path>] [--json]\n\nCreate a feature. --add takes one or more PR URLs (repeatable) and is atomic: all validate or none is added. --var/--as-list vars land on the feature.\n")
 		return 0
 	}
-	positional, values, err := parseCmdFlags(args, map[string]bool{"add": true}, map[string]*bool{})
+	rest, assignments, err := varAssignmentsFromArgs(args)
+	if err != nil {
+		return c.failVarParse(err, "feature create")
+	}
+	positional, values, err := parseCmdFlags(rest, map[string]bool{"add": true}, map[string]*bool{})
 	if err != nil {
 		return c.fail("usage_error", fmt.Sprintf("pr-manager feature create: %v", err), "Run 'pr-manager feature create --help' for usage")
 	}
@@ -61,11 +76,14 @@ func (c *cli) cmdFeatureCreate(args []string) int {
 	if !ok {
 		return 2
 	}
-	result, err := svc.CreateFeature(positional[0], values["add"])
+	result, err := svc.CreateFeatureWithVars(positional[0], values["add"], assignments)
 	if err != nil {
 		return c.failCore(err)
 	}
 	lines := []string{fmt.Sprintf("Created feature %q", result.Feature.Name)}
+	if len(result.VarsApplied) > 0 {
+		lines = append(lines, fmt.Sprintf("vars applied to feature %q: %s", result.Feature.Name, strings.Join(result.VarsApplied, ", ")))
+	}
 	for _, pr := range result.Feature.PRs {
 		lines = append(lines, "added "+formatPRLine(pr))
 	}
@@ -223,4 +241,85 @@ func (c *cli) cmdFeatureUnarchive(args []string) int {
 		line = fmt.Sprintf("Feature %q is not archived (no change)", positional[0])
 	}
 	return c.printSuccess(result, result.Warnings, line)
+}
+
+// --- feature set-var / unset-var / list-vars (SPEC-HOOKS-V2 §9, A8) ----------
+
+func (c *cli) cmdFeatureSetVar(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: pr-manager feature set-var <name> <key> <value> [--as-list] [--config-dir <path>] [--json]\n\nSet one feature var (scalar string; --as-list comma-splits into a string list, keeping empty segments). Same value again is a noop (exit 0).\n")
+		return 0
+	}
+	asList := false
+	positional, _, err := parseCmdFlags(args, map[string]bool{}, map[string]*bool{"as-list": &asList})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager feature set-var: %v", err), "Run 'pr-manager feature set-var --help' for usage")
+	}
+	if len(positional) != 3 {
+		return c.fail("usage_error", "pr-manager feature set-var: a feature name, a key, and a value are required", "Run 'pr-manager feature set-var --help' for usage")
+	}
+	assignment, err := core.NewVarAssignment(positional[1], positional[2], asList)
+	if err != nil {
+		return c.failCore(err)
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	result, err := svc.SetFeatureVar(positional[0], assignment)
+	if err != nil {
+		return c.failCore(err)
+	}
+	return c.printSuccess(result, nil, setVarLine(result))
+}
+
+func (c *cli) cmdFeatureUnsetVar(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: pr-manager feature unset-var <name> <key> [--config-dir <path>] [--json]\n\nRemove one feature var. A missing key is a noop (exit 0).\n")
+		return 0
+	}
+	positional, _, err := parseCmdFlags(args, map[string]bool{}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager feature unset-var: %v", err), "Run 'pr-manager feature unset-var --help' for usage")
+	}
+	if len(positional) != 2 {
+		return c.fail("usage_error", "pr-manager feature unset-var: a feature name and a key are required", "Run 'pr-manager feature unset-var --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	result, err := svc.UnsetFeatureVar(positional[0], positional[1])
+	if err != nil {
+		return c.failCore(err)
+	}
+	return c.printSuccess(result, nil, unsetVarLine(result))
+}
+
+func (c *cli) cmdFeatureListVars(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: pr-manager feature list-vars <name> [--config-dir <path>] [--json]\n\nList vars for one feature per scope: global and feature maps, effective G and G+F columns, and the winning scope per key.\n")
+		return 0
+	}
+	positional, _, err := parseCmdFlags(args, map[string]bool{}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager feature list-vars: %v", err), "Run 'pr-manager feature list-vars --help' for usage")
+	}
+	if len(positional) != 1 {
+		return c.fail("usage_error", "pr-manager feature list-vars: exactly one feature name is required", "Run 'pr-manager feature list-vars --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	view, err := svc.ListFeatureVars(positional[0])
+	if err != nil {
+		return c.failCore(err)
+	}
+	if c.opts.json {
+		c.printJSONSuccess(view)
+		return 0
+	}
+	c.printVarsViewText(view)
+	return 0
 }

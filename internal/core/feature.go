@@ -75,6 +75,14 @@ func (s *Service) ShowFeature(name string) (Feature, error) {
 // rejected exit 2, with an unarchive hint when the existing feature
 // is archived (SPEC section 4.2).
 func (s *Service) CreateFeature(name string, addURLs []string) (FeatureResult, error) {
+	return s.CreateFeatureWithVars(name, addURLs, nil)
+}
+
+// CreateFeatureWithVars is CreateFeature with feature-level vars
+// (SPEC-HOOKS-V2 §9, ticket A8): the assignments land on the new
+// feature entry, collision-checked against the global set before
+// anything is written. The URL add stays atomic as before.
+func (s *Service) CreateFeatureWithVars(name string, addURLs []string, vars []VarAssignment) (FeatureResult, error) {
 	if err := s.requireStore(); err != nil {
 		return FeatureResult{}, err
 	}
@@ -96,9 +104,21 @@ func (s *Service) CreateFeature(name string, addURLs []string) (FeatureResult, e
 			fmt.Sprintf("feature %q already exists", name),
 			"Pick a different name, or use 'pr-manager feature show <name>'")
 	}
+	if err := ValidateVarAssignments(vars); err != nil {
+		return FeatureResult{}, err
+	}
 	canonicals, repos, err := validateAddURLsAllowEmpty(tr, addURLs)
 	if err != nil {
 		return FeatureResult{}, err
+	}
+	if len(vars) > 0 {
+		global, gerr := s.loadGlobalVars()
+		if gerr != nil {
+			return FeatureResult{}, gerr
+		}
+		if err := checkVarCollisions(vars, global); err != nil {
+			return FeatureResult{}, err
+		}
 	}
 	warnings, err := func() ([]string, error) {
 		if len(canonicals) == 0 {
@@ -135,6 +155,11 @@ func (s *Service) CreateFeature(name string, addURLs []string) (FeatureResult, e
 			return err
 		}
 		node := newFeatureNode(name)
+		for _, a := range vars {
+			if err := setVarOnEntry(node, a, "tracking"); err != nil {
+				return err
+			}
+		}
 		for _, u := range canonicals {
 			if _, err := appendPRNode(node, u); err != nil {
 				return err
@@ -156,7 +181,14 @@ func (s *Service) CreateFeature(name string, addURLs []string) (FeatureResult, e
 	if !ok {
 		return FeatureResult{}, usageError("feature_not_found", fmt.Sprintf("feature %q not found after create", name), "")
 	}
-	return FeatureResult{Feature: featureView(f, true), Warnings: warnings}, nil
+	result := FeatureResult{Feature: featureView(f, true), Warnings: warnings}
+	if len(vars) > 0 {
+		result.VarsApplied = make([]string, 0, len(vars))
+		for _, a := range vars {
+			result.VarsApplied = append(result.VarsApplied, a.Key)
+		}
+	}
+	return result, nil
 }
 
 // validateAddURLsAllowEmpty is validateAddURLs without the non-empty

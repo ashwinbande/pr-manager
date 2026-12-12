@@ -22,10 +22,10 @@ Usage:
 Commands:
   help        Show this help
   version     Show the pr-manager version
-  config      Manage config.yaml: init, validate, path
+  config      Manage config.yaml: init, validate, path, set-var, unset-var, list-vars
   doctor      Check gh, auth, and config validity
-  feature     Manage features: create, list, show, archive, unarchive
-  pr          Track PRs: list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze, open, diff, re-request, approve, comment, comments, reply, merge
+  feature     Manage features: create, list, show, archive, unarchive, set-var, unset-var, list-vars
+  pr          Track PRs: list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze, set-var, unset-var, list-vars, open, diff, re-request, approve, comment, comments, reply, merge
   hooks       Inspect hooks: list, test, log
   daemon      Background poll loop: run, install, uninstall, restart, status
   completion  Print shell completion: bash, zsh, fish

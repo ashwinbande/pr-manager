@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"pr-manager/internal/core"
@@ -14,13 +16,17 @@ import (
 // comment/merge, SPEC sections 11-12; Task 11, in pr_write_cmd.go).
 // Thin CLI adapters over internal/core.
 
-const prUsage = `Usage: pr-manager pr <list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|open|diff|re-request|approve|comment|comments|reply|merge> [options]
+const prUsage = `Usage: pr-manager pr <list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|set-var|unset-var|list-vars|open|diff|re-request|approve|comment|comments|reply|merge> [options]
 
 Commands:
   list [--feature <name>] [--repo <owner/repo>] [--status <s>] [--open-only] [--require-fresh]
                                        List tracked PRs as a Feature > Repo > PR tree
   show <PRREF> [--require-fresh]       Show one tracked PR in full detail
-  add <url>... --feature <name>          Add PR URL(s) to a feature (atomic)
+  add <url>... --feature <name> [--var k=v ...] [--as-list k=a,b ...]
+                                       Add PR URL(s) to a feature (atomic; vars land on every PR)
+  set-var <PRREF> <key> <value> [--as-list]  Set one PR var (same value = noop)
+  unset-var <PRREF> <key>              Remove one PR var (missing = noop)
+  list-vars <PRREF>                    List PR vars per scope (G / G+F / G+F+P)
   untrack <PRREF> [--yes]                Stop tracking a PR (confirm-gated)
   move-feature <PRREF> --feature <name>  Move a PR to another feature
   stack <PRREF> <position>               Set stack position within feature+repo
@@ -44,7 +50,7 @@ Global flags: --config-dir <path>, --json, --yes, --override-stack (merge only)
 
 func (c *cli) cmdPR(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "pr-manager pr: missing subcommand (list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze, open, diff, re-request, approve, comment, comments, reply, merge)", "Run 'pr-manager pr --help' for usage")
+		return c.fail("usage_error", "pr-manager pr: missing subcommand (list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze, set-var, unset-var, list-vars, open, diff, re-request, approve, comment, comments, reply, merge)", "Run 'pr-manager pr --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -68,6 +74,12 @@ func (c *cli) cmdPR(args []string) int {
 		return c.cmdPRSnooze(args[1:])
 	case "unsnooze":
 		return c.cmdPRUnsnooze(args[1:])
+	case "set-var":
+		return c.cmdPRSetVar(args[1:])
+	case "unset-var":
+		return c.cmdPRUnsetVar(args[1:])
+	case "list-vars":
+		return c.cmdPRListVars(args[1:])
 	case "open":
 		return c.cmdPROpen(args[1:])
 	case "diff":
@@ -91,10 +103,14 @@ func (c *cli) cmdPR(args []string) int {
 
 func (c *cli) cmdPRAdd(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager pr add <url>... --feature <name> [--config-dir <path>] [--json]\n\nAdd PR URL(s) to a feature atomically: all validate or none is added. Unknown repos are appended to config.yaml with a warning.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr add <url>... --feature <name> [--var k=v ...] [--as-list k=a,b ...] [--config-dir <path>] [--json]\n\nAdd PR URL(s) to a feature atomically: all validate or none is added. --var/--as-list vars land on EVERY added PR; a URL already tracked in this feature is a noop-add that still receives the vars (reported as vars_applied per URL). Unknown repos are appended to config.yaml with a warning.\n")
 		return 0
 	}
-	positional, values, err := parseCmdFlags(args, map[string]bool{"feature": false}, map[string]*bool{})
+	rest, assignments, err := varAssignmentsFromArgs(args)
+	if err != nil {
+		return c.failVarParse(err, "pr add")
+	}
+	positional, values, err := parseCmdFlags(rest, map[string]bool{"feature": false}, map[string]*bool{})
 	if err != nil {
 		return c.fail("usage_error", fmt.Sprintf("pr-manager pr add: %v", err), "Run 'pr-manager pr add --help' for usage")
 	}
@@ -105,13 +121,23 @@ func (c *cli) cmdPRAdd(args []string) int {
 	if !ok {
 		return 2
 	}
-	result, err := svc.AddPRs(singleValue(values, "feature"), positional)
+	result, err := svc.AddPRsWithVars(singleValue(values, "feature"), positional, assignments)
 	if err != nil {
 		return c.failCore(err)
 	}
 	lines := []string{}
 	for _, pr := range result.Added {
 		lines = append(lines, fmt.Sprintf("Added %s to feature %q", formatPRLine(pr), result.Feature))
+	}
+	if len(result.VarsApplied) > 0 {
+		urls := make([]string, 0, len(result.VarsApplied))
+		for u := range result.VarsApplied {
+			urls = append(urls, u)
+		}
+		sort.Strings(urls)
+		for _, u := range urls {
+			lines = append(lines, fmt.Sprintf("vars applied to %s: %s", u, strings.Join(result.VarsApplied[u], ", ")))
+		}
 	}
 	return c.printSuccess(result, result.Warnings, lines...)
 }

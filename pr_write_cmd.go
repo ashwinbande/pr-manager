@@ -201,3 +201,84 @@ func (c *cli) cmdPRMerge(args []string) int {
 	}
 	return c.printSuccess(result, nil, line)
 }
+
+// --- pr set-var / unset-var / list-vars (SPEC-HOOKS-V2 §9, A8) ---------------
+
+func (c *cli) cmdPRSetVar(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr set-var <PRREF> <key> <value> [--as-list] [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nSet one PR var (scalar string; --as-list comma-splits into a string list, keeping empty segments). Setting the same value again is a noop (exit 0).\n")
+		return 0
+	}
+	asList := false
+	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{"as-list": &asList})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr set-var: %v", err), "Run 'pr-manager pr set-var --help' for usage")
+	}
+	if len(positional) != 3 {
+		return c.fail("usage_error", "pr-manager pr set-var: a PRREF, a key, and a value are required", "Run 'pr-manager pr set-var --help' for usage")
+	}
+	assignment, err := core.NewVarAssignment(positional[1], positional[2], asList)
+	if err != nil {
+		return c.failCore(err)
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	result, err := svc.SetPRVar(core.PRRef{Raw: positional[0], Repo: singleValue(values, "repo")}, assignment)
+	if err != nil {
+		return c.failCore(err)
+	}
+	return c.printSuccess(result, nil, setVarLine(result))
+}
+
+func (c *cli) cmdPRUnsetVar(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr unset-var <PRREF> <key> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nRemove one PR var. A missing key is a noop (exit 0).\n")
+		return 0
+	}
+	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr unset-var: %v", err), "Run 'pr-manager pr unset-var --help' for usage")
+	}
+	if len(positional) != 2 {
+		return c.fail("usage_error", "pr-manager pr unset-var: a PRREF and a key are required", "Run 'pr-manager pr unset-var --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	result, err := svc.UnsetPRVar(core.PRRef{Raw: positional[0], Repo: singleValue(values, "repo")}, positional[1])
+	if err != nil {
+		return c.failCore(err)
+	}
+	return c.printSuccess(result, nil, unsetVarLine(result))
+}
+
+func (c *cli) cmdPRListVars(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr list-vars <PRREF> [--repo <owner/repo>] [--config-dir <path>] [--json]\n\nList vars for one PR per scope: global/feature/pr maps, effective G, G+F and G+F+P columns, and the winning scope per key.\n")
+		return 0
+	}
+	positional, values, err := parseCmdFlags(args, map[string]bool{"repo": false}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager pr list-vars: %v", err), "Run 'pr-manager pr list-vars --help' for usage")
+	}
+	if len(positional) != 1 {
+		return c.fail("usage_error", "pr-manager pr list-vars: exactly one PRREF is required", "Run 'pr-manager pr list-vars --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	view, err := svc.ListPRVars(core.PRRef{Raw: positional[0], Repo: singleValue(values, "repo")})
+	if err != nil {
+		return c.failCore(err)
+	}
+	if c.opts.json {
+		c.printJSONSuccess(view)
+		return 0
+	}
+	c.printVarsViewText(view)
+	return 0
+}

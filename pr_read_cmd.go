@@ -325,6 +325,16 @@ func (c *cli) renderPRShowText(v core.PRShowView) []string {
 	if v.Reminder != nil {
 		lines = append(lines, fmt.Sprintf("reminder: timeout_hours=%d repeat_hours=%d", v.Reminder.TimeoutHours, v.Reminder.RepeatHours))
 	}
+	if v.Vars != nil && len(v.Vars.EffectivePR) > 0 {
+		lines = append(lines, "vars (effective G+F+P):")
+		for _, k := range sortedAnyKeys(v.Vars.EffectivePR) {
+			line := fmt.Sprintf("  %s=%s", k, formatVarValue(v.Vars.EffectivePR[k]))
+			if src := v.Vars.Sources[k]; src != "" {
+				line += fmt.Sprintf(" [%s]", src)
+			}
+			lines = append(lines, line)
+		}
+	}
 
 	if v.Snapshot != nil {
 		s := v.Snapshot

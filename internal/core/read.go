@@ -283,10 +283,14 @@ type PRShowView struct {
 	Snoozed         bool                  `json:"snoozed"`
 	WaitingSince    *time.Time            `json:"waiting_since,omitempty"`
 	Reminder        *store.ReminderConfig `json:"reminder,omitempty"`
-	Snapshot        *SnapshotDetail       `json:"snapshot"`
-	Derivation      DerivationView        `json:"derivation"`
-	StackNeighbors  StackNeighborsView    `json:"stack_neighbors"`
-	Freshness       Freshness             `json:"freshness"`
+	// Vars is the per-scope vars view (ticket A8, additive):
+	// present only when global, feature, or PR vars exist, so
+	// var-free output is byte-identical to the pre-A8 shape.
+	Vars           *VarsView          `json:"vars,omitempty"`
+	Snapshot       *SnapshotDetail    `json:"snapshot"`
+	Derivation     DerivationView     `json:"derivation"`
+	StackNeighbors StackNeighborsView `json:"stack_neighbors"`
+	Freshness      Freshness          `json:"freshness"`
 }
 
 // --- Loading and derivation ---------------------------------------------------
@@ -770,6 +774,19 @@ func (s *Service) ShowPR(ref PRRef) (PRShowView, error) {
 		Freshness:       computeFreshness(inputs.state, inputs.cfg, now),
 	}
 	view.Snoozed = target.snoozed
+
+	// Additive vars view (A8): omitted entirely when no scope has
+	// vars, keeping var-free goldens byte-identical.
+	{
+		var featureVars store.VarMap
+		if f, _, ok := findFeatureDecoded(inputs.tracking, target.featureName); ok {
+			featureVars = f.Vars
+		}
+		if hasAnyVars(inputs.cfg.Vars, featureVars, target.tracked.Vars) {
+			vv := buildVarsView("pr", target.tracked.URL, target.featureName, inputs.cfg.Vars, featureVars, target.tracked.Vars)
+			view.Vars = &vv
+		}
+	}
 
 	// Derivation inputs + result.
 	der := DerivationView{

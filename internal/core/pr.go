@@ -217,6 +217,45 @@ func (s *Service) Resolve(ref PRRef) (ResolvedPR, error) {
 	return ResolvePRRef(tr, ref)
 }
 
+// classifyAddURLs is the --var-aware add validation (ticket A8):
+// every URL must parse and appear once. A URL tracked in a
+// DIFFERENT feature is always exit 2. A URL already tracked in the
+// target feature is an error too, unless allowSame is set (the
+// vars path), where it classifies as existing (a noop-add that
+// still receives the vars, set-var semantics per §9). Returns
+// canonicals in input order, repos of NEW urls only (for config
+// auto-append), and the isNew set.
+func classifyAddURLs(tr store.Tracking, targetFeature string, rawURLs []string, allowSame bool) (canonicals []string, repos []string, isNew map[string]bool, err error) {
+	if len(rawURLs) == 0 {
+		return nil, nil, nil, usageError("usage_error", "no PR URLs given", "Pass at least one PR URL")
+	}
+	seen := map[string]bool{}
+	isNew = map[string]bool{}
+	for _, raw := range rawURLs {
+		repo, _, canonical, perr := ParsePRURL(raw)
+		if perr != nil {
+			return nil, nil, nil, usageError("invalid_pr_url", perr.Error(), "URLs must look like https://github.com/<owner>/<repo>/pull/<number>")
+		}
+		if seen[canonical] {
+			return nil, nil, nil, usageError("invalid_pr_url", fmt.Sprintf("PR URL %s given more than once", canonical), "Pass each URL once; the add is atomic so nothing was added")
+		}
+		seen[canonical] = true
+		switch owner := findOwnerFeature(tr, canonical); {
+		case owner == "":
+			isNew[canonical] = true
+			repos = append(repos, repo)
+		case owner == targetFeature && allowSame:
+			isNew[canonical] = false
+		default:
+			return nil, nil, nil, usageError("duplicate_pr_url",
+				fmt.Sprintf("PR URL %s is already tracked in feature %q", canonical, owner),
+				"A PR lives in exactly one feature; untrack it there or move it with 'pr-manager pr move-feature'")
+		}
+		canonicals = append(canonicals, canonical)
+	}
+	return canonicals, repos, isNew, nil
+}
+
 // AddPRs adds PR URLs to a feature atomically (SPEC sections 4.2,
 // 10.2): every URL must parse as a github.com PR URL and must not be
 // tracked anywhere (a duplicate is exit 2 naming the owning feature;
@@ -226,6 +265,19 @@ func (s *Service) Resolve(ref PRRef) (ResolvedPR, error) {
 // (non-interactive runs have no picker; the CLI enforces the same).
 // Adding to an archived feature is rejected (unarchive first).
 func (s *Service) AddPRs(featureName string, rawURLs []string) (AddPRResult, error) {
+	return s.AddPRsWithVars(featureName, rawURLs, nil)
+}
+
+// AddPRsWithVars is AddPRs with per-PR vars (SPEC-HOOKS-V2 §9,
+// ticket A8): every assignment lands on EVERY target PR and the add
+// stays atomic (all validate or none is written; a different-feature
+// duplicate is exit 2 with no vars anywhere). With vars present, a
+// URL already tracked in the TARGET feature is a noop-add (exit 0)
+// that still receives the vars with set-var semantics, reported in
+// VarsApplied per URL; without vars the Task 6 duplicate rule is
+// unchanged. Env collisions are checked per target PR against its
+// merged G+F(+P) set before anything is written.
+func (s *Service) AddPRsWithVars(featureName string, rawURLs []string, vars []VarAssignment) (AddPRResult, error) {
 	if err := s.requireStore(); err != nil {
 		return AddPRResult{}, err
 	}
@@ -246,9 +298,27 @@ func (s *Service) AddPRs(featureName string, rawURLs []string) (AddPRResult, err
 			fmt.Sprintf("feature %q is archived", featureName),
 			fmt.Sprintf("Unarchive it with 'pr-manager feature unarchive \"%s\"' before adding PRs", featureName))
 	}
-	canonicals, repos, err := validateAddURLs(tr, rawURLs)
+	if err := ValidateVarAssignments(vars); err != nil {
+		return AddPRResult{}, err
+	}
+	allowSame := len(vars) > 0
+	canonicals, repos, isNew, err := classifyAddURLs(tr, featureName, rawURLs, allowSame)
 	if err != nil {
 		return AddPRResult{}, err
+	}
+	// Collision bars run before any write (config repo auto-append
+	// included): a rejected add writes nothing anywhere.
+	var global store.VarMap
+	if len(vars) > 0 {
+		if global, err = s.loadGlobalVars(); err != nil {
+			return AddPRResult{}, err
+		}
+		for _, u := range canonicals {
+			_, existingPRVars, _ := trackedPRVars(tr, featureName, u)
+			if err := checkVarCollisions(vars, global, target.Vars, existingPRVars); err != nil {
+				return AddPRResult{}, err
+			}
+		}
 	}
 	_, warnings, err := s.ensureReposInConfig(repos)
 	if err != nil {
@@ -270,8 +340,17 @@ func (s *Service) AddPRs(featureName string, rawURLs []string) (AddPRResult, err
 		if ft.Archived {
 			return usageError("feature_archived", fmt.Sprintf("feature %q is archived", featureName), fmt.Sprintf("Unarchive it with 'pr-manager feature unarchive \"%s\"'", featureName))
 		}
-		if _, _, verr := validateAddURLs(fresh, canonicals); verr != nil {
+		if _, _, freshIsNew, verr := classifyAddURLs(fresh, featureName, canonicals, allowSame); verr != nil {
 			return verr
+		} else {
+			isNew = freshIsNew
+		}
+		// Re-check collisions on the fresh decode (hand edit race).
+		for _, u := range canonicals {
+			_, existingPRVars, _ := trackedPRVars(fresh, featureName, u)
+			if err := checkVarCollisions(vars, global, ft.Vars, existingPRVars); err != nil {
+				return err
+			}
 		}
 		seq, err := featuresSeq(doc)
 		if err != nil {
@@ -282,8 +361,26 @@ func (s *Service) AddPRs(featureName string, rawURLs []string) (AddPRResult, err
 			return featureNotFoundError(featureName, fresh)
 		}
 		for _, u := range canonicals {
-			if _, err := appendPRNode(node, u); err != nil {
-				return err
+			var prNode *yaml.Node
+			if isNew[u] {
+				prNode, err = appendPRNode(node, u)
+				if err != nil {
+					return err
+				}
+			} else {
+				_, existing, ferr := findPRNode(doc, u)
+				if ferr != nil {
+					return ferr
+				}
+				if existing == nil {
+					return usageError("pr_not_found", fmt.Sprintf("no tracked PR matches %s (it may have been removed by a hand edit)", u), "")
+				}
+				prNode = existing
+			}
+			for _, a := range vars {
+				if err := setVarOnEntry(prNode, a, "tracking"); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -291,10 +388,21 @@ func (s *Service) AddPRs(featureName string, rawURLs []string) (AddPRResult, err
 	if err != nil {
 		return AddPRResult{}, err
 	}
-	return s.addPRResult(featureName, canonicals, warnings)
+	var varsApplied map[string][]string
+	if len(vars) > 0 {
+		keys := make([]string, 0, len(vars))
+		for _, a := range vars {
+			keys = append(keys, a.Key)
+		}
+		varsApplied = make(map[string][]string, len(canonicals))
+		for _, u := range canonicals {
+			varsApplied[u] = keys
+		}
+	}
+	return s.addPRResult(featureName, canonicals, isNew, varsApplied, warnings)
 }
 
-func (s *Service) addPRResult(featureName string, canonicals []string, warnings []string) (AddPRResult, error) {
+func (s *Service) addPRResult(featureName string, canonicals []string, isNew map[string]bool, varsApplied map[string][]string, warnings []string) (AddPRResult, error) {
 	tr, err := s.loadTrackingDecoded()
 	if err != nil {
 		return AddPRResult{}, err
@@ -309,11 +417,17 @@ func (s *Service) addPRResult(featureName string, canonicals []string, warnings 
 	}
 	added := []PR{}
 	for _, tracked := range f.PRs {
-		if _, _, canon, err := ParsePRURL(tracked.URL); err == nil && want[canon] {
+		if _, _, canon, err := ParsePRURL(tracked.URL); err == nil && want[canon] && isNew[canon] {
 			added = append(added, prView(f.Name, tracked))
 		}
 	}
-	return AddPRResult{Feature: featureName, Added: added, Warnings: warnings}, nil
+	result := AddPRResult{Feature: featureName, Added: added, Warnings: warnings, VarsApplied: varsApplied}
+	// Noop means only "no PR added" (see AddPRResult): vars may
+	// still have been stored on already-tracked PRs (VarsApplied).
+	if len(varsApplied) > 0 && len(added) == 0 {
+		result.Noop = true
+	}
+	return result, nil
 }
 
 // UntrackPR removes a PR from tracking (SPEC section 10.6

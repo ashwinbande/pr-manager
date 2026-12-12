@@ -136,14 +136,25 @@ type FeatureResult struct {
 	Feature  Feature  `json:"feature"`
 	Noop     bool     `json:"noop,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
+	// VarsApplied lists the var keys stored by
+	// CreateFeatureWithVars (ticket A8); omitted when none.
+	VarsApplied []string `json:"vars_applied,omitempty"`
 }
 
 // AddPRResult is the outcome of adding PRs to a feature.
 type AddPRResult struct {
-	Feature  string   `json:"feature"`
-	Added    []PR     `json:"added"`
+	Feature string `json:"feature"`
+	Added   []PR   `json:"added"`
+	// Noop means "no PR was added" (Added is empty) — it does NOT
+	// mean "nothing changed": a same-feature vars add that stores
+	// new or changed var values on already-tracked PRs reports
+	// Noop=true alongside VarsApplied.
 	Noop     bool     `json:"noop,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
+	// VarsApplied maps each target PR URL (newly added, or already
+	// tracked in this feature) to the var keys applied to it by
+	// AddPRsWithVars (ticket A8); omitted when no vars were given.
+	VarsApplied map[string][]string `json:"vars_applied,omitempty"`
 }
 
 // PRResult is the outcome of a single-PR mutation.

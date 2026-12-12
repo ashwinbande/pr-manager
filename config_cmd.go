@@ -7,22 +7,26 @@ import (
 	"strings"
 
 	"pr-manager/internal/config"
+	"pr-manager/internal/core"
 	"pr-manager/internal/store"
 )
 
-const configUsage = `Usage: pr-manager config <init|validate|path> [options]
+const configUsage = `Usage: pr-manager config <init|validate|path|set-var|unset-var|list-vars> [options]
 
 Commands:
   init [--force]        Write starter config.yaml (hooks commented; shipped defaults execute nothing external)
   validate [--strict]   Validate config.yaml + tracking.yaml (tracking findings warn unless --strict)
   path                  Print the config.yaml path
+  set-var <k> <v> [--as-list]  Set one global var (same value = noop)
+  unset-var <k>         Remove one global var (missing = noop; last removal deletes vars:)
+  list-vars             List global vars
 
 Global flags: --config-dir <path>, --json
 `
 
 func (c *cli) cmdConfig(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "pr-manager config: missing subcommand (init, validate, path)", "Run 'pr-manager config --help' for usage")
+		return c.fail("usage_error", "pr-manager config: missing subcommand (init, validate, path, set-var, unset-var, list-vars)", "Run 'pr-manager config --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -34,6 +38,12 @@ func (c *cli) cmdConfig(args []string) int {
 		return c.cmdConfigValidate(args[1:])
 	case "path":
 		return c.cmdConfigPath(args[1:])
+	case "set-var":
+		return c.cmdConfigSetVar(args[1:])
+	case "unset-var":
+		return c.cmdConfigUnsetVar(args[1:])
+	case "list-vars":
+		return c.cmdConfigListVars(args[1:])
 	default:
 		return c.fail("usage_error", fmt.Sprintf("pr-manager config: unknown subcommand %q", args[0]), "Run 'pr-manager config --help' for usage")
 	}
@@ -273,5 +283,86 @@ func (c *cli) cmdConfigValidate(args []string) int {
 		fmt.Fprintf(c.stderr, "warning: %s\n", formatFileIssue(trackingPath, e.Path, e.Message, e.Line))
 	}
 	fmt.Fprintf(c.stdout, "config OK: %s is valid (%s mode)\n", f.Path, map[bool]string{true: "strict", false: "default"}[strict])
+	return 0
+}
+
+// --- config set-var / unset-var / list-vars (SPEC-HOOKS-V2 §9, A8) -----------
+
+func (c *cli) cmdConfigSetVar(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: pr-manager config set-var <key> <value> [--as-list] [--config-dir <path>] [--json]\n\nSet one global var in config.yaml (node edit; comments preserved). Scalar string; --as-list comma-splits into a string list, keeping empty segments. Same value again is a noop (exit 0).\n")
+		return 0
+	}
+	asList := false
+	positional, _, err := parseCmdFlags(args, map[string]bool{}, map[string]*bool{"as-list": &asList})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager config set-var: %v", err), "Run 'pr-manager config set-var --help' for usage")
+	}
+	if len(positional) != 2 {
+		return c.fail("usage_error", "pr-manager config set-var: a key and a value are required", "Run 'pr-manager config set-var --help' for usage")
+	}
+	assignment, err := core.NewVarAssignment(positional[0], positional[1], asList)
+	if err != nil {
+		return c.failCore(err)
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	result, err := svc.SetConfigVar(assignment)
+	if err != nil {
+		return c.failCore(err)
+	}
+	return c.printSuccess(result, nil, setVarLine(result))
+}
+
+func (c *cli) cmdConfigUnsetVar(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: pr-manager config unset-var <key> [--config-dir <path>] [--json]\n\nRemove one global var from config.yaml. A missing key is a noop (exit 0); removing the last var deletes the vars: key.\n")
+		return 0
+	}
+	positional, _, err := parseCmdFlags(args, map[string]bool{}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager config unset-var: %v", err), "Run 'pr-manager config unset-var --help' for usage")
+	}
+	if len(positional) != 1 {
+		return c.fail("usage_error", "pr-manager config unset-var: exactly one key is required", "Run 'pr-manager config unset-var --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	result, err := svc.UnsetConfigVar(positional[0])
+	if err != nil {
+		return c.failCore(err)
+	}
+	return c.printSuccess(result, nil, unsetVarLine(result))
+}
+
+func (c *cli) cmdConfigListVars(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: pr-manager config list-vars [--config-dir <path>] [--json]\n\nList the global vars in config.yaml.\n")
+		return 0
+	}
+	positional, _, err := parseCmdFlags(args, map[string]bool{}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager config list-vars: %v", err), "Run 'pr-manager config list-vars --help' for usage")
+	}
+	if len(positional) > 0 {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager config list-vars: unexpected argument %q", positional[0]), "Run 'pr-manager config list-vars --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	view, err := svc.ListConfigVars()
+	if err != nil {
+		return c.failCore(err)
+	}
+	if c.opts.json {
+		c.printJSONSuccess(view)
+		return 0
+	}
+	c.printVarsViewText(view)
 	return 0
 }
