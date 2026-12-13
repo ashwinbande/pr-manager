@@ -55,6 +55,15 @@ on macOS) into your prefix, then run `pr-manager daemon install`.
 See `docs/releasing.md` for bump rules. Building from a tagged
 checkout stamps the version the same way.
 
+Homebrew (tap repo `ashwinbande/homebrew-tap`):
+
+```sh
+brew tap ashwinbande/tap
+brew trust ashwinbande/tap   # recent brew: only if install refuses untrusted tap
+brew install pr-manager
+pr-manager daemon install
+```
+
 `--version` on both binaries shows the release tag when built
 from a tagged checkout, else the build revision. `daemon install`/`daemon status` print the chosen
 daemon binary path (and warn when falling back to the main binary),
