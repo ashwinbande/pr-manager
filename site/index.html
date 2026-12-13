@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pr-manager — Your stacked PRs, in order. Without 55 browser tabs.</title>
+<meta name="description" content="pr-manager is a local TUI, CLI and background daemon for one Mac that tracks your stacked pull requests by feature, repo and stack order — with self-reviewed, team-asked and snooze flags GitHub cannot know, plus hooks you control.">
+<link rel="canonical" href="https://ashwinbande.github.io/pr-manager/">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b0f14">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f8fa">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://ashwinbande.github.io/pr-manager/">
+<meta property="og:title" content="pr-manager — Your stacked PRs, in order">
+<meta property="og:description" content="A local TUI + CLI + launchd daemon. Feature > Repo > PR tree, stack-aware statuses, reminder hooks on your terms. No server, no database, no stored tokens.">
+<meta property="og:image" content="https://ashwinbande.github.io/pr-manager/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/css/styles.css">
+<script>try{var t=localStorage.getItem('prm-theme');if(t)document.documentElement.dataset.theme=t;}catch(e){}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"pr-manager","applicationCategory":"DeveloperApplication","operatingSystem":"macOS","description":"Personal stacked-PR tracker: TUI, scriptable CLI and launchd daemon. Local files only, GitHub access via your existing gh auth.","codeRepository":"https://github.com/ashwinbande/pr-manager","offers":{"@type":"Offer","price":"0"}}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <a class="brand" href="#top" aria-label="pr-manager home"><span class="brand-mark" aria-hidden="true">⎇</span> pr-manager</a>
+  <nav aria-label="Sections">
+    <a href="#install">Install</a><a href="#quickstart">Quick start</a><a href="#tui">TUI</a>
+    <a href="#cli">CLI</a><a href="#hooks">Hooks</a><a href="#daemon">Daemon</a><a href="#agents">Agents</a><a href="#faq">FAQ</a>
+  </nav>
+  <div class="top-actions">
+    <button id="paletteBtn" type="button" class="btn ghost" aria-haspopup="dialog">⌘K Commands</button>
+    <button id="themeBtn" type="button" class="btn ghost" aria-pressed="false" aria-label="Switch to light theme">☀ Light</button>
+    <a class="btn primary small" href="https://github.com/ashwinbande/pr-manager">GitHub ↗</a>
+  </div>
+</header>
+
+<main id="main">
+<!-- HERO -->
+<section class="hero" id="top">
+  <div class="hero-copy">
+    <p class="eyebrow">macOS · Local only · Go · BubbleTea TUI + CLI + launchd daemon</p>
+    <h1>Your stacked PRs, in order.<br><span class="accent">Without 55 browser tabs.</span></h1>
+    <p class="lede">File PRs by <strong>feature → repo → stack position</strong>, mark the steps GitHub cannot know —
+      <em>self-reviewed</em>, <em>team-asked</em>, <em>snoozed</em> — and let a small background daemon watch each PR
+      through your existing <code>gh</code> login. When something changes, it runs <strong>only the actions you configure</strong>:
+      an OS notification, a Slack/Orca ping, or your own script.</p>
+    <div class="cta-row">
+      <a class="btn primary" href="#install">Install in 2 minutes ↓</a>
+      <a class="btn" href="#quickstart">Try the 5-minute quick start</a>
+      <a class="btn ghost" href="https://github.com/ashwinbande/pr-manager">Source on GitHub ↗</a>
+    </div>
+    <ul class="hero-points">
+      <li>✓ No server, no database, no stored tokens</li>
+      <li>✓ Every TUI action also exists as a scriptable CLI command</li>
+      <li>✓ Daemon idle ≈ 8 MB — measured, dated below</li>
+    </ul>
+  </div>
+
+  <div class="terminal" role="img" aria-label="Mock terminal showing the pr-manager TUI tree: feature Entity resolution, repo delightiq/diq-backend, three stacked PRs with statuses ready to merge, awaiting review, and stack-blocked.">
+    <div class="term-bar"><span></span><span></span><span></span><code>pr-manager — TUI</code></div>
+    <pre class="term-body" aria-hidden="true"><span class="t-dim">🚀 Entity resolution</span>
+  delightiq/diq-backend
+  <span class="t-ok">✓ 1/3</span> <span class="t-num">#7002</span> Canon: normalise timezone   <span class="t-chip ok">ready to merge</span> <span class="t-dim">S·T</span>
+  <span class="t-warn">● 2/3</span> <span class="t-num">#7004</span> Entity resolver service      <span class="t-chip warn">awaiting review</span> <span class="t-dim">S·T · 26h</span>
+  <span class="t-dim">⊘ 3/3 #7007 Resolver API</span>                 <span class="t-chip dim">stack-blocked by #7002</span>
+
+<span class="t-dim">🧭 Canon timezone</span>
+  <span class="t-ok">✓ 1/1</span> <span class="t-num">#6991</span> Fix tz parsing           <span class="t-chip ok">merged</span>
+
+<span class="t-dim">j/k move · v detail · d diff · S self-reviewed · T team-asked · m merge · ? help · q quit</span></pre>
+  </div>
+</section>
+
+<!-- PROBLEM / SOLUTION -->
+<section aria-labelledby="problem-h">
+  <h2 id="problem-h">The tab-group problem — and the fix</h2>
+  <div class="grid3">
+    <article class="card"><h3>🗂️ Tabs become your to-do list</h3><p>A browser tab-group — in the original case ~55 open PRs across 6 repos — quietly becomes the tracker. No stack order. No “what do I do next?”.</p></article>
+    <article class="card"><h3>🔕 Notifications miss the point</h3><p>GitHub/phone notifications are unreliable, and they report events. They do not show what blocks you, or what has waited too long.</p></article>
+    <article class="card"><h3>🧠 Key steps live in your head</h3><p>GitHub cannot know <em>self-reviewed</em> or <em>team asked</em>. Those manual flags — and the reminder clock they start — are exactly what pr-manager records.</p></article>
+  </div>
+  <div class="callout"><strong>pr-manager replaces the tab group with four files on your Mac</strong> — <code>config.yaml</code>, <code>tracking.yaml</code>, <code>state.yaml</code>, <code>actions.log</code> — that you can read and hand-edit. Nothing leaves your machine except whatever your own hook commands do.</div>
+</section>
+
+<!-- HOW IT WORKS -->
+<section aria-labelledby="how-h">
+  <h2 id="how-h">How it works</h2>
+  <ol class="flow" aria-label="How pr-manager works, step by step">
+    <li><strong>You file PRs</strong><span>Paste URLs under a feature. Repo groups derive from the URL; stack order is 1…N per feature+repo (0 = independent).</span></li>
+    <li><strong>Daemon polls via <code>gh</code></strong><span>launchd agent polls on your interval (clamped 15–3600s, backoff on failure) and writes the snapshot — it is the only writer of <code>state.yaml</code>.</span></li>
+    <li><strong>Status is derived</strong><span class="mono-sm">merged › closed › draft › conflict › ci_failed › changes_requested › ci_pending › ready_to_merge › approved › awaiting_review › self_review</span></li>
+    <li><strong>Events fire your actions</strong><span>28 PR events + 9 feature aggregates. Each action is <code>command:</code> (your shell) <em>or</em> <code>notify:</code> (OS notification). Ships empty — nothing runs externally until you add one.</span></li>
+    <li><strong>You act in TUI or CLI</strong><span>Approve, comment, restack, merge (live preflight blocks bad merges). Writes signal the daemon for an instant re-poll.</span></li>
+  </ol>
+  <div class="grid3">
+    <article class="card"><h3>Feature &gt; Repo &gt; PR tree</h3><p>A feature is your grouping (“Entity resolution”). A PR lives under exactly one feature. Repos can be pre-listed in config; an unknown repo in a pasted URL is appended automatically.</p></article>
+    <article class="card"><h3>Stack-aware, honestly</h3><p>Lower = closer to base, merge first. A PR is <strong>stack-blocked</strong> while any lower PR in the same feature+repo is open. Merged or closed-unmerged lowers do not block. Stack-blocked is the only overridable merge block — CI, conflicts and unresolved threads are hard blocks with no flag.</p></article>
+    <article class="card"><h3>Reminder clock that respects you</h3><p>Starts only after you self-review / ask the team on a non-draft, requested PR. Re-asking resets it. Snooze pauses the <em>reminder</em>, never erases elapsed waiting. Default: nudge at 48h, repeat every 24h (PR &gt; feature &gt; config).</p></article>
+  </div>
+</section>
+
+<!-- INSTALL -->
+<section id="install" aria-labelledby="install-h">
+  <h2 id="install-h">Install</h2>
+  <p>Requires <strong>Go</strong> (macOS 14+ assumed) and an authed <code>gh</code> at runtime. Pick a path — tabs are selectable, every block has a Copy button.</p>
+  <div class="tabs" data-tabs>
+    <div class="tablist" role="tablist" aria-label="Install methods">
+      <button role="tab" id="tab-build" aria-controls="panel-build" aria-selected="true">Build from source</button>
+      <button role="tab" id="tab-script" aria-controls="panel-script" aria-selected="false" tabindex="-1">Install script</button>
+      <button role="tab" id="tab-notify" aria-controls="panel-notify" aria-selected="false" tabindex="-1">Notify app (optional)</button>
+      <button role="tab" id="tab-completion" aria-controls="panel-completion" aria-selected="false" tabindex="-1">Shell completion</button>
+    </div>
+    <div role="tabpanel" id="panel-build" aria-labelledby="tab-build">
+<pre><code>git clone https://github.com/ashwinbande/pr-manager.git
+cd pr-manager
+go build -o pr-manager .
+go build -o pr-manager-daemon ./cmd/pr-manager-daemon
+./pr-manager --help</code></pre>
+      <p class="note">Two binaries side by side: the lean <code>pr-manager-daemon</code> (same poll loop, no TUI/markdown stack — a fraction of the idle RSS) and the main binary. <code>daemon install</code> prefers the sibling when present. <code>--version</code> shows the build revision on both.</p>
+    </div>
+    <div role="tabpanel" id="panel-script" aria-labelledby="tab-script" hidden>
+<pre><code>scripts/install.sh                          # PREFIX=$HOME/.local/bin
+PREFIX=/opt/homebrew/bin scripts/install.sh</code></pre>
+      <p class="note">Builds both binaries to temp names in the prefix, renames them into place (never overwrites a running daemon binary in place — launchd can SIGKILL that), then runs <code>pr-manager daemon install</code>.</p>
+    </div>
+    <div role="tabpanel" id="panel-notify" aria-labelledby="tab-notify" hidden>
+<pre><code>scripts/build-notify-app.sh ./pr-manager-notify.app   # requires swiftc + iconutil (Xcode CLT)</code></pre>
+      <p class="note">Gives <code>notify:</code> actions your own app icon via <code>UNUserNotificationCenter</code>. Without the bundle the daemon falls back to <code>osascript</code> with a generic Script Editor icon. Keep the bundle in a stable folder (e.g. <code>~/Applications/</code>) and allow pr-manager in System Settings → Notifications on first run.</p>
+    </div>
+    <div role="tabpanel" id="panel-completion" aria-labelledby="tab-completion" hidden>
+<pre><code># bash
+source &lt;(pr-manager completion bash)
+
+# fish
+pr-manager completion fish | source
+
+# zsh — install as a completion file on your fpath.
+# Do NOT source/eval it: the script registers via #compdef when compinit loads _pr-manager
+mkdir -p ~/.zsh/completions
+pr-manager completion zsh &gt; ~/.zsh/completions/_pr-manager
+# ensure ~/.zsh/completions is on $fpath before compinit in ~/.zshrc, then:
+autoload -Uz compinit &amp;&amp; compinit</code></pre>
+      <p class="note">Completion is generated from the same command table as <code>commands --json</code>, so the two cannot drift (<a href="#cli">one known catalog gap is listed under CLI</a>).</p>
+    </div>
+  </div>
+</section>
+
+<!-- QUICK START -->
+<section id="quickstart" aria-labelledby="qs-h">
+  <h2 id="qs-h">Quick start — 5 minutes</h2>
+  <p>One bounded step at a time. Run each block, read the output, move on.</p>
+  <ol class="steps">
+    <li><h3>1 · Init config &amp; check <code>gh</code></h3>
+<pre><code>pr-manager config init        # writes ~/.config/pr-manager/config.yaml (hooks commented out)
+pr-manager doctor             # gh present/authed + config validity + plist checks</code></pre></li>
+    <li><h3>2 · Create a feature &amp; file your first PR</h3>
+<pre><code>pr-manager feature create "Entity resolution"
+pr-manager pr add https://github.com/delightiq/diq-backend/pull/7002 --feature "Entity resolution"
+pr-manager pr list            # text tree — same information as the TUI
+pr-manager pr list --json     # {"schema_version":1,"ok":true,"data":{...}}</code></pre>
+      <p class="note">Or hand-write <code>tracking.yaml</code> — a PR lives under exactly one feature, stack positions contiguous from 1:</p>
+<pre><code>tracking_version: 1
+features:
+  - name: Entity resolution
+    archived: false
+    prs:
+      - url: https://github.com/delightiq/diq-backend/pull/7002
+        stack: 1        # position within this feature+repo</code></pre></li>
+    <li><h3>3 · Mark the steps GitHub cannot know</h3>
+<pre><code>pr-manager pr mark self-reviewed delightiq/diq-backend#7002
+pr-manager pr mark team-asked delightiq/diq-backend#7002
+pr-manager pr snooze delightiq/diq-backend#7002 --for 24h</code></pre></li>
+    <li><h3>4 · Start the background daemon</h3>
+<pre><code>pr-manager daemon install     # launchd agent; captures your PATH so gh resolves
+pr-manager daemon status      # loaded?, PID, last poll, next poll
+pr-manager doctor             # re-check everything in one go</code></pre></li>
+    <li><h3>5 · Open the TUI</h3>
+<pre><code>pr-manager                    # no subcommand = TUI; press ? for help, q to quit</code></pre>
+      <p class="note"><strong>Dogfood tip:</strong> file each repo’s existing open PRs under one <code>Unfiled — &lt;owner/repo&gt;</code> feature per repo, in <code>createdAt</code>-ascending order (<code>stack: 1..N</code>), poll once, then regroup into real features with <code>f</code> / <code>pr move-feature</code>. Until regrouped the oldest PR in each bucket stack-blocks the rest — that is the manual stack order working as designed, not a bug.</p></li>
+  </ol>
+</section>
+
+<!-- CONFIG FILES -->
+<section aria-labelledby="files-h">
+  <h2 id="files-h">Your data: four plain YAML files</h2>
+  <p>All state lives in one config dir — default <code>~/.config/pr-manager/</code>, override with <code>--config-dir &lt;path&gt;</code> or <code>PR_MANAGER_CONFIG_DIR</code>. Hand-edit any time: malformed YAML fails loudly with a <code>file:line</code> error, never silently resets; the tool’s own writes preserve your comments.</p>
+  <div class="tablewrap"><table>
+    <caption>Files in the config dir, who writes them, and what they hold</caption>
+    <thead><tr><th scope="col">File</th><th scope="col">Written by</th><th scope="col">What</th></tr></thead>
+    <tbody>
+      <tr><td><code>config.yaml</code></td><td>You (hand-edit)</td><td>Repos, poll interval, reminder/merge defaults, hooks, vars, keybindings</td></tr>
+      <tr><td><code>tracking.yaml</code></td><td>TUI / CLI (atomic, comments preserved)</td><td>Features, PR URLs, stack positions, manual flags, per-entry hooks/vars/schedules</td></tr>
+      <tr><td><code>state.yaml</code></td><td>Daemon only</td><td>Last GitHub snapshot per PR, reminder clocks, dedup keys — strictly single-writer</td></tr>
+      <tr><td><code>ui.yaml</code></td><td>TUI only</td><td>Collapsed tree rows</td></tr>
+      <tr><td><code>actions.log</code></td><td>Daemon / <code>hooks test --execute</code></td><td>One JSON line per hook execution — the audit trail (<code>pr-manager hooks log</code>)</td></tr>
+      <tr><td><code>daemon.pid</code>, <code>daemon.log</code></td><td>Daemon</td><td>Running PID; launchd stdout/stderr</td></tr>
+    </tbody></table></div>
+<pre><code># config.yaml — the shape (stock file ships hooks commented out, defaults: {})
+config_version: 1
+poll_interval_seconds: 90                 # clamped to [15, 3600]
+repos:
+  - name: delightiq/diq-backend           # github.com &lt;owner&gt;/&lt;repo&gt; ONLY (no Enterprise hosts)
+    require_ci: true                      # false = zero-check PRs are never ci_pending
+reminder: { timeout_hours: 48, repeat_hours: 24 }
+merge:    { method: merge, delete_branch: false }   # merge | squash | rebase
+hook_defaults: { timeout_seconds: 30 }    # per-command-action; never applies to notify:</code></pre>
+</section>
+
+<!-- TUI -->
+<section id="tui" aria-labelledby="tui-h">
+  <h2 id="tui-h">The TUI — click a key, see what it does</h2>
+  <p>Launch with <code>pr-manager</code> (no subcommand). Keys that write to GitHub are marked <span class="tag write">GH write</span> — the merge modal enforces hard preflight blocks live.</p>
+  <div class="tui-demo">
+    <div class="keychips" role="group" aria-label="Try TUI keys">
+      <button type="button" data-key="j/k" data-detail="Move selection up/down the Feature &gt; Repo &gt; PR tree.">j k</button>
+      <button type="button" data-key="h/l Enter" data-detail="Collapse / expand the selected feature or repo group (Space works too).">h l ⏎</button>
+      <button type="button" data-key="v" data-detail="Full PR detail pane: status derivation, CI checks, reviewers, unresolved threads, stack blockers, waiting age.">v detail</button>
+      <button type="button" data-key="d" data-detail="Read-only diff view. Press r inside the diff to refresh.">d diff</button>
+      <button type="button" data-key="a" data-detail="Approve composer (GitHub write). Ctrl+S submits, Esc cancels.">a approve ✎</button>
+      <button type="button" data-key="c" data-detail="Comments drawer: chat timeline + reply. Ctrl+S sends top-level or thread reply; Esc scrolls back.">c comments</button>
+      <button type="button" data-key="m" data-detail="Merge confirm modal (GitHub write) with live preflight: CI / conflict / unresolved threads are hard blocks; stack-blocked is the only overridable one.">m merge ✎</button>
+      <button type="button" data-key="S" data-detail="Toggle self-reviewed. Starts the reminder clock's eligibility.">S self-reviewed</button>
+      <button type="button" data-key="T" data-detail="Mark team-asked now: sets team_asked_at and resets the waiting clock.">T team-asked</button>
+      <button type="button" data-key="z" data-detail="Snooze menu: pauses reminder firing (not the clock) for a duration or until a timestamp.">z snooze</button>
+      <button type="button" data-key="n / p" data-detail="n = new feature · p = add PR by URL.[/] restacks, f moves a PR to another feature, x untracks, A archives.">n p new</button>
+      <button type="button" data-key="D . L" data-detail="D daemon status menu · . poll daemon now · L tail the actions.log audit trail.">D . L daemon</button>
+    </div>
+    <div class="detail-pane" aria-live="polite">
+      <p class="detail-key"><kbd>?</kbd> help</p>
+      <p class="detail-text">Press <kbd>?</kbd> in the TUI for the full key map. <kbd>q</kbd> quits (confirm first; <kbd>ctrl+c</kbd> is instant). Mouse click/wheel = select/collapse/scroll; footer hints act like keys but never confirm writes. <kbd>J</kbd>/<kbd>K</kbd> reorder features (saved immediately). Extra owner keys → shell commands via <code>keybindings:</code> in config.</p>
+    </div>
+  </div>
+  <div class="tablewrap"><table>
+    <caption>Full TUI key map (SPEC §9.2, condensed)</caption>
+    <thead><tr><th scope="col">Key</th><th scope="col">Action</th><th scope="col">Key</th><th scope="col">Action</th></tr></thead>
+    <tbody>
+      <tr><td><kbd>j</kbd>/<kbd>k</kbd> ↑↓</td><td>Move</td><td><kbd>o</kbd></td><td>Open PR in browser</td></tr>
+      <tr><td><kbd>h</kbd>/<kbd>l</kbd> <kbd>Enter</kbd> <kbd>Space</kbd></td><td>Collapse / expand</td><td><kbd>r</kbd></td><td>Re-request review (confirms)</td></tr>
+      <tr><td><kbd>v</kbd> / <kbd>d</kbd></td><td>Detail / diff</td><td><kbd>a</kbd> / <kbd>c</kbd> / <kbd>m</kbd></td><td>Approve / comments / merge <span class="tag write">GH write</span></td></tr>
+      <tr><td><kbd>S</kbd> / <kbd>T</kbd> / <kbd>z</kbd></td><td>Self-reviewed / team-asked / snooze</td><td><kbd>n</kbd> / <kbd>p</kbd> / <kbd>f</kbd></td><td>New feature / add PR / move-feature</td></tr>
+      <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Restack PR</td><td><kbd>J</kbd> / <kbd>K</kbd></td><td>Move feature down/up</td></tr>
+      <tr><td><kbd>x</kbd> / <kbd>A</kbd></td><td>Untrack / archive feature (confirm-gated)</td><td><kbd>D</kbd> / <kbd>.</kbd> / <kbd>L</kbd></td><td>Daemon menu / poll now / action log</td></tr>
+      <tr><td><kbd>?</kbd> / <kbd>q</kbd></td><td>Help / quit</td><td><kbd>Ctrl+S</kbd> / <kbd>Esc</kbd></td><td>Submit composer / cancel</td></tr>
+    </tbody></table></div>
+</section>
+
+<!-- CLI -->
+<section id="cli" aria-labelledby="cli-h">
+  <h2 id="cli-h">CLI — every TUI action, scriptable</h2>
+  <p><code>pr-manager --help</code> plus <code>--help</code> on every subcommand is the full surface. Every command supports <code>--json</code> with a stable envelope and exit codes, so agents and scripts drive the whole tool non-interactively.</p>
+<pre><code>{"schema_version":1,"ok":true,"data":{...}}                                   # stdout, success
+{"schema_version":1,"ok":false,"error":{"code":"...","message":"...","hint":"..."}}  # stderr, error — follow the hint</code></pre>
+  <div class="grid3 exitcodes">
+    <div class="card"><strong><code>0</code> ok</strong><p>Includes idempotent no-ops (same-value sets, re-mark within a minute).</p></div>
+    <div class="card"><strong><code>1</code> already exists</strong><p><code>skills add</code> without <code>--force</code> on an existing file.</p></div>
+    <div class="card"><strong><code>2</code> usage / config</strong><p>Bad flag, malformed YAML, ambiguous PRREF, duplicate schedule name.</p></div>
+    <div class="card"><strong><code>3</code> <code>gh</code> failure</strong><p>Auth, network, or GitHub API errors.</p></div>
+    <div class="card"><strong><code>4</code> safeguard-blocked</strong><p><code>ci_not_green</code>, <code>conflicting</code>, <code>unresolved_threads</code>, <code>stack_blocked</code>, <code>confirmation_required</code>…</p></div>
+    <div class="card"><strong><code>5</code> stale</strong><p>Only with <code>--require-fresh</code> on <code>pr list/show</code> — never present stale state as current.</p></div>
+  </div>
+
+  <h3>Selectable scenarios</h3>
+  <div class="tabs" data-tabs>
+    <div class="tablist" role="tablist" aria-label="CLI scenarios">
+      <button role="tab" id="stab-track" aria-controls="spanel-track" aria-selected="true">Track a stack</button>
+      <button role="tab" id="stab-daemon" aria-controls="spanel-daemon" aria-selected="false" tabindex="-1">Daemon</button>
+      <button role="tab" id="stab-hooks" aria-controls="spanel-hooks" aria-selected="false" tabindex="-1">Hooks (safe)</button>
+      <button role="tab" id="stab-agents" aria-controls="spanel-agents" aria-selected="false" tabindex="-1">Agents</button>
+      <button role="tab" id="stab-triage" aria-controls="spanel-triage" aria-selected="false" tabindex="-1">Doctor / triage</button>
+    </div>
+    <div role="tabpanel" id="spanel-track" aria-labelledby="stab-track">
+<pre><code>pr-manager feature create "Entity resolution" --json
+pr-manager pr add https://github.com/delightiq/diq-backend/pull/7002 --feature "Entity resolution" --json
+# PRREF forms: full URL · &lt;owner/repo&gt;#&lt;n&gt; · &lt;n&gt; --repo &lt;owner/repo&gt;
+pr-manager pr stack delightiq/diq-backend#7002 1 --json     # 1-based; 0 = independent/unstacked
+pr-manager pr mark self-reviewed delightiq/diq-backend#7002 --json
+pr-manager pr mark team-asked delightiq/diq-backend#7002 --json
+pr-manager pr list --json --require-fresh
+pr-manager pr show delightiq/diq-backend#7002 --json --require-fresh
+pr-manager pr open delightiq/diq-backend#7002
+pr-manager pr diff delightiq/diq-backend#7002 --json
+# GitHub writes — only on the owner's explicit ask for that PR:
+pr-manager pr approve delightiq/diq-backend#7002 --body "LGTM"
+pr-manager pr comment delightiq/diq-backend#7002 --body "One nit: …"
+pr-manager pr re-request delightiq/diq-backend#7002
+pr-manager pr merge delightiq/diq-backend#7002 --method merge --yes --json   # live preflight first</code></pre></div>
+    <div role="tabpanel" id="spanel-daemon" aria-labelledby="stab-daemon" hidden>
+<pre><code>pr-manager daemon install      # launchd agent; captures PATH so gh resolves
+pr-manager daemon status --json
+pr-manager daemon poll --json  # queue an immediate poll (SIGUSR1, async)
+pr-manager daemon restart
+pr-manager daemon uninstall</code></pre>
+      <p class="note"><code>daemon run</code> polls immediately, then per <code>poll_interval_seconds</code> (clamped 15–3600, doubling on <code>gh</code> failure up to 15 min). TUI/CLI writes signal it for an instant re-poll. No daemon? Everything still works on the last snapshot, labelled stale.</p></div>
+    <div role="tabpanel" id="spanel-hooks" aria-labelledby="stab-hooks" hidden>
+<pre><code>pr-manager hooks list --json
+# 1. Render WITHOUT running (dry-run) — always first:
+pr-manager hooks test review_approved --pr delightiq/diq-backend#7002
+# 2. Only with owner's explicit ask: run it (logs via=hooks-test)
+pr-manager hooks test review_approved --pr delightiq/diq-backend#7002 --execute
+pr-manager hooks test schedule morning_digest --pr delightiq/diq-backend#7002
+pr-manager hooks log --tail 20 --json</code></pre></div>
+    <div role="tabpanel" id="spanel-agents" aria-labelledby="stab-agents" hidden>
+<pre><code>pr-manager agent setup                                  # snippet into ./AGENTS.md
+pr-manager agent setup --file CLAUDE.md --dry-run       # preview; writes nothing
+pr-manager commands --json                              # discover commands/flags/effects/exit codes
+pr-manager skills list --json
+pr-manager skills read pr-manager                       # read the guide before using the CLI
+pr-manager skills add stacked-pr-review</code></pre></div>
+    <div role="tabpanel" id="spanel-triage" aria-labelledby="stab-triage" hidden>
+<pre><code>pr-manager doctor --json
+pr-manager daemon status --json      # check data.next_schedule too (absent = no schedule can fire)
+pr-manager hooks log --tail 20 --json
+pr-manager config validate --strict --json
+pr-manager pr list --require-fresh --json   # exit 5 = stale; check daemon, don't guess</code></pre></div>
+  </div>
+
+  <h3>Cheat-sheet — search it (<kbd>/</kbd> to focus)</h3>
+  <label class="searchrow">Filter commands <input id="cmdSearch" type="search" placeholder="e.g. merge, snooze, schedule, json…" aria-describedby="cmdCount"></label>
+  <p id="cmdCount" class="count" aria-live="polite"></p>
+  <div class="tablewrap"><table id="cmdTable">
+    <caption>Command groups and their one-line purpose. Run <code>pr-manager &lt;group&gt; --help</code> for flags.</caption>
+    <thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead>
+    <tbody>
+      <tr data-search="config init validate path vars defaults"><td><code>config init|validate|path|set-var|unset-var|list-vars|defaults …</code></td><td>Manage <code>config.yaml</code> and the <code>defaults:</code> template copied onto new PRs at add time (never fires by itself).</td></tr>
+      <tr data-search="doctor check gh auth validity"><td><code>doctor</code></td><td>Check gh, auth, config validity, plist PATH and plist binary.</td></tr>
+      <tr data-search="feature create list show archive unarchive on-merged icon color hooks vars schedules"><td><code>feature create|list|show|archive|unarchive|set-on-merged|…</code></td><td>Manage features (+ per-feature vars/hooks/schedules, <code>--icon</code>/<code>--color</code>, <code>apply-defaults</code>).</td></tr>
+      <tr data-search="pr list show add untrack move stack mark snooze open diff"><td><code>pr list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|open|diff|…</code></td><td>Track and inspect PRs; set stack, manual flags, snooze.</td></tr>
+      <tr data-search="pr approve comment comments reply re-request merge github write"><td><code>pr approve|comment|comments|reply|re-request|merge</code></td><td>GitHub writes (<span class="tag write">owner ask first</span>). Merge runs live preflight; confirm-gated.</td></tr>
+      <tr data-search="hooks list test log events audit"><td><code>hooks list|test|log</code></td><td>Inspect configured events; dry-run render or <code>--execute</code>; tail <code>actions.log</code>.</td></tr>
+      <tr data-search="daemon run install uninstall restart status poll launchd"><td><code>daemon run|install|uninstall|restart|status|poll</code></td><td>Background poll loop via launchd.</td></tr>
+      <tr data-search="completion bash zsh fish shell"><td><code>completion bash|zsh|fish</code></td><td>Print shell completion (see Install for the zsh file method).</td></tr>
+      <tr data-search="commands catalog json discover agent"><td><code>commands [--json]</code></td><td>Machine-readable catalog: flags, effects, confirm-gating, exit codes.</td></tr>
+      <tr data-search="skills list search read add agent guides"><td><code>skills list|search|read|add</code></td><td>Two embedded guides: <code>pr-manager</code>, <code>stacked-pr-review</code>.</td></tr>
+      <tr data-search="agent setup snippet agents.md claude"><td><code>agent setup [--file] [--dry-run]</code></td><td>Install/maintain the marked agent snippet block idempotently.</td></tr>
+    </tbody></table></div>
+  <p class="note">Confirm-gated (need <code>--yes</code> non-interactively): only <code>pr merge</code>, <code>pr untrack</code>, <code>feature archive</code>. Known gap: <code>commands --json</code> currently omits <code>pr comments</code>/<code>pr reply</code> and <code>feature create --icon/--color</code> — trust <code>pr --help</code> for those.</p>
+</section>
+
+<!-- HOOKS -->
+<section id="hooks" aria-labelledby="hooks-h">
+  <h2 id="hooks-h">Hooks &amp; events — your commands, your privileges</h2>
+  <div class="callout warn"><strong>Read first:</strong> hooks ship <strong>empty</strong> — nothing external runs until you add a command. Commands you add run via <code>sh -c</code> <em>with your privileges</em>, unattended: treat <code>config.yaml</code>/<code>tracking.yaml</code> like a shell rc file. Test with <code>hooks test</code> (dry-run render) before <code>--execute</code>.</div>
+  <p>Each hook-list item is exactly one kind. <strong><code>command:</code></strong> = shell command (<code>timeout_seconds:</code> allowed). <strong><code>notify:</code></strong> = built-in OS notification (<code>body</code> required, <code>title</code> defaults to <code>pr-manager</code>; placeholders render raw — literal text, no shell escaping; <em>no</em> user timeout, internal 10s cap only). XOR everywhere, in YAML and on the CLI (<code>--command … XOR --notify-body …</code>).</p>
+<pre><code># macOS notification on approval — built-in osascript, nothing to install:
+hooks:
+  review_approved:
+    - command: 'osascript -e "display notification \"#$PR_MANAGER_PR_NUMBER approved\" with title \"pr-manager\""'
+
+# Or a built-in notify, plus a shell ping (set your channel):
+hooks:
+  review_approved:
+    - notify: {body: "#{{pr_number}} approved {{vars.abc}}"}
+    - command: "echo ok"</code></pre>
+  <p>Use <code>"$PR_MANAGER_TITLE"</code>-style env vars inside your own quotes; <code>{{placeholders}}</code> must stand bare (unquoted) and are shell-escaped for you. A hook referencing a var set nowhere is <strong>skipped, never executed</strong> (<code>outcome: skipped_unset_var</code> in the log). Manage hooks/vars/schedules from the CLI (<code>pr|feature add-hook|remove-hook|list-hooks</code>, <code>set-var|…|list-vars</code>, <code>--var</code> on add/create) or by hand-editing YAML. Scope order: global → feature → PR; nearer vars win (PR &gt; feature &gt; config). Events are at-most-once: a failed hook is logged, not silently retried.</p>
+
+  <h3>Schedules — named cron per feature/PR</h3>
+<pre><code>pr-manager pr add-schedule delightiq/diq-backend#7002 morning_digest \
+  --cron "0 9 * * 1-5" --tz Asia/Kolkata --notify-body "Waiting: {{pr_url}}"
+pr-manager pr list-schedules delightiq/diq-backend#7002 --json   # next-due + last fired slot</code></pre>
+<pre><code># tracking.yaml — schedule shape (actions: list, each item command XOR notify)
+schedules:
+  daily_nudge:
+    cron: "0 9 * * 1-5"
+    actions:
+      - notify: {body: "Waiting: {{pr_url}}"}
+      - command: "echo due"
+        timeout_seconds: 30</code></pre>
+  <p class="note">Five-field cron, optional <code>timezone:</code>/<code>expiry:</code>. At most one slot fires per schedule per poll (latest due wins; older are <code>superseded</code>, past-expiry are <code>expired</code>). <em>Breaking pre-release shape:</em> schedules no longer carry top-level <code>command:</code> — use <code>actions:</code>; old shape fails <code>config validate</code>.</p>
+
+  <h3>Event catalog — filter it</h3>
+  <div class="chiprow" role="group" aria-label="Filter events">
+    <button type="button" class="chip active" data-filter="all" aria-pressed="true">All (38)</button>
+    <button type="button" class="chip" data-filter="pr" aria-pressed="false">PR events (28)</button>
+    <button type="button" class="chip" data-filter="feature" aria-pressed="false">Feature events (9)</button>
+    <button type="button" class="chip" data-filter="schedule" aria-pressed="false">Schedule pseudo-event</button>
+  </div>
+  <p id="eventCount" class="count" aria-live="polite"></p>
+  <div class="tablewrap"><table id="eventTable">
+    <caption>Bindable events. With no hooks configured the daemon still records <code>event-detected (no hooks configured)</code> in <code>actions.log</code>.</caption>
+    <thead><tr><th scope="col">Event</th><th scope="col">Scope</th><th scope="col">Fires when</th></tr></thead>
+    <tbody>
+      <tr data-kind="pr"><td><code>pr_added</code></td><td>PR</td><td>First poll observes a newly tracked PR.</td></tr>
+      <tr data-kind="pr"><td><code>pr_merged</code> / <code>pr_closed</code></td><td>PR</td><td>PR merges / closes (unmerged shows in status; never auto-removed).</td></tr>
+      <tr data-kind="pr"><td><code>draft_entered</code> / <code>ready_for_review</code></td><td>PR</td><td>Draft ↔ ready transitions.</td></tr>
+      <tr data-kind="pr"><td><code>new_commits</code></td><td>PR</td><td>Head commit changes.</td></tr>
+      <tr data-kind="pr"><td><code>pr_conflicted</code> / <code>conflict_resolved</code></td><td>PR</td><td>Merge conflicts appear / clear.</td></tr>
+      <tr data-kind="pr"><td><code>ci_failed</code> / <code>ci_pending</code> / <code>ci_passed</code></td><td>PR</td><td>CI category changes (never <code>ci_pending</code> when repo <code>require_ci: false</code> and zero checks).</td></tr>
+      <tr data-kind="pr"><td><code>review_approved</code></td><td>PR</td><td>Effective approval arrives.</td></tr>
+      <tr data-kind="pr"><td><code>review_changes_requested</code></td><td>PR</td><td>Effective changes-requested arrives.</td></tr>
+      <tr data-kind="pr"><td><code>review_commented</code> / <code>review_dismissed</code></td><td>PR</td><td>Review submitted / dismissed.</td></tr>
+      <tr data-kind="pr"><td><code>reviewer_requested</code> / <code>reviewer_removed</code></td><td>PR</td><td>Review requested from / removed from someone.</td></tr>
+      <tr data-kind="pr"><td><code>new_unresolved_comment</code> / <code>threads_resolved</code></td><td>PR</td><td>Unresolved thread count rises / reaches zero.</td></tr>
+      <tr data-kind="pr"><td><code>became_stack_blocked</code> / <code>stack_unblocked</code></td><td>PR</td><td>Lower stack PR opens / clears.</td></tr>
+      <tr data-kind="pr"><td><code>ready_to_merge</code></td><td>PR</td><td>Approved, CI green (or none), no conflict, zero unresolved, not stack-blocked, not draft.</td></tr>
+      <tr data-kind="pr"><td><code>title_changed</code> / <code>base_retargeted</code></td><td>PR</td><td>Title / base branch changes.</td></tr>
+      <tr data-kind="pr"><td><code>self_reviewed</code> / <code>team_asked</code></td><td>PR</td><td>You set the manual flag (TUI/CLI).</td></tr>
+      <tr data-kind="pr"><td><code>reminder_due</code></td><td>PR</td><td>Waiting-on-reviewer timeout hit; repeats per reminder config (excluded from dedup dimensions).</td></tr>
+      <tr data-kind="pr"><td><code>status_changed</code></td><td>PR</td><td>Derived status changes.</td></tr>
+      <tr data-kind="feature"><td><code>all_ci_passed</code> / <code>any_ci_failed</code></td><td>Feature</td><td>Every open PR green / any open PR failing.</td></tr>
+      <tr data-kind="feature"><td><code>all_approved</code> / <code>all_ready_to_merge</code></td><td>Feature</td><td>Whole feature approved / merge-ready.</td></tr>
+      <tr data-kind="feature"><td><code>all_self_reviewed</code> / <code>all_team_asked</code></td><td>Feature</td><td>Every PR carries the manual flag.</td></tr>
+      <tr data-kind="feature"><td><code>feature_completed</code></td><td>Feature</td><td>All PRs merged/closed.</td></tr>
+      <tr data-kind="feature"><td><code>any_changes_requested</code> / <code>any_conflict</code></td><td>Feature</td><td>Any open PR has changes requested / a conflict.</td></tr>
+      <tr data-kind="schedule"><td><code>schedule_due</code></td><td>—</td><td>Pseudo-event emitted by schedules; bindable nowhere (bind actions on the schedule itself).</td></tr>
+    </tbody></table></div>
+</section>
+
+<!-- DAEMON -->
+<section id="daemon" aria-labelledby="daemon-h">
+  <h2 id="daemon-h">Daemon — small, local, launchd</h2>
+<pre><code>pr-manager daemon install     # launchd agent; captures your PATH so gh resolves
+pr-manager daemon status      # loaded?, PID, plist PATH, last poll, next poll
+pr-manager daemon poll        # immediate poll (SIGUSR1; async)
+pr-manager daemon restart
+pr-manager daemon uninstall   # removes the plist and unloads the agent</code></pre>
+  <div class="grid3">
+    <article class="card"><h3>Poll, with backoff</h3><p>Immediate poll at start, then per <code>poll_interval_seconds</code> clamped 15–3600s, doubling on <code>gh</code> failure up to 15 min. Any TUI/CLI GitHub write signals an immediate re-poll.</p></article>
+    <article class="card"><h3>Stale is labelled, never hidden</h3><p>With no daemon installed the TUI/CLI still work on the last snapshot. <code>--require-fresh</code> exits 5 rather than letting you act on old state.</p></article>
+    <article class="card"><h3>Lean binary option</h3><p><code>daemon install</code> points launchd at the <code>pr-manager-daemon</code> sibling when present (same loop, no TUI stack linked) and warns when falling back. <code>doctor</code> fails if the plist’s binary is missing.</p></article>
+  </div>
+  <h3>Merged PRs: keep or remove?</h3>
+  <p>Default <code>on_merged: keep</code> — merged PRs stay tracked. Set <code>remove</code> per feature and, after its <code>pr_merged</code> hooks run, the daemon deletes the entry (hooks/vars included, stack renumbered; the feature stays). Closed-unmerged PRs are never auto-removed.</p>
+<pre><code>pr-manager feature create "Entity resolution" --on-merged remove
+pr-manager feature set-on-merged "Entity resolution" remove</code></pre>
+  <h3>Feature icon, colour, order</h3>
+<pre><code>pr-manager feature create "Entity resolution" --icon "🚀" --color red
+# color: red orange yellow green cyan blue magenta gray (preset only, no hex)
+# order = features: list order in tracking.yaml; TUI J/K moves a feature, saved instantly</code></pre>
+</section>
+
+<!-- AGENTS -->
+<section id="agents" aria-labelledby="agents-h">
+  <h2 id="agents-h">Set up for agents — CLI + JSON, deliberately no MCP</h2>
+  <p>Agents only use this CLI if told to. Three commands tell them it exists, let them discover everything, and hand them step-by-step guides on demand — modelled on the <code>hog</code> “Setup for agents” pattern, adapted for a local-only tool. GitHub access rides your existing <code>gh</code> login, so there is no auth/scopes/OIDC to configure, and no MCP server by design.</p>
+<pre><code>pr-manager agent setup                 # installs the snippet into ./AGENTS.md
+pr-manager agent setup --file CLAUDE.md --dry-run   # preview; writes nothing
+pr-manager commands --json             # discovery contract (commands, flags, effects, exit codes)
+pr-manager skills list --json          # built-in guides: pr-manager · stacked-pr-review
+pr-manager skills read stacked-pr-review
+pr-manager skills add pr-manager       # copy a guide into the folder your agent reads</code></pre>
+  <div class="grid3">
+    <article class="card"><h3><code>agent setup</code></h3><p>Maintains one marked block in <code>AGENTS.md</code> (or <code>--file</code>): creates it if missing, appends if absent, replaces in place if stale, reports <code>unchanged</code> without rewriting. Malformed markers are an error; the file is left untouched.</p></article>
+    <article class="card"><h3><code>commands --json</code></h3><p>Every command path with description, arguments, flags, effect (<code>group/read/local-write/github-write/local-action</code>) and confirm-gating — generated from the same table as shell completion.</p></article>
+    <article class="card"><h3>Two embedded skills</h3><p><code>pr-manager</code> (safe CLI use, PRREFs, exit 5, triage) and <code>stacked-pr-review</code> (create → stack → mark → status → merge preflight). <code>skills search</code> requires ALL keywords to match.</p></article>
+  </div>
+  <div class="callout warn"><strong>Safety rules shipped in the snippet &amp; skill:</strong> never run GitHub writes (<code>pr approve/comment/merge/re-request</code>) or <code>hooks test --execute</code> without the owner explicitly asking for that action on that PR in the current conversation; never plant daemon-executed actions (<code>add-hook/add-schedule/…</code>, notify forms included) or change hook inputs (<code>set-var/…</code>) without an explicit ask; <code>--yes</code>/<code>--override-stack</code> only on explicit owner confirmation. Errors carry a <code>hint</code> naming the next command — follow it, don’t guess.</div>
+</section>
+
+<!-- BUDGETS + LIMITS -->
+<section aria-labelledby="budgets-h">
+  <h2 id="budgets-h">Budgets &amp; honest limits</h2>
+  <div class="grid3">
+    <article class="card stat"><p class="big">7.7 MB</p><p>Daemon idle peak RSS (budget &lt;25 MB). Lean daemon binary re-measured 8.6 MB; main binary 24 MB (TUI markdown stack). One 54-PR poll peaks ≈28 MB live heap-plateau &lt;1 MB. Measured on the owner’s Mac, 2026-12-11/12.</p></article>
+    <article class="card stat"><p class="big">13.1 MB</p><p>TUI idle at a synthetic 55-PR tree (budget &lt;40 MB).</p></article>
+    <article class="card stat"><p class="big">≈10 s</p><p>One poll of 54 tracked PRs across 6 repos: 6 GraphQL requests on a healthy network.</p></article>
+  </div>
+  <h3>Limitations / non-goals (by design)</h3>
+  <ul class="limits">
+    <li>One user, one Mac — no sync, accounts, sharing, or multi-user state.</li>
+    <li>Manual URL tracking only — no auto-discovery (<code>author:@me</code> import is a non-goal).</li>
+    <li>No branch checkout, diff editing, or full PR client; diffs are read-only.</li>
+    <li>No built-in Slack/email posting — only via your own <code>command:</code> hooks (plus built-in OS <code>notify:</code>).</li>
+    <li><code>github.com</code> only — GitHub Enterprise hosts need a schema change (deferred).</li>
+    <li>Polling can miss approve→comment→approve inside one interval (<code>latestReviews</code> is latest-per-author).</li>
+    <li>macOS-first: Linux gets the <code>notify-send</code> path only; other platforms unsupported for notifications.</li>
+  </ul>
+</section>
+
+<!-- FAQ -->
+<section id="faq" aria-labelledby="faq-h">
+  <h2 id="faq-h">FAQ</h2>
+  <details><summary>Is this a replacement for GitHub notifications?</summary><p>It supplements them. GitHub tells you events happened; pr-manager tells you your stack, what blocks you, and what has waited too long — then runs the action you chose.</p></details>
+  <details><summary>Do I need a server, database, or new token?</summary><p>No. Local YAML files only; all GitHub access goes through your existing <code>gh</code> login. No stored tokens, no scopes to configure.</p></details>
+  <details><summary>What happens if the daemon is down?</summary><p>The TUI/CLI keep working on the last snapshot, clearly labelled stale. <code>--require-fresh</code> exits 5 instead of presenting old state as current.</p></details>
+  <details><summary>Can an agent merge or approve for me?</summary><p>Only on your explicit ask for that PR in the current conversation — and merge still passes the live preflight, where CI/conflict/unresolved-thread blocks cannot be overridden by any flag.</p></details>
+  <details><summary>What notifications do I get out of the box?</summary><p>None — hooks ship commented out. Uncomment an example (macOS notification on approval) or test safely with <code>hooks test</code> before <code>--execute</code>. Even with no hooks, every detected event is recorded in <code>actions.log</code>.</p></details>
+  <details><summary>What happens to merged PRs?</summary><p>By default they stay tracked (<code>on_merged: keep</code>). Set <code>remove</code> per feature and the daemon deletes the entry after its merge hooks run; closed-unmerged PRs are never auto-removed.</p></details>
+  <details><summary>Where is the full spec?</summary><p><code>SPEC.md</code> (v2.0) in the repo is normative; <code>docs/history/</code> holds the build/design record. Start with <code>README.md</code>, then <code>pr-manager --help</code>.</p></details>
+</section>
+
+<section class="final-cta" aria-labelledby="cta-h">
+  <h2 id="cta-h">Close the tabs. Keep the stack.</h2>
+  <pre><code>go build -o pr-manager . &amp;&amp; go build -o pr-manager-daemon ./cmd/pr-manager-daemon
+pr-manager config init &amp;&amp; pr-manager doctor &amp;&amp; pr-manager daemon install</code></pre>
+  <p><a class="btn primary" href="#install">Install ↑</a> <a class="btn" href="https://github.com/ashwinbande/pr-manager">GitHub repo ↗</a></p>
+</section>
+</main>
+
+<footer>
+  <p><strong>pr-manager</strong> — personal stacked-PR tracker for one Mac. Local files only · GitHub via your <code>gh</code> auth · Spec: <a href="https://github.com/ashwinbande/pr-manager/blob/main/SPEC.md">SPEC.md</a> · <a href="https://github.com/ashwinbande/pr-manager/blob/main/README.md">README.md</a> · <a href="https://github.com/ashwinbande/pr-manager/issues">Issues</a></p>
+  <p class="dim">Press <kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd> for the command palette, <kbd>/</kbd> to search the cheat-sheet. Site content mirrors <code>README.md</code>/<code>SPEC.md</code> — see <code>docs/site.md</code> in the repo to keep them in sync.</p>
+</footer>
+
+<dialog id="palette" aria-label="Command palette">
+  <form method="dialog"><button class="btn ghost close" aria-label="Close palette">✕ Esc</button></form>
+  <label>Jump to <input id="paletteInput" type="search" placeholder="Type: install, hooks, merge, agents…" autocomplete="off"></label>
+  <ul id="paletteList"></ul>
+</dialog>
+<p id="live" class="sr-only" aria-live="polite"></p>
+<script src="assets/js/main.js" defer></script>
+</body>
+</html>
