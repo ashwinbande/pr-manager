@@ -169,48 +169,61 @@ func (m *Model) ensureVisible() {
 	}
 }
 
-// treeVisibleRows is how many tree rows fit the current tree
-// pane: table rows take 2 lines (content + rule) below a
+// treeVisibleRowsRaw is how many tree rows fit the current tree
+// pane (may be 0 at tiny heights, where no row actually
+// renders): table rows take 2 lines (content + rule) below a
 // 2-line heading; bordered panes lose 2 more lines. Mirrors
 // the geometry renderBody actually uses in each mode.
-func (m Model) treeVisibleRows() int {
+func (m Model) treeVisibleRowsRaw() int {
 	body := m.bodyHeight()
 	width := m.effectiveWidth()
-	atLeast1 := func(n int) int {
-		if n < 1 {
-			return 1
+	atLeast0 := func(n int) int {
+		if n < 0 {
+			return 0
 		}
 		return n
 	}
 	if m.diffOpen {
 		treeH, _, wide, stacked := m.diffLayout()
 		if wide || stacked {
-			return atLeast1(tableRowsVisible(treeH))
+			return atLeast0(tableRowsVisible(treeH))
 		}
-		return atLeast1(tableContentRowsVisible(treeH))
+		return atLeast0(tableContentRowsVisible(treeH))
 	}
 	if m.commentsOpen {
 		treeH, _, wide, stacked := m.commentsLayout()
 		if wide || stacked {
-			return atLeast1(tableRowsVisible(treeH))
+			return atLeast0(tableRowsVisible(treeH))
 		}
-		return atLeast1(tableContentRowsVisible(treeH))
+		return atLeast0(tableContentRowsVisible(treeH))
 	}
 	if m.detailOpen && m.overlay == overlayNone {
 		if width >= 90 {
 			treeOuterW := width * 55 / 100
 			if body >= 8 && treeOuterW-4 >= 10 && width-treeOuterW-1-4 >= 10 {
-				return atLeast1(tableRowsVisible(body))
+				return atLeast0(tableRowsVisible(body))
 			}
-			return atLeast1(tableContentRowsVisible(body))
+			return atLeast0(tableContentRowsVisible(body))
 		}
 		treeH, detailH := detailStackHeights(body)
 		if body >= 10 && width >= 10 && treeH-2 >= 3 && detailH-2 >= 3 {
-			return atLeast1(tableRowsVisible(treeH))
+			return atLeast0(tableRowsVisible(treeH))
 		}
-		return atLeast1(tableContentRowsVisible(treeH))
+		return atLeast0(tableContentRowsVisible(treeH))
 	}
-	return atLeast1(tableRowsVisible(body))
+	return atLeast0(tableRowsVisible(body))
+}
+
+// treeVisibleRows clamps the raw capacity to at least 1 for
+// scrolling math (ensureVisible). Hit-testing uses the raw
+// value: a clamped-to-1 window at a pane too small to render
+// any row must not accept clicks.
+func (m Model) treeVisibleRows() int {
+	n := m.treeVisibleRowsRaw()
+	if n < 1 {
+		return 1
+	}
+	return n
 }
 
 // layoutHeights returns (treeHeight, diffHeight) pane heights

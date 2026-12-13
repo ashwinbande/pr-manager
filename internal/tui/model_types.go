@@ -225,7 +225,7 @@ type Model struct {
 	pickerCursor int
 	pickerURL    string
 
-	confirmKind    string // "untrack" | "archive" | "unarchive"
+	confirmKind    string // "untrack" | "archive" | "unarchive" | "rerequest" | "quit"
 	confirmURL     string
 	confirmFeature string
 
