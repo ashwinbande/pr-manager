@@ -427,6 +427,30 @@ func TestCLIPrMergeBlockedCINotGreenStubLog(t *testing.T) {
 	assertNoMergeArgv(t, argvs)
 }
 
+func TestCLIPrMergeAlreadyMergedBlocked(t *testing.T) {
+	dir := t.TempDir()
+	writeWriteFixture(t, dir, "", "")
+	payload := livePRPayloadJSON(t, 7002, []map[string]any{greenNode()}, "MERGEABLE", 0)
+	payload = strings.Replace(payload, `"state":"OPEN"`, `"state":"MERGED"`, 1)
+	if !strings.Contains(payload, `"state":"MERGED"`) {
+		t.Fatalf("payload missing MERGED state: %s", payload)
+	}
+	logPath := setupWriteStub(t, payload)
+
+	code, stdout, stderr := runCapture(argsFor(dir, "--json", "pr", "merge", "delightiq/diq-backend#7002", "--yes")...)
+	if code != 4 {
+		t.Fatalf("merged merge exit=%d, want 4 (stdout=%q stderr=%q)", code, stdout, stderr)
+	}
+	if stdout != "" {
+		t.Errorf("merged merge stdout = %q, want empty (error envelope on stderr)", stdout)
+	}
+	env := decodeJSONEnvelope(t, stderr)
+	if env.OK || env.Error.Code != "already_merged" {
+		t.Fatalf("error envelope = %+v, want already_merged", env.Error)
+	}
+	assertNoMergeArgv(t, readStubArgvs(t, logPath))
+}
+
 func TestCLIPrMergeMissingYesConfirmationRequired(t *testing.T) {
 	dir := t.TempDir()
 	writeWriteFixture(t, dir, "", "")

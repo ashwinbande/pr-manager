@@ -524,6 +524,23 @@ func TestMergeHardBlocksNeverCallMerge(t *testing.T) {
 			p.UnresolvedThreadCount = 2
 			return p
 		}(), CodeUnresolvedThreads},
+		{"already merged green", func() github.PR {
+			p := livePR(7002, []github.Check{greenCheck()})
+			p.State = "MERGED"
+			return p
+		}(), CodeAlreadyMerged},
+		{"already closed green", func() github.PR {
+			p := livePR(7002, []github.Check{greenCheck()})
+			p.State = "CLOSED"
+			return p
+		}(), CodeAlreadyClosed},
+		{"already merged beats ci failure", func() github.PR {
+			p := livePR(7002, []github.Check{failedCheck()})
+			p.State = "MERGED"
+			p.Mergeable = "CONFLICTING"
+			p.UnresolvedThreadCount = 3
+			return p
+		}(), CodeAlreadyMerged},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -558,6 +575,34 @@ func TestMergeBlockPrecedenceVsConfirmation(t *testing.T) {
 	}
 	if fake.mergeCalls != 0 {
 		t.Fatal("merge called on blocked merge")
+	}
+
+	// Already-merged also beats confirmation_required.
+	merged := livePR(7002, []github.Check{greenCheck()})
+	merged.State = "MERGED"
+	fake2 := &fakeGitHubOps{fetched: []github.PR{merged}}
+	svc2, _ := newWriteService(t, fake2, "")
+	_, err = svc2.MergePR(context.Background(), writeRef7002, MergeOptions{Confirmed: false})
+	if code, exit := errCodeAndExit(t, err); exit != 4 || code != CodeAlreadyMerged {
+		t.Fatalf("merged+unconfirmed code=%q exit=%d, want already_merged/4 (%v)", code, exit, err)
+	}
+	if fake2.mergeCalls != 0 {
+		t.Fatal("merge called on merged PR")
+	}
+	// Preflight view carries the live state for modal/CLI display.
+	pf, perr := svc2.MergePreflight(context.Background(), writeRef7002)
+	if perr != nil || pf.State != "MERGED" || !pf.HardBlocked() || pf.HardBlocks[0].Code != CodeAlreadyMerged {
+		t.Fatalf("preflight State=%q blocks=%v err=%v, want MERGED/already_merged", pf.State, pf.HardBlocks, perr)
+	}
+	// A finished PR must not display un-evaluated checks as live.
+	conflictingMerged := livePR(7002, []github.Check{greenCheck()})
+	conflictingMerged.State = "MERGED"
+	conflictingMerged.Mergeable = "CONFLICTING"
+	fake3 := &fakeGitHubOps{fetched: []github.PR{conflictingMerged}}
+	svc3, _ := newWriteService(t, fake3, "")
+	pf3, perr := svc3.MergePreflight(context.Background(), writeRef7002)
+	if perr != nil || pf3.Conflicting {
+		t.Fatalf("merged+CONFLICTING preflight Conflicting=%v err=%v, want false", pf3.Conflicting, perr)
 	}
 }
 

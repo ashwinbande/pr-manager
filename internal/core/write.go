@@ -50,6 +50,8 @@ const (
 	CodeCINotGreen         = "ci_not_green"
 	CodeConflicting        = "conflicting"
 	CodeUnresolvedThreads  = "unresolved_threads"
+	CodeAlreadyMerged      = "already_merged"
+	CodeAlreadyClosed      = "already_closed"
 	CodeStackBlocked       = "stack_blocked"
 )
 
@@ -519,9 +521,10 @@ func liveFailingCheckNames(checks []github.Check) []string {
 }
 
 // MergeHardBlock is one SPEC section 12 hard block holding at live
-// preflight time. Code is the machine code (ci_not_green /
-// conflicting / unresolved_threads); Message is human-readable and
-// names the concrete cause.
+// preflight time. Code is the machine code (already_merged /
+// already_closed / ci_not_green / conflicting /
+// unresolved_threads); Message is human-readable and names the
+// concrete cause.
 type MergeHardBlock struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -531,7 +534,9 @@ type MergeHardBlock struct {
 // Task 13): everything the TUI merge modal shows and everything
 // MergePR enforces, from one shared live fetch. HardBlocks lists
 // every hard block that holds, in SPEC section 12 order
-// (ci_not_green, conflicting, unresolved_threads); StackBlocked is
+// (already_merged/already_closed alone when the live PR is not
+// OPEN, else ci_not_green, conflicting, unresolved_threads);
+// StackBlocked is
 // the warning that needs an explicit override. Method and
 // DeleteBranch are the resolved values MergePR would use (flag >
 // config merge.method > merge; flag OR config delete_branch — the
@@ -541,6 +546,7 @@ type MergePreflightView struct {
 	PR                    PR               `json:"pr"`
 	Feature               string           `json:"feature"`
 	ReviewDecision        string           `json:"review_decision,omitempty"`
+	State                 string           `json:"state,omitempty"`
 	IsDraft               bool             `json:"is_draft"`
 	Mergeable             string           `json:"mergeable,omitempty"`
 	CICategory            string           `json:"ci_category"`
@@ -610,7 +616,18 @@ func (s *Service) mergePreflight(ctx context.Context, ref PRRef, opts MergeOptio
 	ciCategory := engine.CIRollup(live.Checks, requireCI)
 	failing := liveFailingCheckNames(live.Checks)
 	blocks := []MergeHardBlock{}
-	if ciCategory == engine.CIFailed || ciCategory == engine.CIPending {
+	// Non-OPEN live state is the sole hard block: the other checks
+	// are meaningless on a finished PR (a just-merged PR normally
+	// has green checks, no conflicts, 0 unresolved threads).
+	// Empty State (older fakes/snapshots) is not treated as closed.
+	if live.State == "MERGED" || live.State == "CLOSED" {
+		code, label := CodeAlreadyClosed, "already closed (unmerged)"
+		if live.State == "MERGED" {
+			code, label = CodeAlreadyMerged, "already merged"
+		}
+		blocks = append(blocks, MergeHardBlock{code,
+			fmt.Sprintf("%s: PR is %s", code, label)})
+	} else if ciCategory == engine.CIFailed || ciCategory == engine.CIPending {
 		msg := fmt.Sprintf("CI is %s", string(ciCategory))
 		if len(failing) > 0 {
 			msg += fmt.Sprintf(" (failing checks: %s)", strings.Join(failing, ", "))
@@ -619,10 +636,10 @@ func (s *Service) mergePreflight(ctx context.Context, ref PRRef, opts MergeOptio
 		}
 		blocks = append(blocks, MergeHardBlock{CodeCINotGreen, "ci_not_green: " + msg})
 	}
-	if live.Mergeable == "CONFLICTING" {
+	if live.State != "MERGED" && live.State != "CLOSED" && live.Mergeable == "CONFLICTING" {
 		blocks = append(blocks, MergeHardBlock{CodeConflicting, "conflicting: PR has merge conflicts"})
 	}
-	if live.UnresolvedThreadCount > 0 {
+	if live.State != "MERGED" && live.State != "CLOSED" && live.UnresolvedThreadCount > 0 {
 		blocks = append(blocks, MergeHardBlock{CodeUnresolvedThreads,
 			fmt.Sprintf("unresolved_threads: %d unresolved review thread(s)", live.UnresolvedThreadCount)})
 	}
@@ -652,13 +669,14 @@ func (s *Service) mergePreflight(ctx context.Context, ref PRRef, opts MergeOptio
 		PR:                    resolved.PR,
 		Feature:               resolved.Feature,
 		ReviewDecision:        live.ReviewDecision,
+		State:                 live.State,
 		IsDraft:               live.IsDraft,
 		Mergeable:             live.Mergeable,
 		CICategory:            string(ciCategory),
 		CheckCount:            len(live.Checks),
 		FailingChecks:         failing,
 		UnresolvedCount:       live.UnresolvedThreadCount,
-		Conflicting:           live.Mergeable == "CONFLICTING",
+		Conflicting:           live.State != "MERGED" && live.State != "CLOSED" && live.Mergeable == "CONFLICTING",
 		HardBlocks:            blocks,
 		StackBlocked:          stack.Blocked,
 		BlockedBy:             stack.BlockedBy,
@@ -673,11 +691,13 @@ func (s *Service) mergePreflight(ctx context.Context, ref PRRef, opts MergeOptio
 // live preflight above:
 //
 //   - Hard blocks exit 4 and `gh pr merge` is never invoked:
-//     ci_not_green (CI failed or pending — with the require_ci=false
-//     zero-check exception: CI "none" passes, but any existing
-//     failed/pending check still blocks), conflicting,
-//     unresolved_threads. When several hard blocks hold, the error
-//     code is the first in SPEC section 12 order (ci_not_green,
+//     already_merged / already_closed (live state not OPEN — the
+//     sole block when it holds), ci_not_green (CI failed or
+//     pending — with the require_ci=false zero-check exception: CI
+//     "none" passes, but any existing failed/pending check still
+//     blocks), conflicting, unresolved_threads. When several hard
+//     blocks hold, the error code is the first in SPEC section 12
+//     order (already_merged, already_closed, ci_not_green,
 //     conflicting, unresolved_threads) and the message names every
 //     block that holds.
 //   - stack_blocked (a lower open sibling in the same feature+repo)
