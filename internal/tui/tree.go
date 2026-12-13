@@ -279,12 +279,12 @@ func detailStackHeights(bodyH int) (topH, bottomH int) {
 	return topH, bottomH
 }
 
+// headerLineCount counts lines above the body: the persistent
+// stale banner and load error. The transient/sticky notice line
+// renders at the bottom (see noticeLineCount), not here.
 func (m Model) headerLineCount() int {
-	n := 0 // no title bar; only stale/notice/error lines sit above the body
+	n := 0 // no title bar; only stale/error lines sit above the body
 	if m.effectiveStale() {
-		n++
-	}
-	if m.notice != "" {
 		n++
 	}
 	if m.loadErr != "" {
@@ -293,8 +293,17 @@ func (m Model) headerLineCount() int {
 	return n
 }
 
+// noticeLineCount is 1 when a notice (transient or sticky error)
+// is showing; it renders directly above the footer.
+func (m Model) noticeLineCount() int {
+	if m.notice != "" {
+		return 1
+	}
+	return 0
+}
+
 func (m Model) bodyHeight() int {
-	h := m.effectiveHeight() - m.headerLineCount() - 1 // footer
+	h := m.effectiveHeight() - m.headerLineCount() - m.noticeLineCount() - 1 // footer
 	if h < 1 {
 		return 1
 	}

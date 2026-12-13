@@ -458,6 +458,37 @@ func TestMergeBlockedModalNeverCallsMerge(t *testing.T) {
 	}
 }
 
+func TestMergeAlreadyMergedModalNeverCallsMerge(t *testing.T) {
+	merged := liveGreenPR(7002, "email/meeting APIs v2")
+	merged.State = "MERGED"
+	fake := &fakeGitHub{fetched: []github.PR{merged}}
+	svc, st := newActionFixture(t, fake, "")
+	tm := startProgram(t, newTestModel(svc, st), 110, 32)
+	waitForText(t, tm, "#7002")
+	selectRows(tm, 2)
+	waitForText(t, tm, "› #7002")
+	sendKey(tm, "m")
+	waitForText(t, tm, "BLOCKED already_merged")
+
+	// The refusal is synchronous in the modal: the blocked notice
+	// above proves the refusal branch ran, so the merge count can
+	// be read immediately (no sleep-and-hope).
+	sendKey(tm, "y")
+	waitForText(t, tm, "merge blocked: already_merged")
+	_, _, _, _, _, _, merge := fake.counts()
+	if merge != 0 {
+		t.Fatalf("merged modal reached stub merge %d times, want 0 (calls=%v)", merge, fake.calls)
+	}
+
+	// Sticky: drive >10 ticks deterministically (no wall-clock
+	// sleep) and require the notice to survive.
+	m := finalModel(t, tm)
+	m = tickNotice(t, m, 25)
+	if !m.noticeError || !strings.Contains(m.notice, "merge blocked: already_merged") {
+		t.Fatalf("notice after 25 ticks = %q err=%v, want sticky already_merged block", m.notice, m.noticeError)
+	}
+}
+
 func TestMergeStackBlockedSecondConfirm(t *testing.T) {
 	fake := &fakeGitHub{fetched: []github.PR{liveGreenPR(7003, "models + migrations")}}
 	svc, st := newActionFixture(t, fake, "")
@@ -1019,8 +1050,9 @@ func TestInvalidKeybindingsAtStartupAndConfigFixReload(t *testing.T) {
 	fake := &fakeGitHub{}
 	svc, st := newActionFixture(t, fake, badConfig)
 	tm := startProgram(t, newTestModel(svc, st), 110, 32)
-	waitForText(t, tm, "config keybindings invalid:", "reserved")
-	waitForText(t, tm, "#7002") // tree still works
+	// One combined wait: the notice now renders below the body, so
+	// a sequential second wait would start past the tree rows.
+	waitForText(t, tm, "config keybindings invalid:", "reserved", "#7002") // tree still works
 
 	// Fix the config under the running TUI.
 	writeFixtureFile(t, st.ConfigPath(), keybindingConfig)

@@ -10,10 +10,10 @@ import (
 	"pr-manager/internal/core"
 )
 
-// View renders the whole screen: header band (title, stale
-// banner, transient notices), body (tree plus optional detail /
-// diff panes) and a one-line footer. Width/height guard every
-// pane so tiny terminals truncate instead of panicking.
+// View renders the whole screen: header band (stale banner,
+// load error), body (tree plus optional detail / diff panes),
+// the notice line, and a one-line footer. Width/height guard
+// every pane so tiny terminals truncate instead of panicking.
 func (m Model) View() string {
 	width := m.effectiveWidth()
 	height := m.effectiveHeight()
@@ -21,10 +21,6 @@ func (m Model) View() string {
 	var b strings.Builder
 	if m.effectiveStale() && m.loaded {
 		b.WriteString(warnStyle.Render(m.staleBanner()))
-		b.WriteString("\n")
-	}
-	if m.notice != "" {
-		b.WriteString(m.notice)
 		b.WriteString("\n")
 	}
 	if m.loadErr != "" {
@@ -41,16 +37,68 @@ func (m Model) View() string {
 		b.WriteString(strings.Repeat("\n", pad))
 	}
 
+	// Notice line at the bottom, directly above the footer.
+	// Sticky errors render in the warn style; transient success
+	// notices stay plain.
+	if m.notice != "" {
+		b.WriteString("\n")
+		if m.noticeError {
+			b.WriteString(warnStyleFor(false).Render(m.notice))
+		} else {
+			b.WriteString(m.notice)
+		}
+	}
+
 	b.WriteString("\n")
 	b.WriteString(m.footerStyled(width))
 
 	out := b.String()
 	// Final guard: never emit more lines than the terminal has.
+	// On overflow (tiny heights, where bodyHeight clamps to 1),
+	// drop body lines first — the notice and footer survive.
+	// Keeping the first `height` lines would cut exactly the
+	// bottom lines this layout exists to show.
 	lines := strings.Split(out, "\n")
 	if len(lines) > height {
-		lines = lines[:height]
+		lines = m.truncateLines(lines, height)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// truncateLines fits rendered lines to height lines, preferring
+// header lines, then as many body lines as fit, then the notice
+// line (when set) and the footer. When height cannot even hold
+// notice+footer, the tail (notice/footer) wins.
+func (m Model) truncateLines(lines []string, height int) []string {
+	if height < 1 {
+		return nil
+	}
+	header := 0
+	if m.effectiveStale() && m.loaded {
+		header++
+	}
+	if m.loadErr != "" {
+		header++
+	}
+	reserve := 1 // footer
+	if m.notice != "" {
+		reserve++
+	}
+	tail := lines[len(lines)-reserve:]
+	if height <= reserve {
+		return tail[len(tail)-height:]
+	}
+	if header > height-reserve {
+		header = height - reserve
+	}
+	bodyAvail := height - reserve - header
+	bodyEnd := len(lines) - reserve
+	body := lines[header:min(bodyEnd, header+bodyAvail)]
+	out := make([]string, 0, height)
+	out = append(out, lines[:header]...)
+	out = append(out, body...)
+	out = append(out, tail...)
+	return out
 }
 
 // footerSummary: "<ready> ready · <blocked> blocked · polled <age> ago".
