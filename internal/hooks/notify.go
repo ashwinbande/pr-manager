@@ -126,7 +126,10 @@ func (r *Runner) execNotify(parent context.Context, ectx engine.EventContext, va
 // notifyHelperBinary returns the bundled pr-manager-notify helper
 // executable when present, else "". Lookup: PR_MANAGER_NOTIFY_HELPER
 // env (explicit executable path), then pr-manager-notify.app next to
-// the running executable. "" means fall back to osascript.
+// the running executable. Symlinks are evaluated first
+// (Homebrew/stow/~/bin farms), matching the daemon sibling lookup:
+// without it the bundle is sought beside the link, not the binary.
+// "" means fall back to osascript.
 func notifyHelperBinary() string {
 	if p := os.Getenv("PR_MANAGER_NOTIFY_HELPER"); p != "" {
 		if st, err := os.Stat(p); err == nil && !st.IsDir() {
@@ -137,6 +140,9 @@ func notifyHelperBinary() string {
 	exe, err := os.Executable()
 	if err != nil {
 		return ""
+	}
+	if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil {
+		exe = resolved
 	}
 	p := filepath.Join(filepath.Dir(exe), "pr-manager-notify.app", "Contents", "MacOS", "pr-manager-notify")
 	if st, err := os.Stat(p); err == nil && !st.IsDir() {
