@@ -30,7 +30,7 @@ features:
     #   timeout_hours: 48  # hours waiting before reminder_due
     #   repeat_hours: 24  # hours between reminder_due repeats
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002 # email/meeting APIs
+      - url: https://github.com/owner/my-app/pull/7002 # email/meeting APIs
         stack: 1
         # vars:  # optional: custom variables passed to hook actions (PR > feature > global)
         # hooks:  # optional: per-entry actions (command or notify) per event (run after global+feature scopes)
@@ -41,7 +41,7 @@ features:
         # reminder:  # optional: reminder override for this PR
         #   timeout_hours: 48  # hours waiting before reminder_due
         #   repeat_hours: 24  # hours between reminder_due repeats
-      - url: https://github.com/delightiq/diq-backend/pull/7003
+      - url: https://github.com/owner/my-app/pull/7003
         stack: 2
         # vars:  # optional: custom variables passed to hook actions (PR > feature > global)
         # hooks:  # optional: per-entry actions (command or notify) per event (run after global+feature scopes)
@@ -161,7 +161,7 @@ features:
   - name: Entity resolution
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7003
+      - url: https://github.com/owner/my-app/pull/7003
         stack: 2
 `
 	writeTestFile(t, s.TrackingPath(), handEdited)
@@ -241,7 +241,7 @@ func TestMalformedTrackingYAMLErrorsPreciselyAndModifiesNothing(t *testing.T) {
 
 func TestMalformedConfigYAMLErrorsPreciselyAndModifiesNothing(t *testing.T) {
 	s := newTestStore(t)
-	malformed := "config_version: 1\nrepos:\n  - name: \"delightiq/diq-backend\n"
+	malformed := "config_version: 1\nrepos:\n  - name: \"owner/my-app\n"
 	writeTestFile(t, s.ConfigPath(), malformed)
 
 	_, err := s.LoadConfig()
@@ -269,7 +269,7 @@ func TestConfigNodeEditPreservesComments(t *testing.T) {
 	configSample := `config_version: 1
 poll_interval_seconds: 90 # daemon poll period
 repos:
-  - name: delightiq/diq-backend
+  - name: owner/my-app
     require_ci: true
 hooks:
   # review_approved:

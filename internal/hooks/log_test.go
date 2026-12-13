@@ -19,8 +19,8 @@ import (
 // hooks-test-style writers never corrupting a line.
 
 const (
-	logPR7002 = "https://github.com/delightiq/diq-backend/pull/7002"
-	logPR7003 = "https://github.com/delightiq/diq-backend/pull/7003"
+	logPR7002 = "https://github.com/owner/my-app/pull/7002"
+	logPR7003 = "https://github.com/owner/my-app/pull/7003"
 )
 
 func logEntry(i int, prURL, marker string) LogEntry {

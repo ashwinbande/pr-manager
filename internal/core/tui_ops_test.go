@@ -22,7 +22,7 @@ import (
 func TestMergePreflightViewCleanBlockedAndStack(t *testing.T) {
 	// Clean: no blocks, method/delete resolved from config, one
 	// live fetch, zero merge calls (preflight is reads-only).
-	configSquash := "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\nmerge:\n  method: squash\n  delete_branch: true\n"
+	configSquash := "config_version: 1\nrepos:\n  - name: owner/my-app\nmerge:\n  method: squash\n  delete_branch: true\n"
 	fake := &fakeGitHubOps{fetched: []github.PR{livePR(7002, []github.Check{greenCheck()})}}
 	svc, _ := newWriteService(t, fake, configSquash)
 	pf, err := svc.MergePreflight(context.Background(), writeRef7002)
@@ -101,7 +101,7 @@ features:
   - name: F
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
 `)
 	built, err := svc.HookContextForTest(PRRef{Raw: backend7002}, "keybinding")
@@ -174,7 +174,7 @@ features:
       a-b: one
       a_b: two
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
         vars:
           pr_only: PVAL
@@ -343,14 +343,14 @@ features:
     vars:
       feat_only: FVAL
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
         vars:
           pr_only: PVAL
 `)
 		// PRURL is tracked nowhere, but ectx names feature F:
 		// resolution falls back to G+F of the named feature.
-		ectx := kbCtx("https://github.com/delightiq/diq-backend/pull/9999", "F")
+		ectx := kbCtx("https://github.com/owner/my-app/pull/9999", "F")
 		res, err := svc.RunKeybinding(context.Background(), `printf %s {{vars.feat_only}} > kb.txt`, ectx)
 		if err != nil {
 			t.Fatalf("untracked URL fallback: %v", err)
@@ -381,7 +381,7 @@ features:
     vars:
       feat_only: AVAL
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
         vars:
           pr_only: PVAL

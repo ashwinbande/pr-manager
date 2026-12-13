@@ -69,7 +69,7 @@ func TestLegacyStateWithoutFeaturesDecodesNil(t *testing.T) {
 	writeTestFile(t, s.StatePath(), `state_version: 1
 generated_at: 2026-12-11T12:00:00Z
 prs:
-  "https://github.com/delightiq/diq-backend/pull/7002":
+  "https://github.com/owner/my-app/pull/7002":
     snapshot:
       number: 7002
       state: OPEN

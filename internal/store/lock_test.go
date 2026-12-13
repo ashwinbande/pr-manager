@@ -164,7 +164,7 @@ func TestConcurrentTrackingWritersSerialise(t *testing.T) {
 	urls := make([]string, n)
 	base := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 	for i := 0; i < n; i++ {
-		urls[i] = fmt.Sprintf("https://github.com/delightiq/diq-backend/pull/%d", 7000+i)
+		urls[i] = fmt.Sprintf("https://github.com/owner/my-app/pull/%d", 7000+i)
 		fmt.Fprintf(&sample, "      - url: %s\n        stack: %d\n", urls[i], i+1)
 	}
 	writeTestFile(t, s.TrackingPath(), sample.String())

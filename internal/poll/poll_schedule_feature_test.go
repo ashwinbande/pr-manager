@@ -16,7 +16,7 @@ import (
 // universe A (one shared slot), repo failure suppresses it, and a
 // zero-universe fire consumes the slot with zero runs.
 
-const backend7005 = "https://github.com/delightiq/diq-backend/pull/7005"
+const backend7005 = "https://github.com/owner/my-app/pull/7005"
 
 func TestPollFeatureSchedulePerPRFanOut(t *testing.T) {
 	open7002 := prSpec{repo: backendRepo, number: 7002, title: "one", checks: pendingCI()}

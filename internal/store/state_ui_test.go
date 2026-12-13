@@ -95,8 +95,8 @@ func TestUIRoundTrip(t *testing.T) {
 	s := newTestStore(t)
 	ui := &UI{Collapsed: []CollapsedEntry{
 		{Feature: "Entity resolution", Repo: nil},
-		{Feature: "Entity resolution", Repo: strPtr("delightiq/diq-backend")},
-		{Feature: "a/b feature", Repo: strPtr("delightiq/diq-frontend")},
+		{Feature: "Entity resolution", Repo: strPtr("owner/my-app")},
+		{Feature: "a/b feature", Repo: strPtr("owner/my-web")},
 	}}
 	if err := s.SaveUI(ui); err != nil {
 		t.Fatalf("SaveUI: %v", err)
@@ -118,7 +118,7 @@ func TestUIRoundTrip(t *testing.T) {
 	if got.Collapsed[0].Repo != nil {
 		t.Errorf("first entry repo = %q, want nil (null)", *got.Collapsed[0].Repo)
 	}
-	if got.Collapsed[1].Repo == nil || *got.Collapsed[1].Repo != "delightiq/diq-backend" {
+	if got.Collapsed[1].Repo == nil || *got.Collapsed[1].Repo != "owner/my-app" {
 		t.Errorf("second entry repo = %v", got.Collapsed[1].Repo)
 	}
 	if got.Collapsed[2].Feature != "a/b feature" {

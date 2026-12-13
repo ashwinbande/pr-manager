@@ -11,7 +11,7 @@ import (
 
 func writeConfigWithDefaults(t *testing.T, s *store.Store, defaultsYAML string) {
 	t.Helper()
-	content := "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\n" + defaultsYAML
+	content := "config_version: 1\nrepos:\n  - name: owner/my-app\n" + defaultsYAML
 	writeFile(t, s.ConfigPath(), content)
 }
 
@@ -123,7 +123,7 @@ func TestDefaultsTimeoutMaterializedFromHookDefaults(t *testing.T) {
 	svc, s, _ := newTestService(t, baseTime)
 	writeFile(t, s.ConfigPath(), `config_version: 1
 repos:
-  - name: delightiq/diq-backend
+  - name: owner/my-app
 hook_defaults:
   timeout_seconds: 45
 defaults:
@@ -533,7 +533,7 @@ func TestDefaultsSameLiteralGlobalVarCopiesAndShadows(t *testing.T) {
 	svc, s, _ := newTestService(t, baseTime)
 	writeFile(t, s.ConfigPath(), `config_version: 1
 repos:
-  - name: delightiq/diq-backend
+  - name: owner/my-app
 vars:
   repo_path: /global
 defaults:
@@ -561,7 +561,7 @@ func TestDefaultsDecodeSeparationFromLiveHooks(t *testing.T) {
 	svc, s, _ := newTestService(t, baseTime)
 	writeFile(t, s.ConfigPath(), `config_version: 1
 repos:
-  - name: delightiq/diq-backend
+  - name: owner/my-app
 hooks:
   pr_closed:
     - command: "echo live"

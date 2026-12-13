@@ -45,7 +45,7 @@ features:
             body: "feat-mode body"
           mode: feature
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
         hooks:
           ci_failed:
@@ -59,7 +59,7 @@ features:
               - notify:
                   title: "SchedT"
                   body: "Sched {{pr_number}}"
-      - url: https://github.com/delightiq/diq-backend/pull/7003
+      - url: https://github.com/owner/my-app/pull/7003
         stack: 2
 `
 
@@ -162,7 +162,7 @@ func TestHooksTestNotifyDryRunJSONAndText(t *testing.T) {
 
 	// PR form: global + feature (per_pr and mode:feature) + pr
 	// notify sites all stamp timeout_seconds 0.
-	_, stdout, _ := runPinned(argsFor(dir, "--json", "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002")...)
+	_, stdout, _ := runPinned(argsFor(dir, "--json", "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002")...)
 	cmds := jsonCommands(t, stdout)
 	notifyCount := 0
 	for _, c := range cmds {
@@ -208,7 +208,7 @@ func TestHooksTestNotifyDryRunJSONAndText(t *testing.T) {
 	}
 
 	// Dry-run text lines (pinned forms).
-	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002")
+	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002")
 	for _, want := range []string{
 		"notify: T 7002 — B hello",
 		"notify: pr-manager — {{vars.missing}} body (skipped_unset_var: missing)",
@@ -228,7 +228,7 @@ func TestHooksTestNotifyExecuteFakeNotifier(t *testing.T) {
 	writeNotifyFixture(t, dir, notifyHooksConfig)
 	out := installFakeNotifier(t, dir)
 
-	stdout, _ := mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002", "--execute")
+	stdout, _ := mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002", "--execute")
 	for _, want := range []string{
 		"notify: T 7002 — B hello",
 		"timeout=0s",
@@ -293,11 +293,11 @@ hooks:
 	// failure (the runner-level test pins the body-var identity
 	// when the cyclic var is present in the run vars).
 	wantLine := "notify: {{vars.self}} — {{vars.missing}} (skipped_unset_var: self)"
-	stdout, _ := mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002")
+	stdout, _ := mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002")
 	if !strings.Contains(stdout, wantLine) {
 		t.Errorf("dry-run = %q, want %q (cyclic title must not fail the whole test)", stdout, wantLine)
 	}
-	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002", "--execute")
+	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002", "--execute")
 	if !strings.Contains(stdout, wantLine) {
 		t.Errorf("execute = %q, want %q", stdout, wantLine)
 	}
@@ -321,7 +321,7 @@ hooks:
       mode: feature
     - command: "echo ok"
 `)
-	_, stdout, _ := runPinned(argsFor(dir, "--json", "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002")...)
+	_, stdout, _ := runPinned(argsFor(dir, "--json", "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002")...)
 	env := decodeJSONEnvelope(t, stdout)
 	data := dataMap(t, env)
 	skipped := data["skipped"].([]any)
@@ -335,7 +335,7 @@ hooks:
 	if _, ok := sk["command"]; ok {
 		t.Errorf("skipped notify carries command key: %v", sk)
 	}
-	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002")
+	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002")
 	want := "- [global] notify: GT — gbody (global hook with mode \"feature\": mode is only valid on feature hooks; hook skipped)"
 	if !strings.Contains(stdout, want) {
 		t.Errorf("text = %q, want skipped line %q", stdout, want)
@@ -346,7 +346,7 @@ func TestHooksTestScheduleNotifyTimeoutZero(t *testing.T) {
 	dir := t.TempDir()
 	writeNotifyFixture(t, dir, notifyHooksConfig)
 
-	_, stdout, _ := runPinned(argsFor(dir, "--json", "hooks", "test", "schedule", "daily", "--pr", "delightiq/diq-backend#7002")...)
+	_, stdout, _ := runPinned(argsFor(dir, "--json", "hooks", "test", "schedule", "daily", "--pr", "owner/my-app#7002")...)
 	cmds := jsonCommands(t, stdout)
 	if len(cmds) != 1 {
 		t.Fatalf("schedule commands = %v, want 1 (the fixture schedule's only action)", cmds)
@@ -359,7 +359,7 @@ func TestHooksTestScheduleNotifyTimeoutZero(t *testing.T) {
 	}
 
 	out := installFakeNotifier(t, dir)
-	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "schedule", "daily", "--pr", "delightiq/diq-backend#7002", "--execute")
+	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "schedule", "daily", "--pr", "owner/my-app#7002", "--execute")
 	if !strings.Contains(stdout, "timeout=0s") || !strings.Contains(stdout, "notify: SchedT — Sched 7002") {
 		t.Errorf("execute = %q, want notify line with timeout=0s", stdout)
 	}

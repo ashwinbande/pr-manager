@@ -95,9 +95,9 @@ tool's own writes go through YAML node trees so your comments survive.
 
 ```sh
 ./pr-manager feature create "Entity resolution"
-./pr-manager pr add https://github.com/delightiq/diq-backend/pull/7002 --feature "Entity resolution"
-./pr-manager pr mark self-reviewed delightiq/diq-backend#7002
-./pr-manager pr mark team-asked delightiq/diq-backend#7002
+./pr-manager pr add https://github.com/owner/my-app/pull/7002 --feature "Entity resolution"
+./pr-manager pr mark self-reviewed owner/my-app#7002
+./pr-manager pr mark team-asked owner/my-app#7002
 ./pr-manager pr list            # text tree, same information as the TUI
 ./pr-manager pr list --json     # {"schema_version": 1, "ok": true, "data": ...}
 ```
@@ -111,7 +111,7 @@ features:
   - name: Entity resolution
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1        # position within this feature+repo, contiguous from 1
 ```
 

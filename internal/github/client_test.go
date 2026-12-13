@@ -33,7 +33,7 @@ func parseTime(t *testing.T, s string) time.Time {
 func TestFetchBasicScenario(t *testing.T) {
 	logPath := setupScenario(t, "basic")
 
-	prs := mustFetch(t, NewClient(), "delightiq/diq-backend", []int{7002})
+	prs := mustFetch(t, NewClient(), "owner/my-app", []int{7002})
 	if len(prs) != 1 {
 		t.Fatalf("got %d PRs, want 1", len(prs))
 	}
@@ -123,7 +123,7 @@ func TestFetchBasicScenario(t *testing.T) {
 			t.Errorf("query missing %q\nquery: %s", frag, query)
 		}
 	}
-	if vars["owner"] != "delightiq" || vars["name"] != "diq-backend" {
+	if vars["owner"] != "owner" || vars["name"] != "my-app" {
 		t.Errorf("variables = %v", vars)
 	}
 }
@@ -160,7 +160,7 @@ func TestFetchReviewCommitOidObjectWireShape(t *testing.T) {
 	}
 	_ = setupFakeGH(t, dir)
 
-	prs := mustFetch(t, NewClient(), "delightiq/diq-backend", []int{7002})
+	prs := mustFetch(t, NewClient(), "owner/my-app", []int{7002})
 	if len(prs) != 1 || len(prs[0].LatestReviews) != 1 {
 		t.Fatalf("prs = %+v, want 1 PR with 1 review", prs)
 	}
@@ -173,7 +173,7 @@ func TestFetchReviewCommitOidObjectWireShape(t *testing.T) {
 func TestPaginationAcrossTwoPages(t *testing.T) {
 	logPath := setupScenario(t, "pagination")
 
-	prs := mustFetch(t, NewClient(), "delightiq/diq-backend", []int{7003})
+	prs := mustFetch(t, NewClient(), "owner/my-app", []int{7003})
 	if len(prs) != 1 {
 		t.Fatalf("got %d PRs, want 1", len(prs))
 	}
@@ -203,7 +203,7 @@ func TestPaginationCapIsError(t *testing.T) {
 	c := NewClient()
 	c.maxPages = 1 // page 1 already fetched; hasNextPage would need page 2
 
-	_, err := c.FetchRepoPRs(context.Background(), "delightiq/diq-backend", []int{7003})
+	_, err := c.FetchRepoPRs(context.Background(), "owner/my-app", []int{7003})
 	if err == nil || !strings.Contains(err.Error(), "latestReviews pagination exceeded 1 pages") {
 		t.Fatalf("err = %v, want pagination-cap error for latestReviews", err)
 	}
@@ -215,7 +215,7 @@ func TestPaginationCapIsError(t *testing.T) {
 func TestStatusContextMapping(t *testing.T) {
 	setupScenario(t, "statuscontext")
 
-	prs := mustFetch(t, NewClient(), "delightiq/diq-backend", []int{7004})
+	prs := mustFetch(t, NewClient(), "owner/my-app", []int{7004})
 	checks := prs[0].Checks
 	if len(checks) != 2 {
 		t.Fatalf("checks = %+v, want 2", checks)
@@ -243,7 +243,7 @@ func TestStatusContextMapping(t *testing.T) {
 func TestNullRollupEmptyChecks(t *testing.T) {
 	setupScenario(t, "nullrollup")
 
-	prs := mustFetch(t, NewClient(), "delightiq/diq-backend", []int{7005})
+	prs := mustFetch(t, NewClient(), "owner/my-app", []int{7005})
 	if prs[0].Checks == nil || len(prs[0].Checks) != 0 {
 		t.Errorf("checks = %#v, want empty non-nil slice for null rollup", prs[0].Checks)
 	}
@@ -252,7 +252,7 @@ func TestNullRollupEmptyChecks(t *testing.T) {
 func TestNullAuthorTolerated(t *testing.T) {
 	setupScenario(t, "nullauthor")
 
-	prs := mustFetch(t, NewClient(), "delightiq/diq-backend", []int{7006})
+	prs := mustFetch(t, NewClient(), "owner/my-app", []int{7006})
 	reviews := prs[0].LatestReviews
 	if len(reviews) != 1 {
 		t.Fatalf("reviews = %+v, want 1", reviews)
@@ -266,7 +266,7 @@ func TestChunkingOver100PRs(t *testing.T) {
 	logPath := setupFakeGH(t, writeChunkScenario(t))
 
 	numbers := rangeInts(1, 150)
-	prs := mustFetch(t, NewClient(), "delightiq/diq-backend", numbers)
+	prs := mustFetch(t, NewClient(), "owner/my-app", numbers)
 	if len(prs) != 150 {
 		t.Fatalf("got %d PRs, want 150", len(prs))
 	}
@@ -298,7 +298,7 @@ func TestGhFailureSurfaced(t *testing.T) {
 	setupScenario(t, "basic")
 	t.Setenv("FAKEGH_FAIL_ON", "1")
 
-	_, err := NewClient().FetchRepoPRs(context.Background(), "delightiq/diq-backend", []int{7002})
+	_, err := NewClient().FetchRepoPRs(context.Background(), "owner/my-app", []int{7002})
 	if err == nil || !strings.Contains(err.Error(), "simulated gh failure") {
 		t.Fatalf("err = %v, want simulated gh failure surfaced", err)
 	}
@@ -311,7 +311,7 @@ func TestInvalidInputsMakeNoGhCall(t *testing.T) {
 	if _, err := c.FetchRepoPRs(context.Background(), "not-a-repo", []int{7002}); err == nil {
 		t.Error("want error for repo without owner")
 	}
-	if _, err := c.FetchRepoPRs(context.Background(), "delightiq/diq-backend", []int{0}); err == nil {
+	if _, err := c.FetchRepoPRs(context.Background(), "owner/my-app", []int{0}); err == nil {
 		t.Error("want error for PR number 0")
 	}
 	if invs := readInvocations(t, logPath); len(invs) != 0 {

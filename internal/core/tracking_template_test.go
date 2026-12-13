@@ -61,7 +61,7 @@ func TestMarkUnsetLifecycleLeavesCommentedKey(t *testing.T) {
 	mustCreate(t, svc, "Alpha")
 	mustAdd(t, svc, "Alpha", backend7002)
 
-	if _, err := svc.MarkSelfReviewed(PRRef{Raw: "delightiq/diq-backend#7002"}, false); err != nil {
+	if _, err := svc.MarkSelfReviewed(PRRef{Raw: "owner/my-app#7002"}, false); err != nil {
 		t.Fatalf("mark: %v", err)
 	}
 	data, err := os.ReadFile(st.TrackingPath())
@@ -72,7 +72,7 @@ func TestMarkUnsetLifecycleLeavesCommentedKey(t *testing.T) {
 		t.Fatalf("after mark want one active line\n%s", data)
 	}
 
-	if _, err := svc.MarkSelfReviewed(PRRef{Raw: "delightiq/diq-backend#7002"}, true); err != nil {
+	if _, err := svc.MarkSelfReviewed(PRRef{Raw: "owner/my-app#7002"}, true); err != nil {
 		t.Fatalf("unset: %v", err)
 	}
 	data, err = os.ReadFile(st.TrackingPath())

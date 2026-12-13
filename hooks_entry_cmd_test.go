@@ -335,7 +335,7 @@ func writeScopedHooksFixture(t *testing.T, dir string) {
 	t.Helper()
 	writeHooksFixture(t, dir, `config_version: 1
 repos:
-  - name: delightiq/diq-backend
+  - name: owner/my-app
 hooks:
   ci_failed:
     - command: "printf %s {{vars.greeting}} > global.txt"
@@ -357,14 +357,14 @@ features:
         - command: "printf %s {{pr_url}} > feat.txt"
           mode: feature
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
         vars:
           greeting: prval
         hooks:
           ci_failed:
             - command: "printf %s {{title}} > pr.txt"
-      - url: https://github.com/delightiq/diq-backend/pull/7003
+      - url: https://github.com/owner/my-app/pull/7003
         stack: 2
 `)
 }
@@ -392,7 +392,7 @@ func TestHooksTestScopesDryRun(t *testing.T) {
 	writeScopedHooksFixture(t, dir)
 
 	// Default all: global, feature(per_pr), feature(mode), pr in order.
-	data := hooksTestJSON(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002")
+	data := hooksTestJSON(t, dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002")
 	cmds := testCommands(t, data)
 	if len(cmds) != 4 {
 		t.Fatalf("all-scope commands = %d, want 4 (%v)", len(cmds), cmds)
@@ -427,7 +427,7 @@ func TestHooksTestScopesDryRun(t *testing.T) {
 
 	// --scope pr / global / feature filter to that scope only.
 	for scope, wantN := range map[string]int{"pr": 1, "global": 1, "feature": 2} {
-		data = hooksTestJSON(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002", "--scope", scope)
+		data = hooksTestJSON(t, dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002", "--scope", scope)
 		cmds = testCommands(t, data)
 		if len(cmds) != wantN || data["scope"] != scope {
 			t.Errorf("scope %s: %d commands scope=%v, want %d/%s", scope, len(cmds), data["scope"], wantN, scope)
@@ -440,7 +440,7 @@ func TestHooksTestScopesDryRun(t *testing.T) {
 	}
 	// Global scope in PR context still resolves G+F+P (prval above);
 	// feature scope alone resolves only feature runs.
-	data = hooksTestJSON(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002", "--scope", "feature")
+	data = hooksTestJSON(t, dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002", "--scope", "feature")
 	cmds = testCommands(t, data)
 	if cmds[0]["rendered_command"] != "printf %s '7002' > feat.txt" {
 		t.Errorf("feature-scope first rendered = %v", cmds[0]["rendered_command"])
@@ -455,7 +455,7 @@ func TestHooksTestAcceptsEveryKnownEvent(t *testing.T) {
 	writeScopedHooksFixture(t, dir)
 
 	for _, event := range config.KnownEvents {
-		data := hooksTestJSON(t, dir, "hooks", "test", event, "--pr", "delightiq/diq-backend#7002")
+		data := hooksTestJSON(t, dir, "hooks", "test", event, "--pr", "owner/my-app#7002")
 		if data["event"] != event {
 			t.Errorf("event %s: data.event = %v", event, data["event"])
 		}
@@ -463,7 +463,7 @@ func TestHooksTestAcceptsEveryKnownEvent(t *testing.T) {
 			t.Errorf("event %s: executed = %v, want dry-run false", event, data["executed"])
 		}
 	}
-	if code, _, _ := runCapture(argsFor(dir, "--json", "hooks", "test", "schedule_due", "--pr", "delightiq/diq-backend#7002")...); code != 2 {
+	if code, _, _ := runCapture(argsFor(dir, "--json", "hooks", "test", "schedule_due", "--pr", "owner/my-app#7002")...); code != 2 {
 		t.Errorf("schedule_due hooks test exit = %d, want 2 (not bindable until stage d)", code)
 	}
 }
@@ -475,7 +475,7 @@ func TestHooksTestStatusChangedFromToDryRun(t *testing.T) {
 	dir := t.TempDir()
 	writeHooksFixture(t, dir, `config_version: 1
 repos:
-  - name: delightiq/diq-backend
+  - name: owner/my-app
 hooks:
   status_changed:
     - command: "echo {{from_status}}->{{to_status}}"
@@ -490,7 +490,7 @@ hooks:
 	writeTextFile(t, statePath, string(raw)+`    event_values:
       status_changed: {observed: awaiting_review, fired: awaiting_review}
 `)
-	data := hooksTestJSON(t, dir, "hooks", "test", "status_changed", "--pr", "delightiq/diq-backend#7002")
+	data := hooksTestJSON(t, dir, "hooks", "test", "status_changed", "--pr", "owner/my-app#7002")
 	cmds := testCommands(t, data)
 	if len(cmds) != 1 {
 		t.Fatalf("commands = %v, want 1", cmds)
@@ -506,7 +506,7 @@ func TestHooksTestScopeExecuteAndUnset(t *testing.T) {
 	writeScopedHooksFixture(t, dir)
 
 	// Execute only the pr scope: only pr.txt appears; log is pr-scoped.
-	stdout, _ := mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002", "--scope", "pr", "--execute")
+	stdout, _ := mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002", "--scope", "pr", "--execute")
 	if !strings.Contains(stdout, "scope: pr") {
 		t.Errorf("execute text missing scope line:\n%s", stdout)
 	}
@@ -540,13 +540,13 @@ features:
   - name: Entity resolution
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
         hooks:
           ci_passed:
             - command: "echo {{vars.missing}}"
 `)
-	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "ci_passed", "--pr", "delightiq/diq-backend#7002", "--scope", "pr")
+	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "ci_passed", "--pr", "owner/my-app#7002", "--scope", "pr")
 	if !strings.Contains(stdout, "unset var: missing") {
 		t.Errorf("dry-run missing unset line:\n%s", stdout)
 	}
@@ -558,7 +558,7 @@ features:
   - name: Entity resolution
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
         hooks:
           ci_passed:
@@ -567,7 +567,7 @@ features:
 	if err := os.Remove(filepath.Join(dir, "actions.log")); err != nil && !os.IsNotExist(err) {
 		t.Fatalf("remove log: %v", err)
 	}
-	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "ci_passed", "--pr", "delightiq/diq-backend#7002", "--scope", "pr", "--execute")
+	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "ci_passed", "--pr", "owner/my-app#7002", "--scope", "pr", "--execute")
 	if !strings.Contains(stdout, "unset_var=missing") {
 		t.Errorf("execute missing unset_var status:\n%s", stdout)
 	}
@@ -629,13 +629,13 @@ func TestHooksTestFeatureForm(t *testing.T) {
 
 	// Mutual exclusion + form errors all exit 2.
 	for _, rest := range [][]string{
-		{"hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002", "--feature", "Entity resolution"},
-		{"hooks", "test", "all_ci_passed", "--pr", "delightiq/diq-backend#7002"},
+		{"hooks", "test", "ci_failed", "--pr", "owner/my-app#7002", "--feature", "Entity resolution"},
+		{"hooks", "test", "all_ci_passed", "--pr", "owner/my-app#7002"},
 		{"hooks", "test", "all_ci_passed"},
-		{"hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002", "--scope", "bogus"},
+		{"hooks", "test", "ci_failed", "--pr", "owner/my-app#7002", "--scope", "bogus"},
 		{"hooks", "test", "all_ci_passed", "--feature", "Entity resolution", "--scope", "pr"},
-		{"hooks", "test", "schedule_due", "--pr", "delightiq/diq-backend#7002"},
-		{"hooks", "test", "schedule", "x", "--pr", "delightiq/diq-backend#7002"},
+		{"hooks", "test", "schedule_due", "--pr", "owner/my-app#7002"},
+		{"hooks", "test", "schedule", "x", "--pr", "owner/my-app#7002"},
 	} {
 		code, _, stderr := runCapture(argsFor(dir, rest...)...)
 		if code != 2 {
@@ -781,7 +781,7 @@ features:
 func TestHooksTestPRFormCountsOmittedWhenDegraded(t *testing.T) {
 	dir := t.TempDir()
 	writeScopedHooksFixture(t, dir) // 7003 has no snapshot
-	data := hooksTestJSON(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002")
+	data := hooksTestJSON(t, dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002")
 	for _, k := range []string{"feature_pr_count", "feature_open_count", "feature_merged_count"} {
 		if _, present := data[k]; present {
 			t.Errorf("PR-form degraded: %s present (%v), want omitted", k, data[k])
@@ -793,10 +793,10 @@ features:
   - name: Entity resolution
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
 `)
-	data = hooksTestJSON(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002")
+	data = hooksTestJSON(t, dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002")
 	if data["feature_pr_count"].(float64) != 1 || data["feature_open_count"].(float64) != 1 || data["feature_merged_count"].(float64) != 0 {
 		t.Errorf("PR-form counts = %v/%v/%v, want 1/1/0", data["feature_pr_count"], data["feature_open_count"], data["feature_merged_count"])
 	}
@@ -821,7 +821,7 @@ features:
               mode: feature
             - command: "echo plain"
 `)
-	data := hooksTestJSON(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002")
+	data := hooksTestJSON(t, dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002")
 	cmds := testCommands(t, data)
 	if len(cmds) != 1 || cmds[0]["command"] != "echo plain" {
 		t.Fatalf("commands = %v, want only echo plain", cmds)
@@ -834,7 +834,7 @@ features:
 	if sk["scope"] != "pr" || sk["event"] != "ci_failed" || sk["command"] != "echo withmode" || !strings.Contains(sk["reason"].(string), "mode") {
 		t.Errorf("skipped[0] = %v", sk)
 	}
-	stdout, _ := mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002")
+	stdout, _ := mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002")
 	if !strings.Contains(stdout, "skipped: 1") || !strings.Contains(stdout, "echo withmode") {
 		t.Errorf("text missing skipped report:\n%s", stdout)
 	}

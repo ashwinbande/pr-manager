@@ -11,7 +11,7 @@ import (
 func TestValidateDefaultsValid(t *testing.T) {
 	content := `config_version: 1
 repos:
-  - name: delightiq/diq-backend
+  - name: owner/my-app
 defaults:
   hooks:
     pr_merged:

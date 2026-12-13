@@ -55,7 +55,7 @@ func TestScanPlainTextGrammar(t *testing.T) {
 	}
 }
 
-const actionsCleanConfig = "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\nvars:\n  known: G\n"
+const actionsCleanConfig = "config_version: 1\nrepos:\n  - name: owner/my-app\nvars:\n  known: G\n"
 
 func TestGlobalHookKindMatrix(t *testing.T) {
 	cases := []struct {
@@ -135,7 +135,7 @@ func TestGlobalUnknownKeyInsideNotify(t *testing.T) {
 
 // actionsTracking wraps hook/schedule YAML into one feature entry.
 func actionsTracking(featureBlock string) string {
-	return "tracking_version: 1\nfeatures:\n  - name: F\n" + featureBlock + "    prs:\n      - url: https://github.com/delightiq/diq-backend/pull/7002\n        stack: 1\n"
+	return "tracking_version: 1\nfeatures:\n  - name: F\n" + featureBlock + "    prs:\n      - url: https://github.com/owner/my-app/pull/7002\n        stack: 1\n"
 }
 
 func TestEntryHookKindMatrixAndNotifyVarBar(t *testing.T) {
@@ -230,7 +230,7 @@ func TestScheduleNotifyVarBarsByMode(t *testing.T) {
 	// Feature mode:feature effective set is G+F: a PR-only var warns.
 	featureSchedule := "    schedules:\n      daily:\n        cron: \"0 9 * * *\"\n        actions:\n          - notify: {body: 'hi {{vars.pronly}}'}\n"
 	tracking := "tracking_version: 1\nfeatures:\n  - name: F\n" + featureSchedule +
-		"    prs:\n      - url: https://github.com/delightiq/diq-backend/pull/7002\n        stack: 1\n        vars:\n          pronly: P\n"
+		"    prs:\n      - url: https://github.com/owner/my-app/pull/7002\n        stack: 1\n        vars:\n          pronly: P\n"
 	cfgFile, trFile := loadPair(t, actionsCleanConfig, tracking)
 	r := ValidateAll(cfgFile, trFile, false)
 	if !strings.Contains(issuesText(r.TrackingWarnings), `"pronly"`) {
@@ -240,7 +240,7 @@ func TestScheduleNotifyVarBarsByMode(t *testing.T) {
 	// Feature mode:per_pr effective set adds the feature's PR var keys.
 	perPRSchedule := "    schedules:\n      daily:\n        cron: \"0 9 * * *\"\n        mode: per_pr\n        actions:\n          - notify: {body: 'hi {{vars.pronly}}'}\n"
 	tracking = "tracking_version: 1\nfeatures:\n  - name: F\n" + perPRSchedule +
-		"    prs:\n      - url: https://github.com/delightiq/diq-backend/pull/7002\n        stack: 1\n        vars:\n          pronly: P\n"
+		"    prs:\n      - url: https://github.com/owner/my-app/pull/7002\n        stack: 1\n        vars:\n          pronly: P\n"
 	cfgFile, trFile = loadPair(t, actionsCleanConfig, tracking)
 	r = ValidateAll(cfgFile, trFile, false)
 	if strings.Contains(issuesText(r.TrackingWarnings), `"pronly"`) {
@@ -251,7 +251,7 @@ func TestScheduleNotifyVarBarsByMode(t *testing.T) {
 	}
 
 	// PR schedule effective set is G+F+P: the PR var is known.
-	prTracking := "tracking_version: 1\nfeatures:\n  - name: F\n    prs:\n      - url: https://github.com/delightiq/diq-backend/pull/7002\n        stack: 1\n        vars:\n          pronly: P\n        schedules:\n          daily:\n            cron: \"0 9 * * *\"\n            actions:\n              - notify: {body: 'hi {{vars.pronly}}'}\n"
+	prTracking := "tracking_version: 1\nfeatures:\n  - name: F\n    prs:\n      - url: https://github.com/owner/my-app/pull/7002\n        stack: 1\n        vars:\n          pronly: P\n        schedules:\n          daily:\n            cron: \"0 9 * * *\"\n            actions:\n              - notify: {body: 'hi {{vars.pronly}}'}\n"
 	cfgFile, trFile = loadPair(t, actionsCleanConfig, prTracking)
 	r = ValidateAll(cfgFile, trFile, false)
 	if len(r.TrackingIssues) != 0 || strings.Contains(issuesText(r.TrackingWarnings), `"pronly"`) {

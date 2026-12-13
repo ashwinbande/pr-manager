@@ -216,7 +216,7 @@ func newActionFixture(t *testing.T, fake *fakeGitHub, configYAML string) (*core.
 	for url, pr := range fixtureSnapshots() {
 		state.PRs[url] = store.StatePR{Snapshot: pr}
 	}
-	if e, ok := state.PRs["https://github.com/delightiq/diq-backend/pull/7002"]; ok {
+	if e, ok := state.PRs["https://github.com/owner/my-app/pull/7002"]; ok {
 		waiting := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 		e.WaitingSince = &waiting
 		e.CRReviewers = []string{"alice"}
@@ -250,7 +250,7 @@ func waitForCond(t *testing.T, what string, cond func() bool) {
 func liveGreenPR(number int, title string) github.PR {
 	return github.PR{
 		Number: number, Title: title,
-		URL:   fmt.Sprintf("https://github.com/delightiq/diq-backend/pull/%d", number),
+		URL:   fmt.Sprintf("https://github.com/owner/my-app/pull/%d", number),
 		State: "OPEN", Mergeable: "MERGEABLE", ReviewDecision: "APPROVED",
 		Checks: []github.Check{{Name: "build", Kind: "CheckRun", Status: "COMPLETED", Conclusion: "SUCCESS"}},
 	}
@@ -262,8 +262,8 @@ func selectRows(tm interface{ Send(tea.Msg) }, n int) {
 	}
 }
 
-const url7002 = "https://github.com/delightiq/diq-backend/pull/7002"
-const url7003 = "https://github.com/delightiq/diq-backend/pull/7003"
+const url7002 = "https://github.com/owner/my-app/pull/7002"
+const url7003 = "https://github.com/owner/my-app/pull/7003"
 
 func TestComposerApproveWithBodyAndEmptyBody(t *testing.T) {
 	t.Run("approve with body", func(t *testing.T) {
@@ -274,10 +274,10 @@ func TestComposerApproveWithBodyAndEmptyBody(t *testing.T) {
 		selectRows(tm, 2) // feature, repo, 7002
 		waitForText(t, tm, "› #7002")
 		sendKey(tm, "a")
-		waitForText(t, tm, "approve delightiq/diq-backend#7002")
+		waitForText(t, tm, "approve owner/my-app#7002")
 		sendKey(tm, "looks good, ship it")
 		sendCtrlS(tm)
-		waitForText(t, tm, "approved delightiq/diq-backend#7002")
+		waitForText(t, tm, "approved owner/my-app#7002")
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
 		if fake.approveCalls != 1 || fake.approveBody != "looks good, ship it" {
@@ -293,9 +293,9 @@ func TestComposerApproveWithBodyAndEmptyBody(t *testing.T) {
 		selectRows(tm, 2)
 		waitForText(t, tm, "› #7002")
 		sendKey(tm, "a")
-		waitForText(t, tm, "approve delightiq/diq-backend#7002")
+		waitForText(t, tm, "approve owner/my-app#7002")
 		sendCtrlS(tm)
-		waitForText(t, tm, "approved delightiq/diq-backend#7002")
+		waitForText(t, tm, "approved owner/my-app#7002")
 		fake.mu.Lock()
 		defer fake.mu.Unlock()
 		if fake.approveCalls != 1 || fake.approveBodyFile != "" {
@@ -414,7 +414,7 @@ func TestComposerGHErrorTransientLine(t *testing.T) {
 	selectRows(tm, 2)
 	waitForText(t, tm, "› #7002")
 	sendKey(tm, "a")
-	waitForText(t, tm, "approve delightiq/diq-backend#7002")
+	waitForText(t, tm, "approve owner/my-app#7002")
 	sendKey(tm, "ship it")
 	sendCtrlS(tm)
 	waitForText(t, tm, "approve failed:", "gh review boom")
@@ -504,7 +504,7 @@ func TestMergeStackBlockedSecondConfirm(t *testing.T) {
 		t.Fatalf("first confirm merged %d times, want 0 before second confirm", merge)
 	}
 	sendKey(tm, "y")
-	waitForText(t, tm, "merged delightiq/diq-backend#7003 (merge)")
+	waitForText(t, tm, "merged owner/my-app#7003 (merge)")
 	if _, _, _, _, _, _, merge := fake.counts(); merge != 1 {
 		t.Fatalf("merge calls = %d, want exactly 1 with override", merge)
 	}
@@ -521,7 +521,7 @@ func TestMergeCleanSingleConfirm(t *testing.T) {
 	sendKey(tm, "m")
 	waitForText(t, tm, "ci: green", "press y to merge")
 	sendKey(tm, "y")
-	waitForText(t, tm, "merged delightiq/diq-backend#7002 (merge)")
+	waitForText(t, tm, "merged owner/my-app#7002 (merge)")
 	if _, _, _, _, _, _, merge := fake.counts(); merge != 1 {
 		t.Fatalf("merge calls = %d, want 1", merge)
 	}
@@ -540,14 +540,14 @@ func TestRTreeFocusedReRequestsDiffFocusedRefreshes(t *testing.T) {
 	// yet); y confirms and re-requests (users + teams from the
 	// snapshot).
 	sendKey(tm, "r")
-	waitForText(t, tm, "re-request review on delightiq/diq-backend#7002?")
+	waitForText(t, tm, "re-request review on owner/my-app#7002?")
 	fake.mu.Lock()
 	if fake.reqCalls != 0 {
 		t.Fatalf("r dialog open already re-requested: req=%d, want 0", fake.reqCalls)
 	}
 	fake.mu.Unlock()
 	sendKey(tm, "y")
-	waitForText(t, tm, "re-requested review on delightiq/diq-backend#7002")
+	waitForText(t, tm, "re-requested review on owner/my-app#7002")
 	fake.mu.Lock()
 	if fake.reqCalls != 1 || fake.diffCalls != 0 {
 		t.Fatalf("tree r: req=%d diff=%d, want 1/0 (%v)", fake.reqCalls, fake.diffCalls, fake.calls)
@@ -599,14 +599,14 @@ func TestSelfReviewedToggleAndShiftUnset(t *testing.T) {
 	waitForText(t, tm, "› #7003")
 
 	sendKey(tm, "S")
-	waitForText(t, tm, "self-reviewed delightiq/diq-backend#7003")
+	waitForText(t, tm, "self-reviewed owner/my-app#7003")
 	view, err := svc.ShowPR(core.PRRef{Raw: url7003})
 	if err != nil || view.SelfReviewedAt == nil {
 		t.Fatalf("after S: view=%+v err=%v, want self_reviewed_at set", view, err)
 	}
 	// Second S toggles back off (the reachable unset path).
 	sendKey(tm, "S")
-	waitForText(t, tm, "self-reviewed unset delightiq/diq-backend#7003")
+	waitForText(t, tm, "self-reviewed unset owner/my-app#7003")
 	view, err = svc.ShowPR(core.PRRef{Raw: url7003})
 	if err != nil || view.SelfReviewedAt != nil {
 		t.Fatalf("after second S: view=%+v err=%v, want self_reviewed_at unset", view, err)
@@ -622,7 +622,7 @@ func TestTeamAskedNow(t *testing.T) {
 	selectRows(tm, 3)
 	waitForText(t, tm, "› #7003")
 	sendKey(tm, "T")
-	waitForText(t, tm, "team-asked delightiq/diq-backend#7003 now")
+	waitForText(t, tm, "team-asked owner/my-app#7003 now")
 	view, err := svc.ShowPR(core.PRRef{Raw: url7003})
 	if err != nil || view.TeamAskedAt == nil || !view.TeamAskedAt.Equal(baseTime) {
 		t.Fatalf("team-asked = %+v err=%v, want %v", view.TeamAskedAt, err, baseTime)
@@ -642,7 +642,7 @@ func TestSnoozeMenuDurationsCustomAndUnsnooze(t *testing.T) {
 		waitForText(t, tm, "custom days…")
 		sendKey(tm, "j") // 1h -> 1d
 		sendKey(tm, "enter")
-		waitForText(t, tm, "snoozed delightiq/diq-backend#7003 until 2026-12-12T10:00:00Z")
+		waitForText(t, tm, "snoozed owner/my-app#7003 until 2026-12-12T10:00:00Z")
 		view, _ := svc.ShowPR(core.PRRef{Raw: url7003})
 		if view.SnoozedUntil == nil {
 			t.Fatalf("snoozed_until unset after menu snooze")
@@ -664,7 +664,7 @@ func TestSnoozeMenuDurationsCustomAndUnsnooze(t *testing.T) {
 		waitForText(t, tm, "custom days", "days (positive number):")
 		sendKey(tm, "3")
 		sendKey(tm, "enter")
-		waitForText(t, tm, "snoozed delightiq/diq-backend#7003 until 2026-12-14T10:00:00Z")
+		waitForText(t, tm, "snoozed owner/my-app#7003 until 2026-12-14T10:00:00Z")
 		_ = finalModel(t, tm)
 	})
 
@@ -679,7 +679,7 @@ func TestSnoozeMenuDurationsCustomAndUnsnooze(t *testing.T) {
 		waitForText(t, tm, "Unsnooze", "currently snoozed")
 		selectRows(tm, 4) // 1h,1d,1w,custom -> Unsnooze
 		sendKey(tm, "enter")
-		waitForText(t, tm, "unsnoozed delightiq/diq-backend#7002")
+		waitForText(t, tm, "unsnoozed owner/my-app#7002")
 		view, _ := svc.ShowPR(core.PRRef{Raw: url7002})
 		if view.SnoozedUntil != nil {
 			t.Fatalf("snoozed_until = %v after unsnooze, want nil", view.SnoozedUntil)
@@ -696,7 +696,7 @@ func TestStackMoveRenumberVisible(t *testing.T) {
 	selectRows(tm, 3)
 	waitForText(t, tm, "› #7003")
 	sendKey(tm, "[")
-	waitForText(t, tm, "stack delightiq/diq-backend#7003 now 1/3")
+	waitForText(t, tm, "stack owner/my-app#7003 now 1/3")
 	// Let the post-action reload land, then boundary-press at the top.
 	time.Sleep(300 * time.Millisecond)
 	sendKey(tm, "[")
@@ -716,16 +716,16 @@ func TestUntrackConfirmEscThenConfirm(t *testing.T) {
 	selectRows(tm, 3)
 	waitForText(t, tm, "› #7003")
 	sendKey(tm, "x")
-	waitForText(t, tm, "untrack delightiq/diq-backend#7003?")
+	waitForText(t, tm, "untrack owner/my-app#7003?")
 	sendKey(tm, "esc")
 	waitForText(t, tm, "untrack cancelled")
 	if _, err := svc.ShowPR(core.PRRef{Raw: url7003}); err != nil {
 		t.Fatalf("esc still untracked: %v", err)
 	}
 	sendKey(tm, "x")
-	waitForText(t, tm, "untrack delightiq/diq-backend#7003?")
+	waitForText(t, tm, "untrack owner/my-app#7003?")
 	sendKey(tm, "y")
-	waitForText(t, tm, "untracked delightiq/diq-backend#7003")
+	waitForText(t, tm, "untracked owner/my-app#7003")
 	if _, err := svc.ShowPR(core.PRRef{Raw: url7003}); err == nil {
 		t.Fatalf("7003 still tracked after confirm")
 	}
@@ -776,10 +776,10 @@ func TestMoveFeaturePicker(t *testing.T) {
 	selectRows(tm, 2)
 	waitForText(t, tm, "› #7002")
 	sendKey(tm, "f")
-	waitForText(t, tm, "move delightiq/diq-backend#7002 to feature", "Canon timezone", "Entity resolution (current)")
+	waitForText(t, tm, "move owner/my-app#7002 to feature", "Canon timezone", "Entity resolution (current)")
 	sendKey(tm, "j") // Entity resolution -> Canon timezone
 	sendKey(tm, "enter")
-	waitForText(t, tm, `moved delightiq/diq-backend#7002 to feature "Canon timezone"`)
+	waitForText(t, tm, `moved owner/my-app#7002 to feature "Canon timezone"`)
 	view, err := svc.ShowPR(core.PRRef{Raw: url7002})
 	if err != nil || view.Feature != "Canon timezone" {
 		t.Fatalf("ShowPR feature=%q err=%v, want Canon timezone", view.Feature, err)
@@ -799,7 +799,7 @@ func TestNewFeatureAndAddPRPrompts(t *testing.T) {
 	sendKey(tm, "Brand new")
 	sendKey(tm, "enter")
 	waitForText(t, tm, "paste PR URLs")
-	sendKey(tm, "https://github.com/delightiq/diq-backend/pull/9001")
+	sendKey(tm, "https://github.com/owner/my-app/pull/9001")
 	sendKey(tm, "enter") // newline (line not blank yet)
 	sendKey(tm, "enter") // blank line ends
 	waitForText(t, tm, `created feature "Brand new" with 1 PR(s)`)
@@ -815,11 +815,11 @@ func TestNewFeatureAndAddPRPrompts(t *testing.T) {
 	// first feature), add a URL to it.
 	sendKey(tm, "p")
 	waitForText(t, tm, `add PRs to feature "Entity resolution"`)
-	sendKey(tm, "https://github.com/delightiq/diq-backend/pull/9002")
+	sendKey(tm, "https://github.com/owner/my-app/pull/9002")
 	sendKey(tm, "enter")
 	sendKey(tm, "enter")
 	waitForText(t, tm, `added 1 PR(s) to feature "Entity resolution"`)
-	view, err := svc.ShowPR(core.PRRef{Raw: "https://github.com/delightiq/diq-backend/pull/9002"})
+	view, err := svc.ShowPR(core.PRRef{Raw: "https://github.com/owner/my-app/pull/9002"})
 	if err != nil || view.Feature != "Entity resolution" {
 		t.Fatalf("added PR view=%+v err=%v", view, err)
 	}
@@ -950,8 +950,8 @@ func TestLogPaneShowsSelectedPRTail(t *testing.T) {
 const keybindingConfig = `config_version: 1
 poll_interval_seconds: 90
 repos:
-  - name: delightiq/diq-backend
-  - name: delightiq/diq-frontend
+  - name: owner/my-app
+  - name: owner/my-web
     require_ci: false
 keybindings:
   G: 'printf %s "$PR_MANAGER_PR_NUMBER" > kb.txt; printf %s "$PR_MANAGER_TITLE" >> kb.txt; printf %s {{pr_url}} >> kb.txt'
@@ -1000,7 +1000,7 @@ func TestKeybindingRowVarsAndUnsetVarNotice(t *testing.T) {
 	const cfg = `config_version: 1
 poll_interval_seconds: 90
 repos:
-  - name: delightiq/diq-backend
+  - name: owner/my-app
 keybindings:
   G: 'printf %s {{vars.repo_path}} > kb-unset.txt'
   H: 'printf %s {{vars.feat_var}} > kb-feat.txt; printf %s "$PR_MANAGER_SCOPE" >> kb-feat.txt'
@@ -1012,7 +1012,7 @@ features:
     vars:
       feat_var: FVAL
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
 `
 	fake := &fakeGitHub{}
@@ -1115,14 +1115,14 @@ func TestComposerTextPreservedAcrossTrackingReload(t *testing.T) {
 	selectRows(tm, 2)
 	waitForText(t, tm, "› #7002")
 	sendKey(tm, "a")
-	waitForText(t, tm, "approve delightiq/diq-backend#7002")
+	waitForText(t, tm, "approve owner/my-app#7002")
 	sendKey(tm, "keep this text")
 
 	// Hand-edit tracking.yaml under the open composer.
 	edited := fixtureTracking + `  - name: HandEdited
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/9999
+      - url: https://github.com/owner/my-app/pull/9999
         stack: 1
 `
 	writeFixtureFile(t, st.TrackingPath(), edited)
@@ -1134,7 +1134,7 @@ func TestComposerTextPreservedAcrossTrackingReload(t *testing.T) {
 
 	// The typed body survived the reload and submits intact.
 	sendCtrlS(tm)
-	waitForText(t, tm, "approved delightiq/diq-backend#7002")
+	waitForText(t, tm, "approved owner/my-app#7002")
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	if fake.approveBody != "keep this text" {
@@ -1170,7 +1170,7 @@ func TestOpenInBrowserViaCore(t *testing.T) {
 	selectRows(tm, 2)
 	waitForText(t, tm, "› #7002")
 	sendKey(tm, "o")
-	waitForText(t, tm, "opened delightiq/diq-backend#7002 in browser")
+	waitForText(t, tm, "opened owner/my-app#7002 in browser")
 	_, open, _, _, _, _, _ := fake.counts()
 	if open != 1 {
 		t.Fatalf("open calls = %d, want 1", open)

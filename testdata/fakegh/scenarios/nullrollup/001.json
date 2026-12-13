@@ -4,7 +4,7 @@
       "p7005": {
         "number": 7005,
         "title": "no checks yet",
-        "url": "https://github.com/delightiq/diq-backend/pull/7005",
+        "url": "https://github.com/owner/my-app/pull/7005",
         "state": "OPEN",
         "isDraft": false,
         "mergeable": "MERGEABLE",

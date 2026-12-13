@@ -14,11 +14,11 @@ import (
 var baseTime = time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 
 const (
-	backend7002  = "https://github.com/delightiq/diq-backend/pull/7002"
-	backend7003  = "https://github.com/delightiq/diq-backend/pull/7003"
-	backend7004  = "https://github.com/delightiq/diq-backend/pull/7004"
-	frontend7002 = "https://github.com/delightiq/diq-frontend/pull/7002"
-	frontend8000 = "https://github.com/delightiq/diq-frontend/pull/8000"
+	backend7002  = "https://github.com/owner/my-app/pull/7002"
+	backend7003  = "https://github.com/owner/my-app/pull/7003"
+	backend7004  = "https://github.com/owner/my-app/pull/7004"
+	frontend7002 = "https://github.com/owner/my-web/pull/7002"
+	frontend8000 = "https://github.com/owner/my-web/pull/8000"
 	newRepo9001  = "https://github.com/acme/widgets/pull/9001"
 )
 
@@ -224,7 +224,7 @@ func TestAgentSequenceBareDir(t *testing.T) {
 		t.Fatalf("config repos = %+v, want 2 auto-added", cfg.Repos)
 	}
 	for _, rc := range cfg.Repos {
-		if rc.Name != "delightiq/diq-backend" && rc.Name != "delightiq/diq-frontend" {
+		if rc.Name != "owner/my-app" && rc.Name != "owner/my-web" {
 			t.Errorf("unexpected repo %q", rc.Name)
 		}
 		if !rc.RequireCIValue() {
@@ -350,7 +350,7 @@ func TestRepoAutoAppendPreservesComments(t *testing.T) {
 	writeFile(t, s.ConfigPath(), `# my precious config comment
 config_version: 1 # keep
 repos: # repo list comment
-  - name: delightiq/diq-backend # existing
+  - name: owner/my-app # existing
     require_ci: false
 # trailing comment block
 hooks: {}
@@ -383,26 +383,26 @@ features:
   - name: Source
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7001
+      - url: https://github.com/owner/my-app/pull/7001
         stack: 1
-      - url: https://github.com/delightiq/diq-backend/pull/7002 # the mover
+      - url: https://github.com/owner/my-app/pull/7002 # the mover
         stack: 2
         self_reviewed_at: 2026-12-11T09:00:00Z
         team_asked_at: 2026-12-11T09:30:00Z
         snoozed_until: 2026-12-13T09:00:00Z
         reminder:
           timeout_hours: 5
-      - url: https://github.com/delightiq/diq-backend/pull/7003
+      - url: https://github.com/owner/my-app/pull/7003
         stack: 3
   - name: Dest
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7009
+      - url: https://github.com/owner/my-app/pull/7009
         stack: 1
 `
 	writeFile(t, s.TrackingPath(), tracking)
-	moverURL := "https://github.com/delightiq/diq-backend/pull/7002"
-	stateBefore := "state_version: 1\nprs:\n  \"https://github.com/delightiq/diq-backend/pull/7002\":\n    snapshot: {number: 7002}\n"
+	moverURL := "https://github.com/owner/my-app/pull/7002"
+	stateBefore := "state_version: 1\nprs:\n  \"https://github.com/owner/my-app/pull/7002\":\n    snapshot: {number: 7002}\n"
 	writeFile(t, s.StatePath(), stateBefore)
 
 	res, err := svc.MovePR(PRRef{Raw: moverURL}, "Dest")
@@ -413,11 +413,11 @@ features:
 		t.Fatalf("move result = %+v", res)
 	}
 	src := stacksOf(t, svc, "Source")
-	if src["https://github.com/delightiq/diq-backend/pull/7001"] != 1 || src["https://github.com/delightiq/diq-backend/pull/7003"] != 2 {
+	if src["https://github.com/owner/my-app/pull/7001"] != 1 || src["https://github.com/owner/my-app/pull/7003"] != 2 {
 		t.Errorf("source stacks = %v, want renumbered 1,2", src)
 	}
 	dst := stacksOf(t, svc, "Dest")
-	if dst["https://github.com/delightiq/diq-backend/pull/7009"] != 1 || dst[moverURL] != 2 {
+	if dst["https://github.com/owner/my-app/pull/7009"] != 1 || dst[moverURL] != 2 {
 		t.Errorf("dest stacks = %v, want existing 1, mover appended 2", dst)
 	}
 	moved := prOf(t, svc, "Dest", moverURL)
@@ -463,7 +463,7 @@ func TestUntrackRenumbersAndConfirmGate(t *testing.T) {
 		t.Error("tracking.yaml changed on unconfirmed untrack")
 	}
 
-	res, err := svc.UntrackPR(PRRef{Raw: "delightiq/diq-backend#7003"}, true)
+	res, err := svc.UntrackPR(PRRef{Raw: "owner/my-app#7003"}, true)
 	if err != nil {
 		t.Fatalf("UntrackPR: %v", err)
 	}
@@ -536,7 +536,7 @@ func TestSetStackRenumbers(t *testing.T) {
 	}
 	// Same position: noop, file untouched.
 	before := readFile(t, s.TrackingPath())
-	res, err = svc.SetStack(PRRef{Raw: "7004", Repo: "delightiq/diq-backend"}, 1)
+	res, err = svc.SetStack(PRRef{Raw: "7004", Repo: "owner/my-app"}, 1)
 	if err != nil || !res.Noop {
 		t.Fatalf("same-position stack = %+v err=%v, want noop", res, err)
 	}
@@ -671,9 +671,9 @@ func TestPRREFResolution(t *testing.T) {
 		want string // canonical URL
 	}{
 		{"full URL", PRRef{Raw: backend7002}, backend7002},
-		{"owner/repo#number", PRRef{Raw: "delightiq/diq-backend#7002"}, backend7002},
-		{"number with --repo", PRRef{Raw: "7002", Repo: "delightiq/diq-frontend"}, frontend7002},
-		{"number with --repo backend 7003", PRRef{Raw: "7003", Repo: "delightiq/diq-backend"}, backend7003},
+		{"owner/repo#number", PRRef{Raw: "owner/my-app#7002"}, backend7002},
+		{"number with --repo", PRRef{Raw: "7002", Repo: "owner/my-web"}, frontend7002},
+		{"number with --repo backend 7003", PRRef{Raw: "7003", Repo: "owner/my-app"}, backend7003},
 	}
 	for _, tc := range cases {
 		got, err := svc.Resolve(tc.ref)
@@ -691,14 +691,14 @@ func TestPRREFResolution(t *testing.T) {
 	if err == nil || errExit(t, err) != 2 {
 		t.Fatalf("bare number err = %v, want exit 2", err)
 	}
-	for _, want := range []string{"diq-backend#7002", "diq-frontend#7002", "--repo"} {
+	for _, want := range []string{"my-app#7002", "my-web#7002", "--repo"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("bare-number error %q missing %q", err, want)
 		}
 	}
 
 	// Unknown: exit 2 with repo candidates.
-	_, err = svc.Resolve(PRRef{Raw: "delightiq/diq-backend#9999"})
+	_, err = svc.Resolve(PRRef{Raw: "owner/my-app#9999"})
 	if err == nil || errCode(t, err) != "pr_not_found" {
 		t.Fatalf("unknown err = %v, want pr_not_found", err)
 	}
@@ -707,7 +707,7 @@ func TestPRREFResolution(t *testing.T) {
 	}
 
 	// Malformed shapes.
-	for _, raw := range []string{"diq-backend#7002", "7002x", "https://gitlab.com/a/b/pull/1", "http://github.com/a/b/pull/1", "a/b/c#1", "#7002"} {
+	for _, raw := range []string{"my-app#7002", "7002x", "https://gitlab.com/a/b/pull/1", "http://github.com/a/b/pull/1", "a/b/c#1", "#7002"} {
 		if _, err := svc.Resolve(PRRef{Raw: raw}); err == nil || errExit(t, err) != 2 {
 			t.Errorf("Resolve(%q) err = %v, want exit 2", raw, err)
 		}
@@ -753,7 +753,7 @@ features:
   - name: Entity resolution
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002 # email/meeting APIs
+      - url: https://github.com/owner/my-app/pull/7002 # email/meeting APIs
         stack: 1
 `)
 	if _, err := svc.MarkSelfReviewed(PRRef{Raw: backend7002}, false); err != nil {

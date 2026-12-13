@@ -138,7 +138,7 @@ func invocationCount(logPath string) int {
 const loopTestConfig = `config_version: 1
 poll_interval_seconds: 90
 repos:
-  - name: delightiq/diq-backend
+  - name: owner/my-app
 hooks:
   review_approved:
     - command: "echo $PR_MANAGER_EVENT-$PR_MANAGER_PR_NUMBER >> hooks.txt"
@@ -148,7 +148,7 @@ const loopTestTracking = `tracking_version: 1
 features:
   - name: Feature
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
 `
 
@@ -302,7 +302,7 @@ func TestLoopBackoffDelaysAndStateAfterStubFailures(t *testing.T) {
 	st := newLoopStore(t, `config_version: 1
 poll_interval_seconds: 15
 repos:
-  - name: delightiq/diq-backend
+  - name: owner/my-app
 `)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -500,10 +500,10 @@ func TestValidateConfigIgnoresBadTracking(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store.New: %v", err)
 	}
-	writeTestFile(t, s.ConfigPath(), "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\n")
+	writeTestFile(t, s.ConfigPath(), "config_version: 1\nrepos:\n  - name: owner/my-app\n")
 	writeTestFile(t, s.TrackingPath(), "tracking_version: 1\nfeatures:\n  - name: Feature\n"+
 		"    vars:\n      \"bad key\": x\n"+
-		"    prs:\n      - url: https://github.com/delightiq/diq-backend/pull/7002\n"+
+		"    prs:\n      - url: https://github.com/owner/my-app/pull/7002\n"+
 		"        hooks:\n          bogus_event:\n            - command: 'echo \"{{title}}\"'\n")
 	if err := ValidateConfig(s); err != nil {
 		t.Fatalf("ValidateConfig with bad tracking = %v, want nil (tracking must never refuse the daemon)", err)

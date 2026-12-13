@@ -15,7 +15,7 @@ func TestStateSchedulesRoundTrip(t *testing.T) {
 	fired := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
 	kolkata := time.FixedZone("IST", 5*3600+1800)
 	offsetSlot := time.Date(2026, 12, 11, 9, 0, 0, 0, kolkata)
-	const prURL = "https://github.com/delightiq/diq-backend/pull/7002"
+	const prURL = "https://github.com/owner/my-app/pull/7002"
 	st := &State{
 		StateVersion: 1,
 		PRs: map[string]StatePR{
@@ -115,7 +115,7 @@ func TestLegacyStateWithoutSchedulesDecodesNil(t *testing.T) {
 	writeTestFile(t, s.StatePath(), `state_version: 1
 generated_at: 2026-12-11T12:00:00Z
 prs:
-  "https://github.com/delightiq/diq-backend/pull/7002":
+  "https://github.com/owner/my-app/pull/7002":
     snapshot:
       number: 7002
       state: OPEN
@@ -129,7 +129,7 @@ features:
 	if err != nil {
 		t.Fatalf("LoadState(legacy): %v", err)
 	}
-	pr, ok := st.PRs["https://github.com/delightiq/diq-backend/pull/7002"]
+	pr, ok := st.PRs["https://github.com/owner/my-app/pull/7002"]
 	if !ok {
 		t.Fatalf("legacy PR entry missing: %v", st.PRs)
 	}

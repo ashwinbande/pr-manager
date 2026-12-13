@@ -177,7 +177,7 @@ func TestDaemonInstallStatusRestartUninstallCLI(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", "/tmp/stub-gh:/usr/bin:/bin")
 	dir := t.TempDir()
-	writeTextFile(t, filepath.Join(dir, "config.yaml"), "config_version: 1\npoll_interval_seconds: 90\nrepos:\n  - name: delightiq/diq-backend\n")
+	writeTextFile(t, filepath.Join(dir, "config.yaml"), "config_version: 1\npoll_interval_seconds: 90\nrepos:\n  - name: owner/my-app\n")
 	fake := &fakeCLIKendctl{}
 
 	code, stdout, stderr := runDaemonCLI(dir, fake, true, "install")

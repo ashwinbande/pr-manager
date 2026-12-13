@@ -114,7 +114,7 @@ fails the whole command, writing nothing. Duplicates are strict on
 these paths (inside the array, or already present on the target).
 
 ```sh
-pr-manager pr add https://github.com/delightiq/cubejs/pull/219 --feature "Other PRs" \
+pr-manager pr add https://github.com/owner/my-analytics/pull/219 --feature "Other PRs" \
   --hook '[{"event":"draft_entered","scope":"feature","notify":{"body":"#{{pr_number}} went draft — {{pr_url}}"}},{"event":"ready_for_review","scope":"feature","notify":{"body":"#{{pr_number}} ready — {{pr_url}}"}},{"event":"review_approved","scope":"feature","notify":{"body":"#{{pr_number}} approved — {{pr_url}}"}}]'
 pr-manager feature create "X" --add <url> --var ws=one \
   --schedule '[{"name":"daily","cron":"0 9 * * *","actions":[{"notify":{"body":"standup {{pr_number}}"}}]}]' \

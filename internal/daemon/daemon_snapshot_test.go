@@ -34,7 +34,7 @@ func TestRunCycleLogsScheduleDroppedSummaries(t *testing.T) {
 					Event:    engine.EventScheduleDue,
 					Feature:  "Feature",
 					Schedule: "minutely",
-					PRURL:    "https://github.com/delightiq/diq-backend/pull/7002",
+					PRURL:    "https://github.com/owner/my-app/pull/7002",
 				},
 				Runs: []engine.ResolvedRun{{
 					Scope:    engine.ScopePR,
@@ -45,12 +45,12 @@ func TestRunCycleLogsScheduleDroppedSummaries(t *testing.T) {
 						Event:    engine.EventScheduleDue,
 						Feature:  "Feature",
 						Schedule: "minutely",
-						PRURL:    "https://github.com/delightiq/diq-backend/pull/7002",
+						PRURL:    "https://github.com/owner/my-app/pull/7002",
 					},
 				}},
 			}},
 			ScheduleDropped: []poll.ScheduleDropped{
-				{Feature: "Feature", PRURL: "https://github.com/delightiq/diq-backend/pull/7002", Schedule: "minutely", Scope: engine.ScopePR, Expired: 2, Superseded: 3},
+				{Feature: "Feature", PRURL: "https://github.com/owner/my-app/pull/7002", Schedule: "minutely", Scope: engine.ScopePR, Expired: 2, Superseded: 3},
 				{Feature: "Feature", Schedule: "digest", Scope: engine.ScopeFeature, Expired: 1, Superseded: 0},
 			},
 		}, nil
@@ -68,7 +68,7 @@ func TestRunCycleLogsScheduleDroppedSummaries(t *testing.T) {
 	d0 := entries[0]
 	if d0.Event != "schedule_due" || d0.Outcome != "dropped" || d0.Expired != 2 || d0.Superseded != 3 ||
 		d0.Schedule != "minutely" || d0.Scope != "pr" || d0.Feature != "Feature" ||
-		d0.PRURL != "https://github.com/delightiq/diq-backend/pull/7002" || d0.RenderedCommand != "" {
+		d0.PRURL != "https://github.com/owner/my-app/pull/7002" || d0.RenderedCommand != "" {
 		t.Errorf("dropped entry 0 = %+v, want minutely pr expired=2 superseded=3 no command", d0)
 	}
 	d1 := entries[1]
@@ -91,9 +91,9 @@ func TestRunCycleExecutesSnapshotWithoutConfigReload(t *testing.T) {
 	loop := &Loop{Store: st}
 	ectx := engine.EventContext{
 		Event:   engine.EventCIFailed,
-		PRURL:   "https://github.com/delightiq/diq-backend/pull/7002",
+		PRURL:   "https://github.com/owner/my-app/pull/7002",
 		Number:  7002,
-		Repo:    "delightiq/diq-backend",
+		Repo:    "owner/my-app",
 		Feature: "Feature",
 	}
 	loop.pollOnce = func(ctx context.Context) (poll.Result, error) {
