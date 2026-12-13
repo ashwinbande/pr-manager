@@ -84,6 +84,10 @@ var (
 	ErrInvalidConfig = errors.New("invalid config")
 	// ErrNotLoaded is returned by restart when launchd has no such service.
 	ErrNotLoaded = errors.New("daemon not loaded")
+	// ErrNotRunning is returned by Poll when no live daemon PID is
+	// recorded in the pidfile (missing, unparseable, stale, or died
+	// between the liveness check and the signal).
+	ErrNotRunning = errors.New("daemon not running")
 )
 
 // Loop runs the foreground daemon against one store. The zero value is

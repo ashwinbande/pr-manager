@@ -301,6 +301,8 @@ func helpStaticLines() []string {
 		"[/]            move stack position up/down (renumbers)",
 		"D              daemon menu: status display + CLI install/restart hints",
 		"               (the TUI never installs/restarts launchd in v1)",
+		".              queue an immediate daemon poll (SIGUSR1; async) —",
+		"               or press p inside the D menu for the same",
 		"L              action-log pane: tail of actions.log for the selected PR",
 		"?              this help",
 		"q              quit (inside an overlay: close the overlay)",
@@ -349,7 +351,7 @@ func (m Model) helpLines(width, height int) []string {
 // --- Daemon menu (D) -----------------------------------------------------------------------
 
 func (m Model) daemonLines(width int) []string {
-	lines := []string{"daemon — status (display only; the TUI never installs/restarts launchd in v1)", "esc close"}
+	lines := []string{"daemon — status (the TUI never installs/restarts launchd in v1) · p poll now", "esc close"}
 	if m.daemonErr != "" {
 		lines = append(lines, warnStyle.Render("error: "+m.daemonErr))
 	}
@@ -392,6 +394,7 @@ func (m Model) daemonLines(width int) []string {
 	lines = append(lines,
 		"hint: pr-manager daemon install   # install + load under launchd",
 		"hint: pr-manager daemon restart   # restart the loaded daemon",
+		"hint: pr-manager daemon poll      # queue an immediate poll (same as p here, . in the tree)",
 		"hint: pr-manager daemon status    # full loaded/PATH/next-poll status",
 	)
 	return lines

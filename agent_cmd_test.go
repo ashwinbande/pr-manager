@@ -245,7 +245,7 @@ func TestCommandsCatalogDrift(t *testing.T) {
 		"pr add-schedule", "pr add-schedule-action", "pr remove-schedule-action", "pr remove-schedule", "pr list-schedules",
 		"feature add-schedule", "feature add-schedule-action", "feature remove-schedule-action", "feature remove-schedule", "feature list-schedules",
 		"feature set-var", "feature unset-var", "feature list-vars", "feature add-hook", "feature remove-hook", "feature list-hooks",
-		"config set-var", "config unset-var", "config list-vars"} {
+		"config set-var", "config unset-var", "config list-vars", "daemon poll"} {
 		if completionNodeFor(path) == nil {
 			t.Errorf("completionSpec missing new node %q", path)
 		}

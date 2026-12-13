@@ -43,6 +43,7 @@ type Reader interface {
 	AddPRs(string, []string) (core.AddPRResult, error)
 	ListFeatures(bool) ([]core.Feature, error)
 	DaemonStatus() (core.DaemonStatusView, error)
+	PollDaemon() (int, error)
 	ActionLogTail(string, int) ([]hooks.LogEntry, error)
 	LoadKeybindings() (map[string]string, error)
 	HookContextForTest(core.PRRef, string) (core.HookTestContext, error)
