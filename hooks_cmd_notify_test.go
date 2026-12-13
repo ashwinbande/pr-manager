@@ -277,6 +277,7 @@ func TestHooksTestNotifyExecuteFakeNotifier(t *testing.T) {
 
 func TestHooksTestNotifyPairPrecedenceDryRunAndExecute(t *testing.T) {
 	dir := t.TempDir()
+	installFakeNotifier(t, dir)
 	writeNotifyFixture(t, dir, `config_version: 1
 vars:
   self: &x
