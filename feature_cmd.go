@@ -11,15 +11,16 @@ import (
 // adapter over internal/core: parsing, confirm prompt for archive,
 // envelope/text rendering.
 
-const featureUsage = `Usage: pr-manager feature <create|list|show|archive|unarchive|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules> [options]
+const featureUsage = `Usage: pr-manager feature <create|list|show|archive|unarchive|set-on-merged|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules> [options]
 
 Commands:
-  create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[...]'] [--schedule '[...]'] [--self-reviewed] [--snooze <dur>|--snooze-until <ts>]
+  create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[...]'] [--schedule '[...]'] [--self-reviewed] [--snooze <dur>|--snooze-until <ts>] [--on-merged keep|remove]
                                       Create a feature, or upsert-merge into an existing one (archived = exit 2), optionally with PR URLs (atomic), vars, JSON hooks/schedules (scope defaults to feature), and marks
   list [--archived]                 List features (archived only with --archived)
   show <name>                       Show a feature and its PRs
   archive <name> [--yes]            Archive a feature (confirm-gated)
   unarchive <name>                  Unarchive a feature
+  set-on-merged <name> keep|remove  Set merged-PR handling: keep (default) or remove after pr_merged hooks
   set-var <name> <key> <value> [--as-list]  Set one feature var (same value = noop)
   unset-var <name> <key>            Remove one feature var (missing = noop)
   list-vars <name>                  List feature vars per scope (G / G+F)
@@ -42,7 +43,7 @@ Global flags: --config-dir <path>, --json, --yes
 
 func (c *cli) cmdFeature(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "pr-manager feature: missing subcommand (create, list, show, archive, unarchive, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules)", "Run 'pr-manager feature --help' for usage")
+		return c.fail("usage_error", "pr-manager feature: missing subcommand (create, list, show, archive, unarchive, set-on-merged, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules)", "Run 'pr-manager feature --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -58,6 +59,8 @@ func (c *cli) cmdFeature(args []string) int {
 		return c.cmdFeatureArchive(args[1:])
 	case "unarchive":
 		return c.cmdFeatureUnarchive(args[1:])
+	case "set-on-merged":
+		return c.cmdFeatureSetOnMerged(args[1:])
 	case "set-var":
 		return c.cmdFeatureSetVar(args[1:])
 	case "unset-var":
@@ -95,7 +98,7 @@ func (c *cli) cmdFeatureCreate(args []string) int {
 		return c.failVarParse(err, "feature create")
 	}
 	selfReviewed := false
-	positional, values, err := parseCmdFlags(rest, map[string]bool{"add": true, "stack": false, "hook": false, "schedule": false, "snooze": false, "snooze-until": false}, map[string]*bool{"self-reviewed": &selfReviewed})
+	positional, values, err := parseCmdFlags(rest, map[string]bool{"add": true, "stack": false, "hook": false, "schedule": false, "snooze": false, "snooze-until": false, "on-merged": false}, map[string]*bool{"self-reviewed": &selfReviewed})
 	if err != nil {
 		return c.fail("usage_error", fmt.Sprintf("pr-manager feature create: %v", err), "Run 'pr-manager feature create --help' for usage")
 	}
@@ -125,6 +128,7 @@ func (c *cli) cmdFeatureCreate(args []string) int {
 	result, err := svc.CreateFeatureWithOptions(positional[0], values["add"], core.CreateFeatureOptions{
 		Vars: assignments, Stack: stack, Hooks: hookSpecs, Schedules: scheduleSpecs,
 		SelfReviewed: selfReviewed, SnoozeFor: snoozeFor, SnoozeUntil: snoozeUntil,
+		OnMerged: singleValue(values, "on-merged"),
 	})
 	if err != nil {
 		return c.failCore(err)
@@ -302,6 +306,33 @@ func (c *cli) cmdFeatureUnarchive(args []string) int {
 	line := fmt.Sprintf("Unarchived feature %q", positional[0])
 	if result.Noop {
 		line = fmt.Sprintf("Feature %q is not archived (no change)", positional[0])
+	}
+	return c.printSuccess(result, result.Warnings, line)
+}
+
+func (c *cli) cmdFeatureSetOnMerged(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: pr-manager feature set-on-merged <name> keep|remove [--config-dir <path>] [--json]\n\nSet what happens to a PR after it merges: keep (default, stays tracked) or remove (entry deleted after pr_merged hooks run).\n")
+		return 0
+	}
+	positional, _, err := parseCmdFlags(args, map[string]bool{}, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager feature set-on-merged: %v", err), "Run 'pr-manager feature set-on-merged --help' for usage")
+	}
+	if len(positional) != 2 {
+		return c.fail("usage_error", "pr-manager feature set-on-merged: exactly a feature name and keep|remove are required", "Run 'pr-manager feature set-on-merged --help' for usage")
+	}
+	svc, ok := c.coreService()
+	if !ok {
+		return 2
+	}
+	result, err := svc.SetOnMerged(positional[0], positional[1])
+	if err != nil {
+		return c.failCore(err)
+	}
+	line := fmt.Sprintf("Feature %q on_merged=%s", positional[0], positional[1])
+	if result.Noop {
+		line = fmt.Sprintf("Feature %q already on_merged=%s (no change)", positional[0], positional[1])
 	}
 	return c.printSuccess(result, result.Warnings, line)
 }

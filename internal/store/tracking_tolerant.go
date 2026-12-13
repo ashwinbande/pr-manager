@@ -169,6 +169,16 @@ func decodeFeatureTolerant(item *yaml.Node, idx int) (TrackingFeature, []Skipped
 	}
 	feature := TrackingFeature{Name: strict.Name, Archived: strict.Archived, Reminder: strict.Reminder}
 	var skipped []SkippedUnit
+	// on_merged decodes tolerantly (issue #9 review): a non-scalar
+	// shape is one skipped unit treated as keep, never a poll abort.
+	if onMergedNode := resolveNodeAlias(MappingGet(resolved, "on_merged")); onMergedNode != nil && !isNullNodeVal(onMergedNode) {
+		if onMergedNode.Kind == yaml.ScalarNode {
+			feature.OnMerged = onMergedNode.Value
+		} else {
+			skipped = append(skipped, SkippedUnit{Feature: strict.Name, Block: "on_merged",
+				Reason: fmt.Sprintf("line %d: on_merged must be a scalar (keep|remove); treated as keep", onMergedNode.Line)})
+		}
+	}
 	feature.Vars = decodeVarsTolerant(MappingGet(resolved, "vars"), SkippedUnit{Feature: strict.Name, Block: "vars"}, &skipped)
 	feature.Hooks = decodeHooksTolerant(MappingGet(resolved, "hooks"), SkippedUnit{Feature: strict.Name, Block: "hooks"}, &skipped)
 	feature.Schedules = decodeSchedulesTolerant(MappingGet(resolved, "schedules"), SkippedUnit{Feature: strict.Name, Block: "schedules"}, &skipped)

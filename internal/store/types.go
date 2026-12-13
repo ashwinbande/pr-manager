@@ -184,9 +184,38 @@ type Tracking struct {
 	Features        []TrackingFeature `yaml:"features,omitempty"`
 }
 
+// OnMerged values for TrackingFeature.OnMerged (issue #9): what the
+// daemon does with a tracked PR after it merges.
+const (
+	OnMergedKeep   = "keep"
+	OnMergedRemove = "remove"
+)
+
+// EffectiveOnMerged resolves the on_merged setting: "" means keep
+// (the pre-#9 behaviour for every feature), and any invalid value
+// also resolves to keep (config validate flags the bad value;
+// removal must never fire on a value nobody confirmed).
+func EffectiveOnMerged(v string) string {
+	if v == OnMergedRemove {
+		return OnMergedRemove
+	}
+	return OnMergedKeep
+}
+
+// ValidOnMerged reports whether v is a legal on_merged value (""
+// is legal and means the keep default).
+func ValidOnMerged(v string) bool {
+	switch v {
+	case "", OnMergedKeep, OnMergedRemove:
+		return true
+	}
+	return false
+}
+
 type TrackingFeature struct {
 	Name      string                    `yaml:"name"`
 	Archived  bool                      `yaml:"archived,omitempty"`
+	OnMerged  string                    `yaml:"on_merged,omitempty"`
 	Vars      VarMap                    `yaml:"vars,omitempty"`
 	Hooks     map[string][]HookConfig   `yaml:"hooks,omitempty"`
 	Schedules map[string]ScheduleConfig `yaml:"schedules,omitempty"`

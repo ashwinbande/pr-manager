@@ -423,6 +423,9 @@ func formatFeatureLine(f core.Feature, includePRs bool) []string {
 		state = " (archived)"
 	}
 	lines := []string{fmt.Sprintf("%s%s (%d PRs)", f.Name, state, f.PRCount)}
+	if f.OnMerged == "remove" {
+		lines = append(lines, "  on_merged: remove (merged PRs leave tracking after pr_merged hooks)")
+	}
 	if f.Vars != nil && len(f.Vars.EffectiveFeature) > 0 {
 		lines = append(lines, "vars (effective G+F):")
 		for _, k := range sortedAnyKeys(f.Vars.EffectiveFeature) {

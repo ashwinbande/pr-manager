@@ -153,6 +153,22 @@ Confirm-gated operations are exactly `pr merge`, `pr untrack`, and
 so without `--yes` they exit 4. `pr approve`/`pr comment`/`pr re-request`
 are not confirm-gated, but the hard safety rules above still apply to them.
 
+## Merged-PR handling per feature (`on_merged`)
+
+Each feature has `on_merged: keep|remove` (default keep; shown as
+`on_merged` in feature JSON). Set it with `feature create
+--on-merged remove|keep` or `feature set-on-merged <name> remove|keep`
+(local writes, not confirm-gated; bad values exit 2, and
+`config validate` rejects bad hand-edited values). With `remove`,
+the daemon deletes the PR's tracking entry after its `pr_merged`
+hooks complete on the merge poll (next poll prunes the snapshot) —
+the entry's hooks/vars/schedules go with it, with no undo. Empty
+features stay visible; closed-unmerged PRs are never auto-removed.
+Flipping `keep`→`remove` purges that feature's already-merged
+PRs on the next poll.
+A merged PR that vanished from `pr list` under `remove` is
+expected behaviour, not data loss on GitHub.
+
 ## Triage order when something looks wrong
 
 1. `pr-manager doctor --json` — gh presence/auth, config validity, plist PATH.

@@ -27,7 +27,7 @@ Commands:
   version     Show the pr-manager version
   config      Manage config.yaml: init, validate, path, set-var, unset-var, list-vars
   doctor      Check gh, auth, and config validity
-  feature     Manage features: create, list, show, archive, unarchive, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules
+  feature     Manage features: create, list, show, archive, unarchive, set-on-merged, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules
   pr          Track PRs: list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules, open, diff, re-request, approve, comment, comments, reply, merge
   hooks       Inspect hooks: list, test, log
   daemon      Background poll loop: run, install, uninstall, restart, status

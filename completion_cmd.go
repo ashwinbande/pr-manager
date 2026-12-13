@@ -42,9 +42,11 @@ var completionSpec = []completionNode{
 	{path: "", words: []string{"feature", "pr", "daemon", "config", "hooks", "doctor", "completion", "commands", "skills", "agent", "version", "help"},
 		flags: []string{"--help", "--version", "--config-dir", "--json", "--yes"},
 		desc:  "No subcommand launches the TUI; with a subcommand, dispatch it", args: "", effect: "local-action"},
-	{path: "feature", words: []string{"create", "list", "show", "archive", "unarchive", "set-var", "unset-var", "list-vars", "add-hook", "remove-hook", "list-hooks", "add-schedule", "add-schedule-action", "remove-schedule-action", "remove-schedule", "list-schedules"}, flags: withGlobals(),
+	{path: "feature", words: []string{"create", "list", "show", "archive", "unarchive", "set-on-merged", "set-var", "unset-var", "list-vars", "add-hook", "remove-hook", "list-hooks", "add-schedule", "add-schedule-action", "remove-schedule-action", "remove-schedule", "list-schedules"}, flags: withGlobals(),
 		desc: "Manage features", effect: "group"},
-	{path: "feature create", flags: withGlobals("--add", "--var", "--as-list", "--stack", "--hook", "--schedule", "--self-reviewed", "--snooze", "--snooze-until"),
+	{path: "feature set-on-merged", flags: withGlobals(),
+		desc: "Set merged-PR handling for a feature: keep (default) or remove the PR entry after pr_merged hooks run (same value = noop)", args: "<name> keep|remove", effect: "local-write"},
+	{path: "feature create", flags: withGlobals("--add", "--var", "--as-list", "--stack", "--hook", "--schedule", "--self-reviewed", "--snooze", "--snooze-until", "--on-merged"),
 		desc: "Create a feature or upsert-merge into an existing one (archived = exit 2), optionally adding PR URLs atomically (--add, repeatable), vars (--var/--as-list), JSON hooks/schedules (--hook/--schedule '[...]', scope defaults to feature), and marks (--self-reviewed, --snooze/--snooze-until); stack determined from base branches by default (--stack 0 = independent, --stack n>=1 single --add only)", args: "<name>", effect: "local-write"},
 	{path: "feature set-var", flags: withGlobals("--as-list"),
 		desc: "Set one feature var (scalar; --as-list comma-splits; same value = noop)", args: "<name> <key> <value>", effect: "local-write"},
@@ -223,6 +225,7 @@ var flagTakesValue = map[string]bool{
 	"--repo":           true,
 	"--require-fresh":  false,
 	"--stack":          true,
+	"--on-merged":      true,
 	"--status":         true,
 	"--strict":         false,
 	"--tail":           true,
@@ -476,7 +479,7 @@ func (c *cli) cmdCompletion(args []string) int {
 var completionValueFlags = []string{
 	"--config-dir", "--feature", "--repo", "--status", "--body",
 	"--body-file", "--for", "--until", "--method", "--tail", "--pr", "--add",
-	"--dir", "--file", "--var", "--as-list", "--command", "--notify-body", "--notify-title", "--timeout", "--mode", "--index", "--scope", "--cron", "--tz", "--expiry", "--stack", "--hook", "--schedule", "--actions", "--snooze", "--snooze-until",
+	"--dir", "--file", "--var", "--as-list", "--command", "--notify-body", "--notify-title", "--timeout", "--mode", "--index", "--scope", "--cron", "--tz", "--expiry", "--stack", "--on-merged", "--hook", "--schedule", "--actions", "--snooze", "--snooze-until",
 }
 
 func bashCompletionScript() string {

@@ -58,6 +58,7 @@ func (r *Result) validateTrackingFile(cfgFile, trFile *store.NodeFile) {
 			continue
 		}
 		r.checkDuplicateBlockKeys(featNode, featPath)
+		r.checkOnMerged(featNode, featPath)
 		featureEntries := r.trackingVarsEntries(featNode, featPath+".vars")
 		gf := mergeVarEntries(globalEntries, featureEntries)
 		r.checkEffectiveVars(gf, featPath+".vars")
@@ -156,6 +157,35 @@ func (r *Result) checkDuplicateBlockKeys(entryNode *yaml.Node, entryPath string)
 			}
 			seen[keyNode.Value] = true
 		}
+	}
+}
+
+// checkOnMerged validates one feature entry's on_merged key
+// (issue #9): absent/null = keep default; otherwise the scalar must
+// be keep or remove. Unlike other tracking findings this is a hard
+// error (issue Done-when: config validate rejects bad values) —
+// a bad value silently deciding keep-vs-remove is worse than a
+// failed validate.
+func (r *Result) checkOnMerged(featNode *yaml.Node, featPath string) {
+	_, node, found := mappingEntry(featNode, "on_merged")
+	if !found {
+		return
+	}
+	for node.Kind == yaml.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	if isNullNode(node) {
+		return
+	}
+	issue := Issue{Path: featPath + ".on_merged", Line: node.Line}
+	if node.Kind != yaml.ScalarNode {
+		issue.Message = "on_merged must be keep or remove"
+		r.Errors = append(r.Errors, issue)
+		return
+	}
+	if !store.ValidOnMerged(node.Value) {
+		issue.Message = fmt.Sprintf("invalid on_merged %q (want keep or remove)", node.Value)
+		r.Errors = append(r.Errors, issue)
 	}
 }
 

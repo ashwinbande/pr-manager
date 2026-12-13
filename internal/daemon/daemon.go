@@ -433,27 +433,77 @@ func (l *Loop) runCycle(ctx context.Context) time.Duration {
 	// skips the runs themselves.
 	l.logScheduleDropped(result.ScheduleDropped)
 
+	// Deferral is per-candidate (review round 2): a failing hook
+	// defers only removals it belongs to (its PR, or its feature
+	// for feature-scope runs), so one unrelated broken hook
+	// cannot starve every removal forever. Shutdown-skip defers
+	// all. Intentional skips (cr.Outcome set, e.g. unset var)
+	// carry ExitCodeNotRun and are not failures.
+	deferAll := false
+	deferURLs := map[string]bool{}
+	deferFeatures := map[string]bool{}
 	if len(result.Events) > 0 {
 		if ctx.Err() != nil {
 			l.logf("shutdown requested: skipping hooks for %d event(s) (dedup already persisted by the poll)", len(result.Events))
+			deferAll = true
 		} else {
 			// Execute the poll-time snapshot exactly as PollOnce
 			// resolved it (SPEC-HOOKS-V2 section 4): no config
 			// reload for hooks, so a mid-poll edit cannot change
 			// what fires for already-spent events.
 			results := l.runner().RunSnapshot(ctx, result.Events)
+			deferFor := func(er hooks.EventResult, cr *hooks.CommandResult) {
+				switch {
+				case er.PRURL != "":
+					deferURLs[er.PRURL] = true
+				case cr != nil && cr.Feature != "":
+					deferFeatures[cr.Feature] = true
+				default:
+					deferAll = true
+				}
+			}
 			for _, er := range results {
 				if er.Error != "" {
 					l.logf("hook event %s: %s", er.Event, er.Error)
+					deferFor(er, nil)
 				}
-				for _, cr := range er.Commands {
-					if cr.Error != "" {
+				for i := range er.Commands {
+					cr := &er.Commands[i]
+					switch {
+					case cr.Error != "":
 						l.logf("hook %s command %q: %s", er.Event, cr.Command, cr.Error)
+						deferFor(er, cr)
+					case cr.Outcome == "" && cr.ExitCode != 0:
+						// Non-zero exit is data (cr.Error stays
+						// empty), but the hook did not succeed:
+						// defer its removals like any failure.
+						l.logf("hook %s command %q: exit %d", er.Event, cr.Command, cr.ExitCode)
+						deferFor(er, cr)
 					}
 				}
 			}
 		}
 	}
+	// Merged-PR auto-removal (issue #9): only after this poll's
+	// hooks completed without error. When a candidate's hooks
+	// were skipped (shutdown) or failed, its removal defers to the next
+	// poll (candidates recompute from the retained MERGED
+	// snapshot; the failed hooks themselves never rerun — dedup
+	// is spent — but the deferral window lets the owner flip
+	// on_merged/archived/move before anything is deleted). Next
+	// poll's GC prunes the orphaned state.yaml snapshot after a
+	// removal. Never fatal: a failed removal is logged and
+	// retried next poll.
+	var ready []poll.MergedRemoveCandidate
+	for _, c := range result.MergedRemoveCandidates {
+		if deferAll || deferURLs[c.URL] || deferFeatures[c.Feature] {
+			l.logf("merged-remove deferred for %s (feature %q): its hooks were skipped or failed this poll; will retry next poll", c.URL, c.Feature)
+			continue
+		}
+		ready = append(ready, c)
+	}
+	l.applyMergedRemovals(ready)
+
 	// Delay computation may reload config for the interval
 	// (SPEC-HOOKS-V2 section 4c) — this reload feeds NextDelay only,
 	// never hook execution.
@@ -498,6 +548,23 @@ func (l *Loop) logScheduleDropped(dropped []poll.ScheduleDropped) {
 		}
 		if err := writer.Append(entry); err != nil {
 			l.logf("schedule dropped-slot log for %q: %v", d.Schedule, err)
+		}
+	}
+}
+
+// applyMergedRemovals removes merged PRs from tracking.yaml for
+// features with on_merged=remove (issue #9), after the poll's
+// hooks completed. Errors are daemon-logged, never fatal.
+func (l *Loop) applyMergedRemovals(candidates []poll.MergedRemoveCandidate) {
+	for _, c := range candidates {
+		removed, err := l.Store.RemoveTrackedPR(c.URL, c.Feature)
+		switch {
+		case err != nil:
+			l.logf("merged-remove %s (feature %q): %v", c.URL, c.Feature, err)
+		case removed:
+			l.logf("merged-remove removed %s from tracking", c.URL)
+		default:
+			l.logf("merged-remove skipped %s (feature %q): no longer matches removal precondition (moved, archived, or on_merged changed)", c.URL, c.Feature)
 		}
 	}
 }
