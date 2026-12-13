@@ -118,7 +118,7 @@ func actionCmd(kind string, reload bool, fn func() (string, error)) tea.Cmd {
 func (m Model) runSyncAction(kind string, fn func() (string, error)) (tea.Model, tea.Cmd) {
 	summary, err := fn()
 	if err != nil {
-		m.setNotice(fmt.Sprintf("%s failed: %s", kind, err.Error()))
+		m.setErrorNotice(fmt.Sprintf("%s failed: %s", kind, err.Error()))
 	} else {
 		m.setNotice(summary)
 	}
@@ -139,17 +139,30 @@ func prLabel(url string) string {
 	return url
 }
 
-// clearNotice resets the transient line (any keypress dismisses it,
-// SPEC 9.3's reload-notice behaviour generalised).
+// clearNotice resets the notice line (any keypress dismisses it,
+// SPEC 9.3's reload-notice behaviour generalised) — transient and
+// sticky error notices alike.
 func (m *Model) clearNotice() {
 	m.notice = ""
 	m.noticeTicks = 0
+	m.noticeError = false
 }
 
-// setNotice shows a transient result/error line.
+// setNotice shows a transient result line; it expires after ~10
+// ticks or on the next keypress.
 func (m *Model) setNotice(s string) {
 	m.notice = s
 	m.noticeTicks = 10
+	m.noticeError = false
+}
+
+// setErrorNotice shows a sticky error line: warn-styled, never
+// tick-expired, and a reload notice must not clobber it. Any
+// keypress dismisses it (clearNotice in updateKey).
+func (m *Model) setErrorNotice(s string) {
+	m.notice = s
+	m.noticeTicks = 0
+	m.noticeError = true
 }
 
 // selectPRFirst is the SPEC 9.2 guard for PR-scoped keys pressed on a
@@ -526,7 +539,7 @@ func (m Model) submitComposer() (tea.Model, tea.Cmd) {
 	label := prLabel(url)
 	m.closeOverlay()
 	if svc == nil {
-		m.setNotice(kind + " failed: no core service")
+		m.setErrorNotice(kind + " failed: no core service")
 		return m, nil
 	}
 	ref := core.PRRef{Raw: url}
@@ -578,7 +591,7 @@ func (m Model) mergeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			for i, b := range pf.HardBlocks {
 				codes[i] = b.Code
 			}
-			m.setNotice("merge blocked: " + strings.Join(codes, ", ") + " — fix the block(s), esc to close")
+			m.setErrorNotice("merge blocked: " + strings.Join(codes, ", ") + " — fix the block(s), esc to close")
 			return m, nil
 		}
 		if pf.StackBlocked && m.mergeStage == 0 {
@@ -593,7 +606,7 @@ func (m Model) mergeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		method := pf.Method
 		m.closeOverlay()
 		if svc == nil {
-			m.setNotice("merge failed: no core service")
+			m.setErrorNotice("merge failed: no core service")
 			return m, nil
 		}
 		ref := core.PRRef{Raw: url}
@@ -628,7 +641,7 @@ func (m Model) confirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		label := prLabel(url)
 		m.closeOverlay()
 		if svc == nil {
-			m.setNotice(kind + " failed: no core service")
+			m.setErrorNotice(kind + " failed: no core service")
 			return m, nil
 		}
 		switch kind {
@@ -729,7 +742,7 @@ func (m Model) snoozeMenuKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "unsnooze":
 			m.closeOverlay()
 			if svc == nil {
-				m.setNotice("unsnooze failed: no core service")
+				m.setErrorNotice("unsnooze failed: no core service")
 				return m, nil
 			}
 			return m.runSyncAction("unsnooze", func() (string, error) {
@@ -742,7 +755,7 @@ func (m Model) snoozeMenuKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			dur := item.dur
 			m.closeOverlay()
 			if svc == nil {
-				m.setNotice("snooze failed: no core service")
+				m.setErrorNotice("snooze failed: no core service")
 				return m, nil
 			}
 			return m.runSyncAction("snooze", func() (string, error) {
@@ -784,7 +797,7 @@ func (m Model) snoozeCustomKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		dur := time.Duration(days) * 24 * time.Hour
 		m.closeOverlay()
 		if svc == nil {
-			m.setNotice("snooze failed: no core service")
+			m.setErrorNotice("snooze failed: no core service")
 			return m, nil
 		}
 		return m.runSyncAction("snooze", func() (string, error) {
@@ -833,7 +846,7 @@ func (m Model) pickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		ref := core.PRRef{Raw: url}
 		m.closeOverlay()
 		if svc == nil {
-			m.setNotice("move failed: no core service")
+			m.setErrorNotice("move failed: no core service")
 			return m, nil
 		}
 		return m.runSyncAction("move-feature", func() (string, error) {
@@ -910,7 +923,7 @@ func (m Model) submitMulti() (tea.Model, tea.Cmd) {
 	}
 	m.closeOverlay()
 	if svc == nil {
-		m.setNotice("failed: no core service")
+		m.setErrorNotice("failed: no core service")
 		return m, nil
 	}
 	switch kind {
@@ -987,7 +1000,7 @@ func (m Model) logKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) runKeybindingCmd(key, command string) (tea.Model, tea.Cmd) {
 	svc := m.svc
 	if svc == nil {
-		m.setNotice(fmt.Sprintf("keybinding %s failed: no core service", key))
+		m.setErrorNotice(fmt.Sprintf("keybinding %s failed: no core service", key))
 		return m, nil
 	}
 	var url, feature, repo string

@@ -23,7 +23,7 @@ func (m *Model) openComposer(kind, url string) {
 func (m Model) openPR(pr *core.PRListEntry) (tea.Model, tea.Cmd) {
 	svc := m.svc
 	if svc == nil {
-		m.setNotice("open failed: no core service")
+		m.setErrorNotice("open failed: no core service")
 		return m, nil
 	}
 	ref := core.PRRef{Raw: pr.URL}
@@ -40,7 +40,7 @@ func (m Model) openPR(pr *core.PRListEntry) (tea.Model, tea.Cmd) {
 func (m Model) reRequest(pr *core.PRListEntry) (tea.Model, tea.Cmd) {
 	svc := m.svc
 	if svc == nil {
-		m.setNotice("re-request failed: no core service")
+		m.setErrorNotice("re-request failed: no core service")
 		return m, nil
 	}
 	ref := core.PRRef{Raw: pr.URL}
@@ -91,7 +91,7 @@ func (m Model) openMerge(pr *core.PRListEntry) (tea.Model, tea.Cmd) {
 func (m Model) markSelfReviewed(pr *core.PRListEntry, unset bool) (tea.Model, tea.Cmd) {
 	svc := m.svc
 	if svc == nil {
-		m.setNotice("self-reviewed failed: no core service")
+		m.setErrorNotice("self-reviewed failed: no core service")
 		return m, nil
 	}
 	ref := core.PRRef{Raw: pr.URL}
@@ -115,7 +115,7 @@ func (m Model) markSelfReviewed(pr *core.PRListEntry, unset bool) (tea.Model, te
 func (m Model) markTeamAsked(pr *core.PRListEntry) (tea.Model, tea.Cmd) {
 	svc := m.svc
 	if svc == nil {
-		m.setNotice("team-asked failed: no core service")
+		m.setErrorNotice("team-asked failed: no core service")
 		return m, nil
 	}
 	ref := core.PRRef{Raw: pr.URL}
@@ -142,7 +142,7 @@ func (m Model) moveStack(pr *core.PRListEntry, delta int) (tea.Model, tea.Cmd) {
 	}
 	svc := m.svc
 	if svc == nil {
-		m.setNotice("stack failed: no core service")
+		m.setErrorNotice("stack failed: no core service")
 		return m, nil
 	}
 	ref := core.PRRef{Raw: pr.URL}
@@ -169,12 +169,12 @@ func (m Model) moveStack(pr *core.PRListEntry, delta int) (tea.Model, tea.Cmd) {
 // the picker overlay.
 func (m Model) openPicker(pr *core.PRListEntry) (tea.Model, tea.Cmd) {
 	if m.svc == nil {
-		m.setNotice("move failed: no core service")
+		m.setErrorNotice("move failed: no core service")
 		return m, nil
 	}
 	features, err := m.svc.ListFeatures(false)
 	if err != nil {
-		m.setNotice("move failed: " + err.Error())
+		m.setErrorNotice("move failed: " + err.Error())
 		return m, nil
 	}
 	m.overlay = overlayPicker
@@ -217,7 +217,7 @@ func (m Model) openDaemon() (tea.Model, tea.Cmd) {
 // result itself arrives later via the state.yaml watcher reload.
 func (m Model) pollDaemon() (Model, tea.Cmd) {
 	if m.svc == nil {
-		m.setNotice("daemon poll failed: no core service")
+		m.setErrorNotice("daemon poll failed: no core service")
 		return m, nil
 	}
 	pid, err := m.svc.PollDaemon()
@@ -225,9 +225,9 @@ func (m Model) pollDaemon() (Model, tea.Cmd) {
 	case err == nil:
 		m.setNotice(fmt.Sprintf("daemon poll queued (pid %d)", pid))
 	case errors.Is(err, daemon.ErrNotRunning):
-		m.setNotice(err.Error()) // already prefixed "daemon not running: …"
+		m.setErrorNotice(err.Error()) // already prefixed "daemon not running: …"
 	default:
-		m.setNotice("daemon poll failed: " + err.Error())
+		m.setErrorNotice("daemon poll failed: " + err.Error())
 	}
 	return m, nil
 }

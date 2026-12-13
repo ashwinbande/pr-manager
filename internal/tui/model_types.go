@@ -183,6 +183,10 @@ type Model struct {
 
 	notice      string
 	noticeTicks int
+	// noticeError: sticky error notice — warn-styled, never
+	// tick-expired, never clobbered by a reload notice; any
+	// keypress dismisses it (see setErrorNotice).
+	noticeError bool
 
 	// Selected-row marquee state (tree.go stepMarquee). marqueeFor
 	// is the PR number the offset belongs to; 0 = none.

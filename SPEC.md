@@ -905,7 +905,7 @@ Accepted, in order: full PR URL; `<number>` with `--repo <owner/repo>`; `<owner/
 ### 10.5 Output and exit codes
 
 - Success envelope (`--json`): `{"schema_version": 1, "ok": true, "data": …}`. Errors: `{"schema_version": 1, "ok": false, "error": {"code": "<machine_code>", "message": "…", "hint": "…"}}` to **stderr**, exit non-zero. Text mode mirrors the same fields human-readably. Warning conditions on success (e.g. repo auto-added, §4.1) appear as `data.warnings: […]` in JSON and a `warning:` line in text mode — never by corrupting stdout in JSON mode.
-- Exit codes: `0` success (including idempotent no-ops, §10.6) · `2` usage/config/validation error · `3` GitHub/`gh` failure (auth, network, API) · `4` blocked by safeguard (§12; machine codes: `ci_not_green`, `conflicting`, `unresolved_threads`, `stack_blocked`, `confirmation_required`) · `5` daemon stale (only for commands whose `--json` output asserts freshness — `pr list/show` include `data.freshness`; exit stays 0 but `freshness.stale: true` unless `--require-fresh` is passed, which makes it exit 5).
+- Exit codes: `0` success (including idempotent no-ops, §10.6) · `2` usage/config/validation error · `3` GitHub/`gh` failure (auth, network, API) · `4` blocked by safeguard (§12; machine codes: `already_merged`, `already_closed`, `ci_not_green`, `conflicting`, `unresolved_threads`, `stack_blocked`, `confirmation_required`) · `5` daemon stale (only for commands whose `--json` output asserts freshness — `pr list/show` include `data.freshness`; exit stays 0 but `freshness.stale: true` unless `--require-fresh` is passed, which makes it exit 5).
 - JSON schemas for `pr list/show`, `feature show`, `daemon status`, `hooks log` are defined by the implementation's types and locked by golden-file contract tests (§16); field names are snake_case and additive-only within `schema_version: 1`.
 
 ### 10.6 Idempotency and non-interactivity
@@ -941,6 +941,7 @@ Composer bodies are written to a `0600` temp file and passed by path; deleted af
 Shared by TUI modal and CLI (CLI: preflight runs identically; failures exit 4 with the machine code; modal-only warnings become required flags):
 
 **Hard blocks** (merge refused, `pr-manager` will not call `gh pr merge`):
+- `already_merged` / `already_closed` — live PR state is MERGED / CLOSED at preflight. This is the sole hard block when it holds; the checks below are not evaluated on a finished PR. (An empty live state — older fakes/snapshots only; `gh` always returns OPEN, MERGED, or CLOSED — is treated as open.)
 - `ci_not_green` — CI failed or pending at merge time (fresh snapshot required: preflight re-fetches this one PR live via `gh` regardless of daemon state, so a stale `state.yaml` can never green-light a merge). Exception: a `require_ci: false` repo (§4.1) with **zero** checks does not trip this block; any check that exists and is failed/pending still does.
 - `conflicting` — mergeable = CONFLICTING live.
 - `unresolved_threads` — unresolved count > 0 live.

@@ -66,7 +66,7 @@ func New(svc Reader, st *store.Store, opts Options) Model {
 	if svc != nil {
 		if bindings, err := svc.LoadKeybindings(); err != nil {
 			m.keybindingsErr = err.Error()
-			m.notice = "config keybindings invalid: " + err.Error()
+			m.setErrorNotice("config keybindings invalid: " + err.Error())
 		} else {
 			m.keybindings = bindings
 		}

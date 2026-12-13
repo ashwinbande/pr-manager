@@ -667,7 +667,7 @@ func (m Model) submitComments() (tea.Model, tea.Cmd) {
 	}
 	svc := m.svc
 	if svc == nil {
-		m.setNotice("send failed: no core service")
+		m.setErrorNotice("send failed: no core service")
 		return m, nil
 	}
 	url := m.commentsURL
