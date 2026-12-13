@@ -30,7 +30,7 @@ const commentsResponse = `{"data":{"repository":{"pullRequest":{
 func TestFetchPullRequestCommentsParsesAllConnections(t *testing.T) {
 	logPath := setupFakeGH(t, writeResponsesDir(t, commentsResponse))
 
-	got, err := NewClient().FetchPullRequestComments(context.Background(), "delightiq/diq-backend", 7002)
+	got, err := NewClient().FetchPullRequestComments(context.Background(), "owner/my-app", 7002)
 	if err != nil {
 		t.Fatalf("FetchPullRequestComments: %v", err)
 	}
@@ -93,11 +93,11 @@ func TestCreateIssueCommentArgvUsesBodyFile(t *testing.T) {
 	if err := os.WriteFile(bodyFile, []byte("top level body"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := NewClient().CreateIssueComment(context.Background(), "delightiq/diq-backend", 7002, bodyFile); err != nil {
+	if err := NewClient().CreateIssueComment(context.Background(), "owner/my-app", 7002, bodyFile); err != nil {
 		t.Fatalf("CreateIssueComment: %v", err)
 	}
 	invs := readInvocations(t, logPath)
-	want := "pr comment 7002 --repo delightiq/diq-backend --body-file " + bodyFile
+	want := "pr comment 7002 --repo owner/my-app --body-file " + bodyFile
 	if len(invs) != 1 || invs[0].argv != want {
 		t.Fatalf("argv = %v, want [%s]", argvOf(invs), want)
 	}

@@ -68,8 +68,8 @@ func (f *fakeDiff) diffCalls() int {
 const fixtureConfig = `config_version: 1
 poll_interval_seconds: 90
 repos:
-  - name: delightiq/diq-backend
-  - name: delightiq/diq-frontend
+  - name: owner/my-app
+  - name: owner/my-web
     require_ci: false
 `
 
@@ -78,33 +78,33 @@ features:
   - name: Entity resolution
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
         self_reviewed_at: 2026-12-11T09:00:00Z
         team_asked_at: 2026-12-11T10:00:00Z
         snoozed_until: 2026-12-13T09:00:00Z
-      - url: https://github.com/delightiq/diq-backend/pull/7003
+      - url: https://github.com/owner/my-app/pull/7003
         stack: 2
-      - url: https://github.com/delightiq/diq-backend/pull/7004
+      - url: https://github.com/owner/my-app/pull/7004
         stack: 3
-      - url: https://github.com/delightiq/diq-frontend/pull/8001
+      - url: https://github.com/owner/my-web/pull/8001
         stack: 1
   - name: Canon timezone
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7100
+      - url: https://github.com/owner/my-app/pull/7100
         stack: 1
-      - url: https://github.com/delightiq/diq-backend/pull/7101
+      - url: https://github.com/owner/my-app/pull/7101
         stack: 2
   - name: Never polled
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7200
+      - url: https://github.com/owner/my-app/pull/7200
         stack: 1
   - name: Old stuff
     archived: true
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7300
+      - url: https://github.com/owner/my-app/pull/7300
         stack: 1
 `
 
@@ -131,7 +131,7 @@ func fixtureSnapshots() map[string]github.PR {
 	}
 	prs := map[string]github.PR{}
 
-	p := mk(7002, "email/meeting APIs v2", "https://github.com/delightiq/diq-backend/pull/7002")
+	p := mk(7002, "email/meeting APIs v2", "https://github.com/owner/my-app/pull/7002")
 	p.ReviewDecision = "CHANGES_REQUESTED"
 	p.Additions, p.Deletions, p.ChangedFiles = 120, 30, 6
 	p.Checks = []github.Check{greenCheck("build"), {Name: "lint", Kind: "StatusContext", State: "SUCCESS"}}
@@ -143,20 +143,20 @@ func fixtureSnapshots() map[string]github.PR {
 	p.UnresolvedThreadCount = 3
 	prs[p.URL] = p
 
-	p = mk(7003, "models + migrations", "https://github.com/delightiq/diq-backend/pull/7003")
+	p = mk(7003, "models + migrations", "https://github.com/owner/my-app/pull/7003")
 	p.Checks = []github.Check{{Name: "test", Kind: "CheckRun", Status: "COMPLETED", Conclusion: "FAILURE"}}
 	prs[p.URL] = p
 
-	p = mk(7004, "handlers", "https://github.com/delightiq/diq-backend/pull/7004")
+	p = mk(7004, "handlers", "https://github.com/owner/my-app/pull/7004")
 	p.Checks = []github.Check{{Name: "build", Kind: "CheckRun", Status: "IN_PROGRESS"}}
 	prs[p.URL] = p
 
-	p = mk(8001, "timezone picker", "https://github.com/delightiq/diq-frontend/pull/8001")
+	p = mk(8001, "timezone picker", "https://github.com/owner/my-web/pull/8001")
 	p.ReviewDecision = "APPROVED"
 	prs[p.URL] = p
 
 	for _, n := range []int{7100, 7101} {
-		p = mk(n, fmt.Sprintf("canon %d", n), fmt.Sprintf("https://github.com/delightiq/diq-backend/pull/%d", n))
+		p = mk(n, fmt.Sprintf("canon %d", n), fmt.Sprintf("https://github.com/owner/my-app/pull/%d", n))
 		p.State = "MERGED"
 		p.ReviewDecision = "APPROVED"
 		p.Checks = []github.Check{greenCheck("build")}
@@ -184,7 +184,7 @@ func newFixture(t *testing.T, generatedAt time.Time, pollError string) (*core.Se
 	for url, pr := range fixtureSnapshots() {
 		state.PRs[url] = store.StatePR{Snapshot: pr}
 	}
-	if e, ok := state.PRs["https://github.com/delightiq/diq-backend/pull/7002"]; ok {
+	if e, ok := state.PRs["https://github.com/owner/my-app/pull/7002"]; ok {
 		waiting := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 		e.WaitingSince = &waiting
 		e.CRReviewers = []string{"alice"}
@@ -479,17 +479,17 @@ func TestNavigationCollapsePersistAcrossRestart(t *testing.T) {
 	sendKey(tm, "j")
 	waitForText(t, tm, "› #7002")
 	sendKey(tm, "k")
-	waitForText(t, tm, "›   ▾ delightiq/diq-backend")
+	waitForText(t, tm, "›   ▾ owner/my-app")
 
 	// h collapses the backend repo; its PRs leave the row set.
 	sendKey(tm, "h")
-	waitForText(t, tm, "›   ▸ delightiq/diq-backend")
+	waitForText(t, tm, "›   ▸ owner/my-app")
 
 	m := finalModel(t, tm)
 	if got := rowPRNumbers(m); containsInt(got, 7002) || containsInt(got, 7003) {
 		t.Fatalf("collapsed repo PRs still rows: %v", got)
 	}
-	if !m.collapsed[collapseKey{feature: "Entity resolution", repo: "delightiq/diq-backend", repoLevel: true}] {
+	if !m.collapsed[collapseKey{feature: "Entity resolution", repo: "owner/my-app", repoLevel: true}] {
 		t.Fatalf("repo collapse missing from map: %v", m.collapsed)
 	}
 
@@ -499,7 +499,7 @@ func TestNavigationCollapsePersistAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read ui.yaml: %v", err)
 	}
-	for _, want := range []string{"feature: Entity resolution", "repo: delightiq/diq-backend", "feature: Canon timezone", "repo: null"} {
+	for _, want := range []string{"feature: Entity resolution", "repo: owner/my-app", "feature: Canon timezone", "repo: null"} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("ui.yaml missing %q:\n%s", want, raw)
 		}
@@ -710,7 +710,7 @@ func TestTrackingReloadNoticeOnHandEdit(t *testing.T) {
 	edited := fixtureTracking + `  - name: HandEdited
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/9999
+      - url: https://github.com/owner/my-app/pull/9999
         stack: 1
 `
 	writeFixtureFile(t, st.TrackingPath(), edited)

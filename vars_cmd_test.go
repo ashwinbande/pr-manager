@@ -216,7 +216,7 @@ func TestPRSetUnsetListVarsPrecedence(t *testing.T) {
 	}
 
 	// Bare number + --repo resolves (existing PRREF rule).
-	data = runVarsJSON(t, dir, "pr", "set-var", "7002", "--repo", "delightiq/diq-backend", "viabare", "yes")
+	data = runVarsJSON(t, dir, "pr", "set-var", "7002", "--repo", "owner/my-app", "viabare", "yes")
 	if data["url"] != cliBackend7002 || data["noop"] == true {
 		t.Errorf("bare-number set-var data = %v", data)
 	}

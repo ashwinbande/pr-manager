@@ -29,7 +29,7 @@ func TestUnknownConfigKeys(t *testing.T) {
 	doc := parseDoc(t, `config_version: 1
 poll_interval_second: 90
 repos:
-  - name: delightiq/diq-backend
+  - name: owner/my-app
     require_cj: true
 reminder:
   timeout_hours: 48
@@ -83,10 +83,10 @@ features:
       timeout_hours: 72
       repeat_hour: 24
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
         self_reviewd_at: 2026-12-11T10:00:00Z
-      - url: https://github.com/delightiq/diq-backend/pull/7003
+      - url: https://github.com/owner/my-app/pull/7003
         stack: 2
         reminder:
           timeouts_hours: 12
@@ -108,9 +108,9 @@ func TestNoUnknownKeysInCleanDocs(t *testing.T) {
 	configDoc := parseDoc(t, `config_version: 1
 poll_interval_seconds: 90
 repos:
-  - name: delightiq/diq-backend
+  - name: owner/my-app
     require_ci: true
-  - name: delightiq/diq-frontend
+  - name: owner/my-web
 reminder:
   timeout_hours: 48
   repeat_hours: 24
@@ -140,7 +140,7 @@ environment:
 generated_at: 2026-12-11T12:00:00Z
 poll_error: ""
 prs:
-  "https://github.com/delightiq/diq-backend/pull/7002":
+  "https://github.com/owner/my-app/pull/7002":
     snapshot:
       number: 7002
       anything: goes

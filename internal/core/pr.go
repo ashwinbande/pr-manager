@@ -144,7 +144,7 @@ func ResolvePRRef(tr store.Tracking, ref PRRef) (ResolvedPR, error) {
 		idx := strings.Index(raw, "#")
 		left, numStr := raw[:idx], raw[idx+1:]
 		if !ValidRepoName(left) {
-			return ResolvedPR{}, usageError("invalid_prref", fmt.Sprintf("invalid PR reference %q: want <owner>/<repo>#<number>", raw), "Example: delightiq/diq-backend#7002")
+			return ResolvedPR{}, usageError("invalid_prref", fmt.Sprintf("invalid PR reference %q: want <owner>/<repo>#<number>", raw), "Example: owner/my-app#7002")
 		}
 		n, err := strconv.Atoi(numStr)
 		if err != nil || n <= 0 {

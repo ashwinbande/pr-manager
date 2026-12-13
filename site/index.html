@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>pr-manager — Your stacked PRs, in order. Without 55 browser tabs.</title>
-<meta name="description" content="pr-manager is a local TUI, CLI and background daemon for one Mac that tracks your stacked pull requests by feature, repo and stack order — with self-reviewed, team-asked and snooze flags GitHub cannot know, plus hooks you control.">
+<title>pr-manager — Agent-first stacked-PR tracker with hooks that run your commands</title>
+<meta name="description" content="Agent-first, hooks-first personal PR tracker for one Mac. A background daemon watches your stacked PRs and runs your shell commands or OS notifications on 37 events. Every action is also a scriptable JSON CLI any coding agent can drive. Local only — no server, no tokens.">
 <link rel="canonical" href="https://ashwinbande.github.io/pr-manager/">
 <meta name="robots" content="index,follow">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b0f14">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f8fa">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://ashwinbande.github.io/pr-manager/">
-<meta property="og:title" content="pr-manager — Your stacked PRs, in order">
-<meta property="og:description" content="A local TUI + CLI + launchd daemon. Feature > Repo > PR tree, stack-aware statuses, reminder hooks on your terms. No server, no database, no stored tokens.">
+<meta property="og:title" content="pr-manager — Hooks that run your commands. Agents that drive it all.">
+<meta property="og:description" content="Agent-first stacked-PR tracker: daemon fires your commands / OS notifications on approvals, CI failures, stack unblocks and stale reviews. Full JSON CLI for coding agents. Local only.">
 <meta property="og:image" content="https://ashwinbande.github.io/pr-manager/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -25,8 +25,8 @@
 <header class="topbar">
   <a class="brand" href="#top" aria-label="pr-manager home"><span class="brand-mark" aria-hidden="true">⎇</span> pr-manager</a>
   <nav aria-label="Sections">
-    <a href="#install">Install</a><a href="#quickstart">Quick start</a><a href="#tui">TUI</a>
-    <a href="#cli">CLI</a><a href="#hooks">Hooks</a><a href="#daemon">Daemon</a><a href="#agents">Agents</a><a href="#faq">FAQ</a>
+    <a href="#hooks-live"><strong>Hooks ★</strong></a><a href="#agents-live"><strong>Agents ★</strong></a><a href="#install">Install</a><a href="#quickstart">Quick start</a><a href="#tui">TUI</a>
+    <a href="#cli">CLI</a><a href="#daemon">Daemon</a><a href="#faq">FAQ</a>
   </nav>
   <div class="top-actions">
     <button id="paletteBtn" type="button" class="btn ghost" aria-haspopup="dialog">⌘K Commands</button>
@@ -39,28 +39,29 @@
 <!-- HERO -->
 <section class="hero" id="top">
   <div class="hero-copy">
-    <p class="eyebrow">macOS · Local only · Go · BubbleTea TUI + CLI + launchd daemon</p>
-    <h1>Your stacked PRs, in order.<br><span class="accent">Without 55 browser tabs.</span></h1>
-    <p class="lede">File PRs by <strong>feature → repo → stack position</strong>, mark the steps GitHub cannot know —
-      <em>self-reviewed</em>, <em>team-asked</em>, <em>snoozed</em> — and let a small background daemon watch each PR
-      through your existing <code>gh</code> login. When something changes, it runs <strong>only the actions you configure</strong>:
-      an OS notification, a Slack/Orca ping, or your own script.</p>
+    <p class="eyebrow">Agent-first ★ · Hooks-first ★ · macOS · Local only · Go</p>
+    <h1>Hooks that run your commands.<br><span class="accent">Agents that drive it all.</span></h1>
+    <p class="lede">A small daemon watches your stacked PRs through your existing <code>gh</code> login — and when a review is
+      approved, CI fails, a stack unblocks, or a review waits too long, it <strong>executes your hook: a shell command
+      (Slack, Orca, a script…) or a built-in OS notification</strong>. Every TUI action is also a <strong>JSON CLI command
+      with stable exit codes</strong>, so any coding agent can file, mark, inspect and report on your stack — no MCP server needed.</p>
     <div class="cta-row">
-      <a class="btn primary" href="#install">Install in 2 minutes ↓</a>
-      <a class="btn" href="#quickstart">Try the 5-minute quick start</a>
-      <a class="btn ghost" href="https://github.com/ashwinbande/pr-manager">Source on GitHub ↗</a>
+      <a class="btn primary" href="#hooks-live">▶ Build a hook live</a>
+      <a class="btn" href="#agents-live">🤖 Agent-first tour</a>
+      <a class="btn ghost" href="#install">Install ↓</a>
+      <a class="btn ghost" href="https://github.com/ashwinbande/pr-manager">Source ↗</a>
     </div>
     <ul class="hero-points">
-      <li>✓ No server, no database, no stored tokens</li>
-      <li>✓ Every TUI action also exists as a scriptable CLI command</li>
-      <li>✓ Daemon idle ≈ 8 MB — measured, dated below</li>
+      <li>✓ <strong>37 events</strong> — 28 PR + 9 feature — each can run <code>command:</code> or <code>notify:</code> actions you own</li>
+      <li>✓ <strong>Agent-first:</strong> <code>commands --json</code> discovery, embedded skills, <code>agent setup</code>, honest <code>hint</code> errors</li>
+      <li>✓ No server, no database, no stored tokens · daemon idle ≈ 8 MB</li>
     </ul>
   </div>
 
-  <div class="terminal" role="img" aria-label="Mock terminal showing the pr-manager TUI tree: feature Entity resolution, repo delightiq/diq-backend, three stacked PRs with statuses ready to merge, awaiting review, and stack-blocked.">
+  <div class="terminal" role="img" aria-label="Mock terminal showing the pr-manager TUI tree: feature Entity resolution, repo owner/my-app, three stacked PRs with statuses ready to merge, awaiting review, and stack-blocked.">
     <div class="term-bar"><span></span><span></span><span></span><code>pr-manager — TUI</code></div>
     <pre class="term-body" aria-hidden="true"><span class="t-dim">🚀 Entity resolution</span>
-  delightiq/diq-backend
+  owner/my-app
   <span class="t-ok">✓ 1/3</span> <span class="t-num">#7002</span> Canon: normalise timezone   <span class="t-chip ok">ready to merge</span> <span class="t-dim">S·T</span>
   <span class="t-warn">● 2/3</span> <span class="t-num">#7004</span> Entity resolver service      <span class="t-chip warn">awaiting review</span> <span class="t-dim">S·T · 26h</span>
   <span class="t-dim">⊘ 3/3 #7007 Resolver API</span>                 <span class="t-chip dim">stack-blocked by #7002</span>
@@ -68,8 +69,118 @@
 <span class="t-dim">🧭 Canon timezone</span>
   <span class="t-ok">✓ 1/1</span> <span class="t-num">#6991</span> Fix tz parsing           <span class="t-chip ok">merged</span>
 
+<span class="t-dim">⚡ hook fired: review_approved → notify "#7002 approved" + command slack-ping
+🤖 agent: pr-manager pr list --json → 3 PRs · 1 ready_to_merge · exit 0</span>
 <span class="t-dim">j/k move · v detail · d diff · S self-reviewed · T team-asked · m merge · ? help · q quit</span></pre>
   </div>
+</section>
+
+<!-- HOOKS FLAGSHIP -->
+<section id="hooks-live" aria-labelledby="hooks-live-h">
+  <p class="eyebrow">★ The main event</p>
+  <h2 id="hooks-live-h">Hooks: your events, your commands, your notifications</h2>
+  <p>This is the feature people switch for. The daemon polls your tracked PRs via <code>gh</code>; on a state change it runs
+    <strong>actions from your config</strong> — nothing external ships enabled, nothing runs until you write it. Each hook item is exactly one kind:</p>
+  <div class="grid2">
+    <article class="card feature-card"><h3>⌨️ <code>command:</code> — run any shell command</h3>
+      <p>Slack/Orca ping, play a sound, open an app, append to your team channel, kick your own script. Runs via <code>sh -c</code> with your privileges, optional <code>timeout_seconds:</code>.</p>
+<pre><code>hooks:
+  ci_failed:
+    - command: "orca slack post '#team' --message \"CI red: $PR_MANAGER_PR_URL\""</code></pre></article>
+    <article class="card feature-card"><h3>🔔 <code>notify:</code> — built-in OS notification</h3>
+      <p>No script to write. macOS helper app (own icon) → <code>osascript</code> fallback; Linux via <code>notify-send</code>. <code>body</code> required; placeholders render as literal text, no shell escaping, no timeout setting.</p>
+<pre><code>hooks:
+  review_approved:
+    - notify: {body: "#{{pr_number}} approved — ready in {{feature_name}}"}</code></pre></article>
+  </div>
+
+  <h3>Try it: hook builder (select event + kind)</h3>
+  <p>Pick an event and an action kind. You get the exact YAML, the CLI equivalent, and the safe dry-run test — copy any block.</p>
+  <div class="builder card">
+    <div class="builder-controls">
+      <label>Event
+        <select id="hookEvent">
+          <option value="review_approved">review_approved — PR approved</option>
+          <option value="ci_failed">ci_failed — CI went red</option>
+          <option value="reminder_due">reminder_due — review waited too long</option>
+          <option value="stack_unblocked">stack_unblocked — lower PR cleared</option>
+          <option value="ready_to_merge">ready_to_merge — all preflight green</option>
+          <option value="pr_merged">pr_merged — PR merged</option>
+        </select></label>
+      <label>Action kind
+        <select id="hookKind">
+          <option value="notify">notify: — OS notification</option>
+          <option value="command">command: — shell command</option>
+        </select></label>
+    </div>
+    <p class="count" id="hookDesc" aria-live="polite"></p>
+    <h4>1 · In <code>config.yaml</code></h4>
+    <pre><code id="hookYaml"></code></pre>
+    <h4>2 · Or from the CLI (same action)</h4>
+    <pre><code id="hookCli"></code></pre>
+    <h4>3 · Test safely first — renders without running</h4>
+    <pre><code id="hookTest"></code></pre>
+    <p class="note">Placeholders: <code>{{pr_number}}</code>, <code>{{pr_url}}</code>, <code>{{feature_name}}</code>, <code>{{vars.&lt;key&gt;}}</code> render shell-escaped and must stand bare in commands; <code>"$PR_MANAGER_TITLE"</code>-style env vars go inside your own quotes. A hook referencing an unset var is <strong>skipped and logged</strong>, never run half-filled. Every execution lands in <code>actions.log</code> — your audit trail: <code>pr-manager hooks log --tail 20 --json</code>.</p>
+  </div>
+
+  <div class="grid3">
+    <article class="card"><h3>⏰ Reminders that respect your flow</h3><p><code>reminder_due</code> fires after your timeout (default 48h waiting on reviewers, repeat 24h), then stops when state changes. Snooze pauses the reminder, not the clock. Set per PR &gt; feature &gt; config.</p></article>
+    <article class="card"><h3>🗓️ Schedules: cron digests</h3><p>Named cron per feature/PR with timezone + expiry — a 9am weekday “waiting on review” digest to Slack or your desktop. At most one slot per schedule per poll; old slots are <code>superseded</code>/<code>expired</code>, never a storm.</p></article>
+    <article class="card"><h3>🧩 Scoped vars &amp; hooks</h3><p>Attach hooks/vars at global, feature, or single-PR scope (nearer wins). One PR can ping a different channel than the rest — no global config edits, no restarts.</p>
+<pre><code>pr-manager pr add-hook owner/my-app#7002 ci_failed --notify-body "CI red: {{pr_url}}"
+pr-manager pr set-var owner/my-app#7002 slack_channel '#team-xyz'</code></pre></article>
+  </div>
+  <p><a class="btn" href="#hooks">Full event catalog (37) + safety rules ↓</a></p>
+</section>
+
+<!-- AGENTS FLAGSHIP -->
+<section id="agents-live" aria-labelledby="agents-live-h">
+  <p class="eyebrow">★ Built for agents, not bolted on</p>
+  <h2 id="agents-live-h">Agent-first: any coding agent can run your whole stack</h2>
+  <p>If your agent can run a shell command, it can run pr-manager. No MCP server, no auth dance, no dashboard to scrape —
+    a <strong>discoverable JSON CLI</strong> that tells the agent exactly what to do next, including when it must stop and ask you.</p>
+  <ol class="flow agent-flow" aria-label="The agent loop, step by step">
+    <li><strong>Discover</strong><span><code>pr-manager commands --json</code> — every command, flag, effect (<code>read</code> / <code>github-write</code>…) and exit code, from the same table as shell completion.</span></li>
+    <li><strong>Learn the rules</strong><span><code>pr-manager skills read pr-manager</code> — PRREF forms, freshness (exit 5), and the safety rules, embedded in the binary. No repo checkout needed.</span></li>
+    <li><strong>Set up once</strong><span><code>pr-manager agent setup</code> drops a maintained snippet into <code>AGENTS.md</code>/<code>CLAUDE.md</code> so every future agent session starts informed.</span></li>
+    <li><strong>Act, safely</strong><span><code>pr list --json --require-fresh</code> → mark/approve/comment only on your explicit ask → errors carry a <code>hint</code> naming the next command. The agent follows the hint instead of guessing.</span></li>
+  </ol>
+  <div class="tabs" data-tabs>
+    <div class="tablist" role="tablist" aria-label="Agent walkthrough">
+      <button role="tab" id="atab-setup" aria-controls="apanel-setup" aria-selected="true">1 Setup</button>
+      <button role="tab" id="atab-discover" aria-controls="apanel-discover" aria-selected="false" tabindex="-1">2 Discover</button>
+      <button role="tab" id="atab-work" aria-controls="apanel-work" aria-selected="false" tabindex="-1">3 Do the work loop</button>
+      <button role="tab" id="atab-guard" aria-controls="apanel-guard" aria-selected="false" tabindex="-1">4 Guardrails</button>
+    </div>
+    <div role="tabpanel" id="apanel-setup" aria-labelledby="atab-setup">
+<pre><code>pr-manager agent setup                    # snippet → ./AGENTS.md (idempotent)
+pr-manager agent setup --file CLAUDE.md --dry-run   # preview first, writes nothing
+pr-manager skills add stacked-pr-review   # copy the workflow guide where your agent reads it</code></pre></div>
+    <div role="tabpanel" id="apanel-discover" aria-labelledby="atab-discover" hidden>
+<pre><code>pr-manager commands --json | jq '.data.exit_codes'
+# 0 ok · 1 already-exists · 2 usage/config · 3 gh failure · 4 safeguard-blocked · 5 stale (--require-fresh)
+pr-manager skills list --json             # pr-manager · stacked-pr-review
+pr-manager doctor --json                  # gh auth + config + daemon plist in one check</code></pre></div>
+    <div role="tabpanel" id="apanel-work" aria-labelledby="atab-work" hidden>
+<pre><code># The loop an agent runs unattended (reads + local marks only):
+pr-manager pr list --json --require-fresh        # exit 5 = stale → check daemon status, don't guess
+pr-manager feature create "Entity resolution" --json
+pr-manager pr add https://github.com/owner/my-app/pull/7002 --feature "Entity resolution" --json
+pr-manager pr mark self-reviewed owner/my-app#7002 --json
+pr-manager pr show owner/my-app#7002 --json --require-fresh   # full derivation: stack_blocked? threads? CI?</code></pre></div>
+    <div role="tabpanel" id="apanel-guard" aria-labelledby="atab-guard" hidden>
+<pre><code># Owner-confirmation required — agents must ASK first, every time:
+#   pr approve · pr comment · pr merge · pr re-request · hooks test --execute
+#   pr|feature add-hook / add-schedule / set-var   (plant daemon-run actions)
+# --yes / --override-stack only on explicit owner confirmation for that PR.
+# Merge preflight hard blocks (CI / conflict / unresolved threads) have NO override flag.</code></pre></div>
+  </div>
+  <div class="grid3">
+    <article class="card"><h3>Same core as the TUI</h3><p>Every TUI keypress and CLI verb call the same core functions — parity by construction. If a human can do it in the TUI, an agent can do it in JSON.</p></article>
+    <article class="card"><h3>Honest errors</h3><p>Machine envelope on stdout/stderr (<code>{"ok":false,"error":{"code":"…","hint":"…"}} }</code>), stable codes 0–5, and a <code>hint</code> that names the next command. Stale state exits 5 instead of being presented as truth.</p></article>
+    <article class="card"><h3>Yours stays yours</h3><p>Local YAML only. Agents read/write your files on your Mac through your <code>gh</code> login — nothing to host, sync, or grant scopes to. Deliberately no MCP: CLI+JSON is the interface.</p></article>
+  </div>
+  <p><a class="btn" href="#agents">Full agent setup ↓</a> <a class="btn ghost" href="#cli">CLI scenarios ↓</a></p>
 </section>
 
 <!-- PROBLEM / SOLUTION -->
@@ -156,7 +267,7 @@ autoload -Uz compinit &amp;&amp; compinit</code></pre>
 pr-manager doctor             # gh present/authed + config validity + plist checks</code></pre></li>
     <li><h3>2 · Create a feature &amp; file your first PR</h3>
 <pre><code>pr-manager feature create "Entity resolution"
-pr-manager pr add https://github.com/delightiq/diq-backend/pull/7002 --feature "Entity resolution"
+pr-manager pr add https://github.com/owner/my-app/pull/7002 --feature "Entity resolution"
 pr-manager pr list            # text tree — same information as the TUI
 pr-manager pr list --json     # {"schema_version":1,"ok":true,"data":{...}}</code></pre>
       <p class="note">Or hand-write <code>tracking.yaml</code> — a PR lives under exactly one feature, stack positions contiguous from 1:</p>
@@ -165,12 +276,12 @@ features:
   - name: Entity resolution
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1        # position within this feature+repo</code></pre></li>
     <li><h3>3 · Mark the steps GitHub cannot know</h3>
-<pre><code>pr-manager pr mark self-reviewed delightiq/diq-backend#7002
-pr-manager pr mark team-asked delightiq/diq-backend#7002
-pr-manager pr snooze delightiq/diq-backend#7002 --for 24h</code></pre></li>
+<pre><code>pr-manager pr mark self-reviewed owner/my-app#7002
+pr-manager pr mark team-asked owner/my-app#7002
+pr-manager pr snooze owner/my-app#7002 --for 24h</code></pre></li>
     <li><h3>4 · Start the background daemon</h3>
 <pre><code>pr-manager daemon install     # launchd agent; captures your PATH so gh resolves
 pr-manager daemon status      # loaded?, PID, last poll, next poll
@@ -200,7 +311,7 @@ pr-manager doctor             # re-check everything in one go</code></pre></li>
 config_version: 1
 poll_interval_seconds: 90                 # clamped to [15, 3600]
 repos:
-  - name: delightiq/diq-backend           # github.com &lt;owner&gt;/&lt;repo&gt; ONLY (no Enterprise hosts)
+  - name: owner/my-app           # github.com &lt;owner&gt;/&lt;repo&gt; ONLY (no Enterprise hosts)
     require_ci: true                      # false = zero-check PRs are never ci_pending
 reminder: { timeout_hours: 48, repeat_hours: 24 }
 merge:    { method: merge, delete_branch: false }   # merge | squash | rebase
@@ -271,20 +382,20 @@ hook_defaults: { timeout_seconds: 30 }    # per-command-action; never applies to
     </div>
     <div role="tabpanel" id="spanel-track" aria-labelledby="stab-track">
 <pre><code>pr-manager feature create "Entity resolution" --json
-pr-manager pr add https://github.com/delightiq/diq-backend/pull/7002 --feature "Entity resolution" --json
+pr-manager pr add https://github.com/owner/my-app/pull/7002 --feature "Entity resolution" --json
 # PRREF forms: full URL · &lt;owner/repo&gt;#&lt;n&gt; · &lt;n&gt; --repo &lt;owner/repo&gt;
-pr-manager pr stack delightiq/diq-backend#7002 1 --json     # 1-based; 0 = independent/unstacked
-pr-manager pr mark self-reviewed delightiq/diq-backend#7002 --json
-pr-manager pr mark team-asked delightiq/diq-backend#7002 --json
+pr-manager pr stack owner/my-app#7002 1 --json     # 1-based; 0 = independent/unstacked
+pr-manager pr mark self-reviewed owner/my-app#7002 --json
+pr-manager pr mark team-asked owner/my-app#7002 --json
 pr-manager pr list --json --require-fresh
-pr-manager pr show delightiq/diq-backend#7002 --json --require-fresh
-pr-manager pr open delightiq/diq-backend#7002
-pr-manager pr diff delightiq/diq-backend#7002 --json
+pr-manager pr show owner/my-app#7002 --json --require-fresh
+pr-manager pr open owner/my-app#7002
+pr-manager pr diff owner/my-app#7002 --json
 # GitHub writes — only on the owner's explicit ask for that PR:
-pr-manager pr approve delightiq/diq-backend#7002 --body "LGTM"
-pr-manager pr comment delightiq/diq-backend#7002 --body "One nit: …"
-pr-manager pr re-request delightiq/diq-backend#7002
-pr-manager pr merge delightiq/diq-backend#7002 --method merge --yes --json   # live preflight first</code></pre></div>
+pr-manager pr approve owner/my-app#7002 --body "LGTM"
+pr-manager pr comment owner/my-app#7002 --body "One nit: …"
+pr-manager pr re-request owner/my-app#7002
+pr-manager pr merge owner/my-app#7002 --method merge --yes --json   # live preflight first</code></pre></div>
     <div role="tabpanel" id="spanel-daemon" aria-labelledby="stab-daemon" hidden>
 <pre><code>pr-manager daemon install      # launchd agent; captures PATH so gh resolves
 pr-manager daemon status --json
@@ -295,10 +406,10 @@ pr-manager daemon uninstall</code></pre>
     <div role="tabpanel" id="spanel-hooks" aria-labelledby="stab-hooks" hidden>
 <pre><code>pr-manager hooks list --json
 # 1. Render WITHOUT running (dry-run) — always first:
-pr-manager hooks test review_approved --pr delightiq/diq-backend#7002
+pr-manager hooks test review_approved --pr owner/my-app#7002
 # 2. Only with owner's explicit ask: run it (logs via=hooks-test)
-pr-manager hooks test review_approved --pr delightiq/diq-backend#7002 --execute
-pr-manager hooks test schedule morning_digest --pr delightiq/diq-backend#7002
+pr-manager hooks test review_approved --pr owner/my-app#7002 --execute
+pr-manager hooks test schedule morning_digest --pr owner/my-app#7002
 pr-manager hooks log --tail 20 --json</code></pre></div>
     <div role="tabpanel" id="spanel-agents" aria-labelledby="stab-agents" hidden>
 <pre><code>pr-manager agent setup                                  # snippet into ./AGENTS.md
@@ -355,9 +466,9 @@ hooks:
   <p>Use <code>"$PR_MANAGER_TITLE"</code>-style env vars inside your own quotes; <code>{{placeholders}}</code> must stand bare (unquoted) and are shell-escaped for you. A hook referencing a var set nowhere is <strong>skipped, never executed</strong> (<code>outcome: skipped_unset_var</code> in the log). Manage hooks/vars/schedules from the CLI (<code>pr|feature add-hook|remove-hook|list-hooks</code>, <code>set-var|…|list-vars</code>, <code>--var</code> on add/create) or by hand-editing YAML. Scope order: global → feature → PR; nearer vars win (PR &gt; feature &gt; config). Events are at-most-once: a failed hook is logged, not silently retried.</p>
 
   <h3>Schedules — named cron per feature/PR</h3>
-<pre><code>pr-manager pr add-schedule delightiq/diq-backend#7002 morning_digest \
+<pre><code>pr-manager pr add-schedule owner/my-app#7002 morning_digest \
   --cron "0 9 * * 1-5" --tz Asia/Kolkata --notify-body "Waiting: {{pr_url}}"
-pr-manager pr list-schedules delightiq/diq-backend#7002 --json   # next-due + last fired slot</code></pre>
+pr-manager pr list-schedules owner/my-app#7002 --json   # next-due + last fired slot</code></pre>
 <pre><code># tracking.yaml — schedule shape (actions: list, each item command XOR notify)
 schedules:
   daily_nudge:

@@ -185,7 +185,7 @@ func TestConfigValidateCleanStock(t *testing.T) {
 
 func TestConfigValidateUnknownKeyDefaultVsStrict(t *testing.T) {
 	dir := t.TempDir()
-	writeConfigFile(t, dir, "config_version: 1\npoll_interval_second: 90\nrepos:\n  - name: delightiq/diq-backend\n")
+	writeConfigFile(t, dir, "config_version: 1\npoll_interval_second: 90\nrepos:\n  - name: owner/my-app\n")
 
 	// Default: warning listed, exit 0.
 	code, stdout, stderr := runCapture("--config-dir", dir, "config", "validate")
@@ -236,7 +236,7 @@ func TestConfigValidateUnknownKeyDefaultVsStrict(t *testing.T) {
 
 func TestConfigValidateQuotedPlaceholderViaCLI(t *testing.T) {
 	dir := t.TempDir()
-	writeConfigFile(t, dir, "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\nhooks:\n  ci_failed:\n    - command: 'echo \"Hello {{title}}\"'\n")
+	writeConfigFile(t, dir, "config_version: 1\nrepos:\n  - name: owner/my-app\nhooks:\n  ci_failed:\n    - command: 'echo \"Hello {{title}}\"'\n")
 	code, stdout, stderr := runCapture("--config-dir", dir, "config", "validate")
 	if code != 2 {
 		t.Fatalf("quoted placeholder validate exit=%d stdout=%q stderr=%q, want 2", code, stdout, stderr)
@@ -249,7 +249,7 @@ func TestConfigValidateQuotedPlaceholderViaCLI(t *testing.T) {
 	}
 
 	// Bare placeholder + quoted env var is accepted.
-	writeConfigFile(t, dir, "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\nhooks:\n  ci_failed:\n    - command: 'echo {{title}} \"$PR_MANAGER_TITLE\"'\n")
+	writeConfigFile(t, dir, "config_version: 1\nrepos:\n  - name: owner/my-app\nhooks:\n  ci_failed:\n    - command: 'echo {{title}} \"$PR_MANAGER_TITLE\"'\n")
 	code, stdout, stderr = runCapture("--config-dir", dir, "config", "validate")
 	if code != 0 {
 		t.Fatalf("bare/env validate exit=%d stdout=%q stderr=%q, want 0", code, stdout, stderr)
@@ -268,9 +268,9 @@ func writeTrackingFile(t *testing.T, dir, content string) {
 // findings are unchanged.
 func TestConfigValidateTrackingWarnFirst(t *testing.T) {
 	dir := t.TempDir()
-	writeConfigFile(t, dir, "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\n")
+	writeConfigFile(t, dir, "config_version: 1\nrepos:\n  - name: owner/my-app\n")
 	writeTrackingFile(t, dir, "tracking_version: 1\nfeatures:\n  - name: Feature\n    prs:\n"+
-		"      - url: https://github.com/delightiq/diq-backend/pull/7002\n        stack: 1\n"+
+		"      - url: https://github.com/owner/my-app/pull/7002\n        stack: 1\n"+
 		"        hooks:\n          bogus_event:\n            - command: 'echo hi'\n")
 
 	code, stdout, stderr := runCapture("--config-dir", dir, "config", "validate")
@@ -303,7 +303,7 @@ func TestConfigValidateTrackingWarnFirst(t *testing.T) {
 
 	// Clean tracking validates clean under --strict.
 	writeTrackingFile(t, dir, "tracking_version: 1\nfeatures:\n  - name: Feature\n    prs:\n"+
-		"      - url: https://github.com/delightiq/diq-backend/pull/7002\n        stack: 1\n")
+		"      - url: https://github.com/owner/my-app/pull/7002\n        stack: 1\n")
 	code, stdout, stderr = runCapture("--config-dir", dir, "config", "validate", "--strict")
 	if code != 0 || !strings.Contains(stdout, "config OK:") {
 		t.Fatalf("clean strict exit=%d stdout=%q stderr=%q, want 0", code, stdout, stderr)

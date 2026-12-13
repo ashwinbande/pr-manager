@@ -230,7 +230,7 @@ func TestMergeIndependentSiblingDoesNotBlock(t *testing.T) {
 	}
 }
 
-const backend7005 = "https://github.com/delightiq/diq-backend/pull/7005"
+const backend7005 = "https://github.com/owner/my-app/pull/7005"
 
 // branchPR builds a fetched PR carrying only branch identity.
 func branchPR(number int, base, head string) github.PR {

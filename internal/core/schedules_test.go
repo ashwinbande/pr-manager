@@ -11,11 +11,11 @@ func TestPRURLMatchesCanonical(t *testing.T) {
 		stored, url string
 		want        bool
 	}{
-		{"https://github.com/delightiq/diq-backend/pull/7002", "https://github.com/delightiq/diq-backend/pull/7002", true},
-		{"https://github.com/delightiq/diq-backend/pull/07002", "https://github.com/delightiq/diq-backend/pull/7002", true},
-		{"HTTPS://github.com/delightiq/diq-backend/pull/7002", "https://github.com/delightiq/diq-backend/pull/7002", true},
-		{"https://github.com/delightiq/diq-backend/pull/7002", "https://github.com/delightiq/diq-backend/pull/7003", false},
-		{"https://github.com/delightiq/diq-backend/pull/7002", "https://github.com/delightiq/other/pull/7002", false},
+		{"https://github.com/owner/my-app/pull/7002", "https://github.com/owner/my-app/pull/7002", true},
+		{"https://github.com/owner/my-app/pull/07002", "https://github.com/owner/my-app/pull/7002", true},
+		{"HTTPS://github.com/owner/my-app/pull/7002", "https://github.com/owner/my-app/pull/7002", true},
+		{"https://github.com/owner/my-app/pull/7002", "https://github.com/owner/my-app/pull/7003", false},
+		{"https://github.com/owner/my-app/pull/7002", "https://github.com/owner/other-repo/pull/7002", false},
 		{"not-a-url", "not-a-url", true}, // exact fallback
 		{"not-a-url", "also-not-a-url", false},
 	}

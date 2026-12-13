@@ -33,7 +33,7 @@ func readDefaultsConfigText(t *testing.T, dir string) string {
 const cliDefaultsConfig = `config_version: 1
 # owner comment must survive writers
 repos:
-  - name: delightiq/diq-backend
+  - name: owner/my-app
 defaults:
   hooks:
     pr_merged:

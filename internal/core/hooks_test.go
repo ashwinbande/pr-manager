@@ -17,7 +17,7 @@ func TestHookContextForTestFromSnapshot(t *testing.T) {
 	svc, s, _ := newTestService(t, time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
 	writeReadFixture(t, s, "2026-12-11T11:59:00Z", "")
 
-	built, err := svc.HookContextForTest(PRRef{Raw: "delightiq/diq-backend#7002"}, "review_changes_requested")
+	built, err := svc.HookContextForTest(PRRef{Raw: "owner/my-app#7002"}, "review_changes_requested")
 	if err != nil {
 		t.Fatalf("HookContextForTest: %v", err)
 	}
@@ -28,7 +28,7 @@ func TestHookContextForTestFromSnapshot(t *testing.T) {
 	if len(built.EmptyFields) != 0 {
 		t.Errorf("EmptyFields = %v, want none", built.EmptyFields)
 	}
-	if ctx.Event != "review_changes_requested" || ctx.Number != 7002 || ctx.Repo != "delightiq/diq-backend" || ctx.Feature != "Entity resolution" {
+	if ctx.Event != "review_changes_requested" || ctx.Number != 7002 || ctx.Repo != "owner/my-app" || ctx.Feature != "Entity resolution" {
 		t.Errorf("ctx identity = %+v", ctx)
 	}
 	if ctx.Title != "email/meeting APIs v2" {
@@ -70,7 +70,7 @@ func TestHookContextForTestDegradedWhenNeverPolled(t *testing.T) {
 	svc, s, _ := newTestService(t, time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC))
 	writeReadFixture(t, s, "2026-12-11T11:59:00Z", "")
 
-	built, err := svc.HookContextForTest(PRRef{Raw: "delightiq/diq-backend#7200"}, "ci_failed")
+	built, err := svc.HookContextForTest(PRRef{Raw: "owner/my-app#7200"}, "ci_failed")
 	if err != nil {
 		t.Fatalf("HookContextForTest: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestHookContextForTestDegradedWhenNeverPolled(t *testing.T) {
 	}
 	ctx := built.Context
 	// Tracking-derived identity is present even when degraded.
-	if ctx.Number != 7200 || ctx.Repo != "delightiq/diq-backend" || ctx.Feature != "Never polled" || ctx.PRURL == "" {
+	if ctx.Number != 7200 || ctx.Repo != "owner/my-app" || ctx.Feature != "Never polled" || ctx.PRURL == "" {
 		t.Errorf("degraded identity = %+v", ctx)
 	}
 	if ctx.Title != "" || ctx.Reviewer != "" || len(ctx.Reviewers) != 0 || ctx.UnresolvedCount != 0 {
@@ -122,10 +122,10 @@ func TestHookContextForTestStatusChangedFromTo(t *testing.T) {
 			t.Fatalf("SaveState: %v", err)
 		}
 	}
-	const url7002 = "https://github.com/delightiq/diq-backend/pull/7002"
+	const url7002 = "https://github.com/owner/my-app/pull/7002"
 	setObserved(url7002, "awaiting_review")
 
-	built, err := svc.HookContextForTest(PRRef{Raw: "delightiq/diq-backend#7002"}, "status_changed")
+	built, err := svc.HookContextForTest(PRRef{Raw: "owner/my-app#7002"}, "status_changed")
 	if err != nil {
 		t.Fatalf("HookContextForTest status_changed: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestHookContextForTestStatusChangedFromTo(t *testing.T) {
 	}
 
 	// Non-status events keep from/to empty.
-	built, err = svc.HookContextForTest(PRRef{Raw: "delightiq/diq-backend#7002"}, "ci_failed")
+	built, err = svc.HookContextForTest(PRRef{Raw: "owner/my-app#7002"}, "ci_failed")
 	if err != nil {
 		t.Fatalf("HookContextForTest ci_failed: %v", err)
 	}
@@ -145,7 +145,7 @@ func TestHookContextForTestStatusChangedFromTo(t *testing.T) {
 
 	// Absent stored value: from stays empty, to is current status.
 	setObserved(url7002, "")
-	built, err = svc.HookContextForTest(PRRef{Raw: "delightiq/diq-backend#7002"}, "status_changed")
+	built, err = svc.HookContextForTest(PRRef{Raw: "owner/my-app#7002"}, "status_changed")
 	if err != nil {
 		t.Fatalf("HookContextForTest status_changed absent: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestHookContextForTestStatusChangedFromTo(t *testing.T) {
 	}
 
 	// Degraded (never polled): from empty (listed), to = unknown (not listed).
-	built, err = svc.HookContextForTest(PRRef{Raw: "delightiq/diq-backend#7200"}, "status_changed")
+	built, err = svc.HookContextForTest(PRRef{Raw: "owner/my-app#7200"}, "status_changed")
 	if err != nil {
 		t.Fatalf("HookContextForTest degraded status_changed: %v", err)
 	}
@@ -173,7 +173,7 @@ func TestHookContextForTestStatusChangedFromTo(t *testing.T) {
 func TestHookContextForTestUnknownPR(t *testing.T) {
 	svc, s, _ := newTestService(t, baseTime)
 	writeReadFixture(t, s, "2026-12-11T11:59:00Z", "")
-	if _, err := svc.HookContextForTest(PRRef{Raw: "delightiq/diq-backend#9999"}, "ci_failed"); err == nil {
+	if _, err := svc.HookContextForTest(PRRef{Raw: "owner/my-app#9999"}, "ci_failed"); err == nil {
 		t.Errorf("HookContextForTest for untracked PR succeeded, want error")
 	}
 }

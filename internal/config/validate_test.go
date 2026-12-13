@@ -43,7 +43,7 @@ func TestValidateUnknownKeysStrictVsDefault(t *testing.T) {
 	content := `config_version: 1
 poll_interval_second: 90
 repos:
-  - name: delightiq/diq-backend
+  - name: owner/my-app
 `
 	s, f, _ := writeAndLoad(t, content)
 
@@ -82,7 +82,7 @@ repos:
 func configWithHookCommand(yamlCommandScalar string) string {
 	return "config_version: 1\n" +
 		"repos:\n" +
-		"  - name: delightiq/diq-backend\n" +
+		"  - name: owner/my-app\n" +
 		"hooks:\n" +
 		"  ci_failed:\n" +
 		"    - command: " + yamlCommandScalar + "\n"
@@ -123,13 +123,13 @@ func TestValidateReposGithubOnlyAndRequireCI(t *testing.T) {
 		repo    string
 		wantErr string // substring; "" means valid
 	}{
-		{"plain owner/repo", "delightiq/diq-backend", ""},
-		{"gitlab URL", "https://gitlab.com/delightiq/diq-backend", "not supported"},
-		{"github URL", "https://github.com/delightiq/diq-backend", "without scheme or host"},
-		{"github.com host prefix", "github.com/delightiq/diq-backend", "without the github.com host"},
-		{"three segments", "delightiq/diq-backend/extra", "must be <owner>/<repo>"},
-		{"no slash", "diq-backend", "must be <owner>/<repo>"},
-		{"empty segment", "/diq-backend", "letters, digits"},
+		{"plain owner/repo", "owner/my-app", ""},
+		{"gitlab URL", "https://gitlab.com/owner/my-app", "not supported"},
+		{"github URL", "https://github.com/owner/my-app", "without scheme or host"},
+		{"github.com host prefix", "github.com/owner/my-app", "without the github.com host"},
+		{"three segments", "owner/my-app/extra", "must be <owner>/<repo>"},
+		{"no slash", "my-app", "must be <owner>/<repo>"},
+		{"empty segment", "/my-app", "letters, digits"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -149,7 +149,7 @@ func TestValidateReposGithubOnlyAndRequireCI(t *testing.T) {
 	}
 
 	for _, bad := range []string{`"yes"`, "1", "maybe"} {
-		content := "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\n    require_ci: " + bad + "\n"
+		content := "config_version: 1\nrepos:\n  - name: owner/my-app\n    require_ci: " + bad + "\n"
 		_, f, _ := writeAndLoad(t, content)
 		r := Validate(f, false)
 		if !r.HasErrors() || !strings.Contains(errorText(r), "repos[0].require_ci") {

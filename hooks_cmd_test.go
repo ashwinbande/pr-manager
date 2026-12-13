@@ -21,24 +21,24 @@ features:
   - name: Entity resolution
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
-      - url: https://github.com/delightiq/diq-backend/pull/7003
+      - url: https://github.com/owner/my-app/pull/7003
         stack: 2
   - name: Never polled
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7200
+      - url: https://github.com/owner/my-app/pull/7200
         stack: 1
 `)
 	writeTextFile(t, filepath.Join(dir, "state.yaml"), `state_version: 1
 generated_at: 2026-12-11T11:59:00Z
 prs:
-  "https://github.com/delightiq/diq-backend/pull/7002":
+  "https://github.com/owner/my-app/pull/7002":
     snapshot:
       number: 7002
       title: "email/meeting APIs v2"
-      url: "https://github.com/delightiq/diq-backend/pull/7002"
+      url: "https://github.com/owner/my-app/pull/7002"
       state: OPEN
       isDraft: false
       mergeable: MERGEABLE
@@ -77,7 +77,7 @@ func writeTextFile(t *testing.T, path, content string) {
 
 const hooksTestConfig = `config_version: 1
 repos:
-  - name: delightiq/diq-backend
+  - name: owner/my-app
 hook_defaults:
   timeout_seconds: 7
 hooks:
@@ -135,8 +135,8 @@ func TestHooksTestDryRunExecutesNothingThenExecuteRuns(t *testing.T) {
 	writeHooksFixture(t, dir, hooksTestConfig)
 
 	// Dry-run: renders, runs nothing, no log, exit 0.
-	stdout, _ := mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002")
-	if !strings.Contains(stdout, "printf %s 'https://github.com/delightiq/diq-backend/pull/7002' > ran.txt") {
+	stdout, _ := mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002")
+	if !strings.Contains(stdout, "printf %s 'https://github.com/owner/my-app/pull/7002' > ran.txt") {
 		t.Errorf("dry-run missing rendered command:\n%s", stdout)
 	}
 	if !strings.Contains(stdout, "dry-run") {
@@ -150,12 +150,12 @@ func TestHooksTestDryRunExecutesNothingThenExecuteRuns(t *testing.T) {
 	}
 
 	// --execute: runs exactly like the daemon would, logs via=hooks-test.
-	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002", "--execute")
+	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002", "--execute")
 	ran, err := os.ReadFile(filepath.Join(dir, "ran.txt"))
 	if err != nil {
 		t.Fatalf("read ran.txt after --execute: %v\nstdout:\n%s", err, stdout)
 	}
-	if string(ran) != "https://github.com/delightiq/diq-backend/pull/7002" {
+	if string(ran) != "https://github.com/owner/my-app/pull/7002" {
 		t.Errorf("ran.txt = %q, want the PR URL rendered as one token", ran)
 	}
 	logData, err := os.ReadFile(filepath.Join(dir, "actions.log"))
@@ -183,7 +183,7 @@ hooks:
     - command: "printf %s {{title}} > ran.txt"
 `)
 
-	_, stdout, _ := runPinned(argsFor(dir, "--json", "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7200")...)
+	_, stdout, _ := runPinned(argsFor(dir, "--json", "hooks", "test", "ci_failed", "--pr", "owner/my-app#7200")...)
 	env := decodeJSONEnvelope(t, stdout)
 	data := dataMap(t, env)
 	if data["degraded"] != true {
@@ -211,7 +211,7 @@ func TestHooksTestUnknownEventAndBadPRRef(t *testing.T) {
 	dir := t.TempDir()
 	writeHooksFixture(t, dir, hooksTestConfig)
 
-	code, _, stderr := runCapture(argsFor(dir, "hooks", "test", "bogus_event", "--pr", "delightiq/diq-backend#7002")...)
+	code, _, stderr := runCapture(argsFor(dir, "hooks", "test", "bogus_event", "--pr", "owner/my-app#7002")...)
 	if code != 2 || !strings.Contains(stderr, "unknown hook event") {
 		t.Errorf("unknown event: exit=%d stderr=%q, want 2 naming known events", code, stderr)
 	}
@@ -219,7 +219,7 @@ func TestHooksTestUnknownEventAndBadPRRef(t *testing.T) {
 	if code != 2 || !strings.Contains(stderr, "--pr") {
 		t.Errorf("missing --pr: exit=%d stderr=%q, want 2", code, stderr)
 	}
-	code, _, _ = runCapture(argsFor(dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#9999")...)
+	code, _, _ = runCapture(argsFor(dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#9999")...)
 	if code != 2 {
 		t.Errorf("untracked PR: exit=%d, want 2", code)
 	}
@@ -232,7 +232,7 @@ hooks:
   ci_failed:
     - command: "printf %s '{{title}}' > ran.txt"
 `)
-	code, _, stderr := runCapture(argsFor(dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002", "--execute")...)
+	code, _, stderr := runCapture(argsFor(dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002", "--execute")...)
 	if code != 2 {
 		t.Fatalf("quoted placeholder --execute: exit=%d stderr=%q, want 2", code, stderr)
 	}
@@ -256,7 +256,7 @@ hooks:
 `)
 
 	// Dry-run: set var renders, unset var is reported, nothing runs.
-	stdout, _ := mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002")
+	stdout, _ := mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002")
 	if !strings.Contains(stdout, "printf %s 'hello' > greet.txt") {
 		t.Errorf("dry-run missing vars-rendered command:\n%s", stdout)
 	}
@@ -271,7 +271,7 @@ hooks:
 	}
 
 	// --execute: set var runs, unset var skips+logs via=hooks-test.
-	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "delightiq/diq-backend#7002", "--execute")
+	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "ci_failed", "--pr", "owner/my-app#7002", "--execute")
 	if !strings.Contains(stdout, "unset_var=missing") {
 		t.Errorf("execute output missing skip status:\n%s", stdout)
 	}
@@ -314,7 +314,7 @@ func TestHooksLogTailFilterAndMissing(t *testing.T) {
 	writeTextFile(t, filepath.Join(dir, "actions.log"), strings.Join(lines, "\n")+"\n")
 
 	// --json filtered tail: last 2 entries for 7002, chronological.
-	_, stdout, _ := runPinned(argsFor(dir, "--json", "hooks", "log", "--pr", "delightiq/diq-backend#7002", "--tail", "2")...)
+	_, stdout, _ := runPinned(argsFor(dir, "--json", "hooks", "log", "--pr", "owner/my-app#7002", "--tail", "2")...)
 	env := decodeJSONEnvelope(t, stdout)
 	data := dataMap(t, env)
 	entries := data["entries"].([]any)

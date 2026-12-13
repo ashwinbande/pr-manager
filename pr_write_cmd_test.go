@@ -75,16 +75,16 @@ func assertNoMergeArgv(t *testing.T, argvs []string) {
 	}
 }
 
-const writeCLIConfig = "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\n"
+const writeCLIConfig = "config_version: 1\nrepos:\n  - name: owner/my-app\n"
 
 const writeCLITracking = `tracking_version: 1
 features:
   - name: F
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
-      - url: https://github.com/delightiq/diq-backend/pull/7003
+      - url: https://github.com/owner/my-app/pull/7003
         stack: 2
 `
 
@@ -110,11 +110,11 @@ func writeWriteFixture(t *testing.T, dir, configYAML, stateYAML string) {
 const writeCLIState7002Diff = `state_version: 1
 generated_at: 2026-12-11T11:59:00Z
 prs:
-  "https://github.com/delightiq/diq-backend/pull/7002":
+  "https://github.com/owner/my-app/pull/7002":
     snapshot:
       number: 7002
       title: "cli diff pr"
-      url: "https://github.com/delightiq/diq-backend/pull/7002"
+      url: "https://github.com/owner/my-app/pull/7002"
       state: OPEN
       isDraft: false
       mergeable: MERGEABLE
@@ -132,11 +132,11 @@ prs:
 const writeCLIState7002Team = `state_version: 1
 generated_at: 2026-12-11T11:59:00Z
 prs:
-  "https://github.com/delightiq/diq-backend/pull/7002":
+  "https://github.com/owner/my-app/pull/7002":
     snapshot:
       number: 7002
       title: "cli team pr"
-      url: "https://github.com/delightiq/diq-backend/pull/7002"
+      url: "https://github.com/owner/my-app/pull/7002"
       state: OPEN
       isDraft: false
       mergeable: MERGEABLE
@@ -183,7 +183,7 @@ func livePRPayloadJSON(t *testing.T, number int, checkNodes []map[string]any, me
 	pr := map[string]any{
 		"number":         number,
 		"title":          "live pr",
-		"url":            fmt.Sprintf("https://github.com/delightiq/diq-backend/pull/%d", number),
+		"url":            fmt.Sprintf("https://github.com/owner/my-app/pull/%d", number),
 		"author":         map[string]any{"login": "owner1"},
 		"state":          "OPEN",
 		"isDraft":        false,
@@ -251,12 +251,12 @@ func TestCLIPrOpenArgv(t *testing.T) {
 	writeWriteFixture(t, dir, "", "")
 	logPath := setupWriteStub(t, "\n")
 
-	stdout, _ := mustRun(t, dir, "pr", "open", "delightiq/diq-backend#7002")
-	if !strings.Contains(stdout, "Opened https://github.com/delightiq/diq-backend/pull/7002") {
+	stdout, _ := mustRun(t, dir, "pr", "open", "owner/my-app#7002")
+	if !strings.Contains(stdout, "Opened https://github.com/owner/my-app/pull/7002") {
 		t.Fatalf("stdout = %q, want Opened line", stdout)
 	}
 	argvs := readStubArgvs(t, logPath)
-	want := []string{"pr view 7002 --repo delightiq/diq-backend --web"}
+	want := []string{"pr view 7002 --repo owner/my-app --web"}
 	if fmt.Sprint(argvs) != fmt.Sprint(want) {
 		t.Errorf("argv = %v, want %v (stub eats --web; no browser in tests)", argvs, want)
 	}
@@ -269,13 +269,13 @@ func TestCLIPrDiffTextRawAndJSONCounts(t *testing.T) {
 	logPath := setupWriteStub(t, patch, patch)
 
 	// Text mode: raw patch, byte-for-byte, nothing else.
-	stdout, stderr := mustRun(t, dir, "pr", "diff", "delightiq/diq-backend#7002")
+	stdout, stderr := mustRun(t, dir, "pr", "diff", "owner/my-app#7002")
 	if stdout != patch {
 		t.Fatalf("diff text = %q, want raw patch %q (stderr=%q)", stdout, patch, stderr)
 	}
 
 	// JSON mode: {patch, additions, deletions, files} from snapshot counts.
-	code, stdout, stderr := runCapture(argsFor(dir, "--json", "pr", "diff", "delightiq/diq-backend#7002")...)
+	code, stdout, stderr := runCapture(argsFor(dir, "--json", "pr", "diff", "owner/my-app#7002")...)
 	if code != 0 {
 		t.Fatalf("diff --json exit=%d stderr=%q", code, stderr)
 	}
@@ -286,8 +286,8 @@ func TestCLIPrDiffTextRawAndJSONCounts(t *testing.T) {
 
 	argvs := readStubArgvs(t, logPath)
 	want := []string{
-		"pr diff 7002 --repo delightiq/diq-backend",
-		"pr diff 7002 --repo delightiq/diq-backend",
+		"pr diff 7002 --repo owner/my-app",
+		"pr diff 7002 --repo owner/my-app",
 	}
 	if fmt.Sprint(argvs) != fmt.Sprint(want) {
 		t.Errorf("argv = %v, want %v", argvs, want)
@@ -300,8 +300,8 @@ func TestCLIPrApproveBodyTempFile(t *testing.T) {
 	logPath := setupWriteStub(t, "{}\n")
 	const secret = "secret approval rationale body"
 
-	stdout, _ := mustRun(t, dir, "pr", "approve", "delightiq/diq-backend#7002", "--body", secret)
-	if !strings.Contains(stdout, "Approved https://github.com/delightiq/diq-backend/pull/7002") {
+	stdout, _ := mustRun(t, dir, "pr", "approve", "owner/my-app#7002", "--body", secret)
+	if !strings.Contains(stdout, "Approved https://github.com/owner/my-app/pull/7002") {
 		t.Fatalf("stdout = %q, want Approved line", stdout)
 	}
 	argvs := readStubArgvs(t, logPath)
@@ -309,7 +309,7 @@ func TestCLIPrApproveBodyTempFile(t *testing.T) {
 		t.Fatalf("argvs = %v, want exactly the approve call", argvs)
 	}
 	argv := argvs[0]
-	prefix := "pr review 7002 --repo delightiq/diq-backend --approve --body-file "
+	prefix := "pr review 7002 --repo owner/my-app --approve --body-file "
 	if !strings.HasPrefix(argv, prefix) {
 		t.Fatalf("argv = %q, want prefix %q", argv, prefix)
 	}
@@ -328,7 +328,7 @@ func TestCLIPrCommentMissingAndGivenBody(t *testing.T) {
 
 	// Missing body: exit 2, stub never invoked.
 	logPath := setupWriteStub(t, "{}\n")
-	code, _, stderr := runCapture(argsFor(dir, "pr", "comment", "delightiq/diq-backend#7002")...)
+	code, _, stderr := runCapture(argsFor(dir, "pr", "comment", "owner/my-app#7002")...)
 	if code != 2 {
 		t.Fatalf("comment without body exit=%d, want 2 (stderr=%q)", code, stderr)
 	}
@@ -345,9 +345,9 @@ func TestCLIPrCommentMissingAndGivenBody(t *testing.T) {
 		t.Fatalf("write body file: %v", err)
 	}
 	logPath2 := setupWriteStub(t, "{}\n")
-	mustRun(t, dir, "pr", "comment", "delightiq/diq-backend#7002", "--body-file", bodyFile)
+	mustRun(t, dir, "pr", "comment", "owner/my-app#7002", "--body-file", bodyFile)
 	argvs := readStubArgvs(t, logPath2)
-	want := []string{"pr review 7002 --repo delightiq/diq-backend --comment --body-file " + bodyFile}
+	want := []string{"pr review 7002 --repo owner/my-app --comment --body-file " + bodyFile}
 	if fmt.Sprint(argvs) != fmt.Sprint(want) {
 		t.Errorf("argv = %v, want %v", argvs, want)
 	}
@@ -361,14 +361,14 @@ func TestCLIPrCommentsAndReply(t *testing.T) {
 	writeWriteFixture(t, dir, "", "")
 	const listResp = `{"data":{"repository":{"pullRequest":{"comments":{"nodes":[{"id":"IC1","author":{"login":"alice"},"body":"hello cli","createdAt":"2026-12-11T08:00:00Z","updatedAt":"2026-12-11T08:00:00Z","url":"https://example/1"}],"pageInfo":{"hasNextPage":false,"endCursor":null}},"reviews":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}},"reviewThreads":{"nodes":[{"id":"RT9","isResolved":false,"path":"a.go","line":3,"comments":{"nodes":[{"id":"TC1","author":{"login":"bob"},"body":"root note","createdAt":"2026-12-11T09:00:00Z","url":"https://example/2"}]}}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}` + "\n"
 	setupWriteStub(t, listResp)
-	stdout, _ := mustRun(t, dir, "pr", "comments", "delightiq/diq-backend#7002")
+	stdout, _ := mustRun(t, dir, "pr", "comments", "owner/my-app#7002")
 	if !strings.Contains(stdout, "hello cli") || !strings.Contains(stdout, "[thread RT9 unresolved]") || !strings.Contains(stdout, "root note") {
 		t.Fatalf("stdout = %q, want timeline lines", stdout)
 	}
 
 	// Reply without --thread: exit 2, no gh call.
 	logPath := setupWriteStub(t, "{}\n")
-	code, _, _ := runCapture(argsFor(dir, "pr", "reply", "delightiq/diq-backend#7002", "--body", "hi")...)
+	code, _, _ := runCapture(argsFor(dir, "pr", "reply", "owner/my-app#7002", "--body", "hi")...)
 	if code != 2 {
 		t.Fatalf("reply without thread exit=%d, want 2", code)
 	}
@@ -377,7 +377,7 @@ func TestCLIPrCommentsAndReply(t *testing.T) {
 	}
 
 	logPath2 := setupWriteStub(t, `{"data":{"addPullRequestReviewThreadReply":{"comment":{"id":"TC9"}}}}`+"\n")
-	stdout, _ = mustRun(t, dir, "pr", "reply", "delightiq/diq-backend#7002", "--thread", "RT9", "--body", "cli reply body")
+	stdout, _ = mustRun(t, dir, "pr", "reply", "owner/my-app#7002", "--thread", "RT9", "--body", "cli reply body")
 	if !strings.Contains(stdout, "Replied in thread RT9") {
 		t.Fatalf("stdout = %q, want reply confirmation", stdout)
 	}
@@ -391,13 +391,13 @@ func TestCLIPrReRequestTeamArgv(t *testing.T) {
 	writeWriteFixture(t, dir, "", writeCLIState7002Team)
 	logPath := setupWriteStub(t, "{}\n")
 
-	stdout, _ := mustRun(t, dir, "pr", "re-request", "delightiq/diq-backend#7002")
+	stdout, _ := mustRun(t, dir, "pr", "re-request", "owner/my-app#7002")
 	if !strings.Contains(stdout, "Re-requested review") || !strings.Contains(stdout, "platform-team") {
 		t.Fatalf("stdout = %q, want re-requested from platform-team", stdout)
 	}
 	argvs := readStubArgvs(t, logPath)
 	want := []string{
-		"api repos/delightiq/diq-backend/pulls/7002/requested_reviewers -X POST -f team_reviewers[]=platform-team",
+		"api repos/owner/my-app/pulls/7002/requested_reviewers -X POST -f team_reviewers[]=platform-team",
 	}
 	if fmt.Sprint(argvs) != fmt.Sprint(want) {
 		t.Errorf("argv = %v, want %v (team slug must ride team_reviewers[])", argvs, want)
@@ -409,7 +409,7 @@ func TestCLIPrMergeBlockedCINotGreenStubLog(t *testing.T) {
 	writeWriteFixture(t, dir, "", "")
 	logPath := setupWriteStub(t, livePRPayloadJSON(t, 7002, []map[string]any{failedNode()}, "MERGEABLE", 0))
 
-	code, stdout, stderr := runCapture(argsFor(dir, "--json", "pr", "merge", "delightiq/diq-backend#7002", "--yes")...)
+	code, stdout, stderr := runCapture(argsFor(dir, "--json", "pr", "merge", "owner/my-app#7002", "--yes")...)
 	if code != 4 {
 		t.Fatalf("blocked merge exit=%d, want 4 (stdout=%q stderr=%q)", code, stdout, stderr)
 	}
@@ -437,7 +437,7 @@ func TestCLIPrMergeAlreadyMergedBlocked(t *testing.T) {
 	}
 	logPath := setupWriteStub(t, payload)
 
-	code, stdout, stderr := runCapture(argsFor(dir, "--json", "pr", "merge", "delightiq/diq-backend#7002", "--yes")...)
+	code, stdout, stderr := runCapture(argsFor(dir, "--json", "pr", "merge", "owner/my-app#7002", "--yes")...)
 	if code != 4 {
 		t.Fatalf("merged merge exit=%d, want 4 (stdout=%q stderr=%q)", code, stdout, stderr)
 	}
@@ -457,7 +457,7 @@ func TestCLIPrMergeMissingYesConfirmationRequired(t *testing.T) {
 	logPath := setupWriteStub(t, livePRPayloadJSON(t, 7002, []map[string]any{greenNode()}, "MERGEABLE", 0))
 
 	// Non-TTY (runCapture buffers are not terminals) without --yes.
-	code, _, stderr := runCapture(argsFor(dir, "--json", "pr", "merge", "delightiq/diq-backend#7002")...)
+	code, _, stderr := runCapture(argsFor(dir, "--json", "pr", "merge", "owner/my-app#7002")...)
 	if code != 4 {
 		t.Fatalf("unconfirmed merge exit=%d, want 4 (stderr=%q)", code, stderr)
 	}
@@ -480,7 +480,7 @@ func TestCLIPrMergeSuccessArgvAndJSON(t *testing.T) {
 		"Merged pull request #7002\n",
 	)
 
-	code, stdout, stderr := runCapture(argsFor(dir, "--json", "pr", "merge", "delightiq/diq-backend#7002", "--yes", "--method", "squash", "--delete-branch")...)
+	code, stdout, stderr := runCapture(argsFor(dir, "--json", "pr", "merge", "owner/my-app#7002", "--yes", "--method", "squash", "--delete-branch")...)
 	if code != 0 {
 		t.Fatalf("merge exit=%d stderr=%q stdout=%q", code, stderr, stdout)
 	}
@@ -495,7 +495,7 @@ func TestCLIPrMergeSuccessArgvAndJSON(t *testing.T) {
 	if !strings.HasPrefix(argvs[0], "api graphql") {
 		t.Errorf("first argv = %q, want the live preflight GraphQL read (never trust state.yaml)", argvs[0])
 	}
-	wantMerge := "pr merge 7002 --repo delightiq/diq-backend --squash --delete-branch"
+	wantMerge := "pr merge 7002 --repo owner/my-app --squash --delete-branch"
 	if argvs[1] != wantMerge {
 		t.Errorf("merge argv = %q, want %q", argvs[1], wantMerge)
 	}

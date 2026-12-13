@@ -17,8 +17,8 @@ func writeReadFixture(t *testing.T, s *store.Store, generatedAt, pollError strin
 	writeFile(t, s.ConfigPath(), `config_version: 1
 poll_interval_seconds: 90
 repos:
-  - name: delightiq/diq-backend
-  - name: delightiq/diq-frontend
+  - name: owner/my-app
+  - name: owner/my-web
     require_ci: false
 `)
 	writeFile(t, s.TrackingPath(), `tracking_version: 1
@@ -26,45 +26,45 @@ features:
   - name: Entity resolution
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
         self_reviewed_at: 2026-12-11T09:00:00Z
         team_asked_at: 2026-12-11T10:00:00Z
         snoozed_until: 2026-12-13T09:00:00Z
-      - url: https://github.com/delightiq/diq-backend/pull/7003
+      - url: https://github.com/owner/my-app/pull/7003
         stack: 2
-      - url: https://github.com/delightiq/diq-backend/pull/7004
+      - url: https://github.com/owner/my-app/pull/7004
         stack: 3
-      - url: https://github.com/delightiq/diq-frontend/pull/8001
+      - url: https://github.com/owner/my-web/pull/8001
         stack: 1
   - name: Canon timezone
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7100
+      - url: https://github.com/owner/my-app/pull/7100
         stack: 1
-      - url: https://github.com/delightiq/diq-backend/pull/7101
+      - url: https://github.com/owner/my-app/pull/7101
         stack: 2
   - name: Never polled
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7200
+      - url: https://github.com/owner/my-app/pull/7200
         stack: 1
         snoozed_until: 2026-12-13T09:00:00Z
   - name: Old stuff
     archived: true
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7300
+      - url: https://github.com/owner/my-app/pull/7300
         stack: 1
 `)
 	state := `state_version: 1
 generated_at: ` + generatedAt + `
 poll_error: "` + pollError + `"
 prs:
-  "https://github.com/delightiq/diq-backend/pull/7002":
+  "https://github.com/owner/my-app/pull/7002":
     snapshot:
       number: 7002
       title: "email/meeting APIs v2"
-      url: "https://github.com/delightiq/diq-backend/pull/7002"
+      url: "https://github.com/owner/my-app/pull/7002"
       state: OPEN
       isDraft: false
       mergeable: MERGEABLE
@@ -105,11 +105,11 @@ prs:
     waiting_since: 2026-12-10T12:00:00Z
     cr_reviewers: ["alice"]
     unresolved_epoch: 0
-  "https://github.com/delightiq/diq-backend/pull/7003":
+  "https://github.com/owner/my-app/pull/7003":
     snapshot:
       number: 7003
       title: "models + migrations"
-      url: "https://github.com/delightiq/diq-backend/pull/7003"
+      url: "https://github.com/owner/my-app/pull/7003"
       state: OPEN
       isDraft: false
       mergeable: MERGEABLE
@@ -139,11 +139,11 @@ prs:
           login: dave
       unresolvedThreadCount: 0
     unresolved_epoch: 0
-  "https://github.com/delightiq/diq-backend/pull/7004":
+  "https://github.com/owner/my-app/pull/7004":
     snapshot:
       number: 7004
       title: "handlers"
-      url: "https://github.com/delightiq/diq-backend/pull/7004"
+      url: "https://github.com/owner/my-app/pull/7004"
       state: OPEN
       isDraft: false
       mergeable: MERGEABLE
@@ -165,11 +165,11 @@ prs:
       reviewRequests: []
       unresolvedThreadCount: 0
     unresolved_epoch: 0
-  "https://github.com/delightiq/diq-frontend/pull/8001":
+  "https://github.com/owner/my-web/pull/8001":
     snapshot:
       number: 8001
       title: "timezone picker"
-      url: "https://github.com/delightiq/diq-frontend/pull/8001"
+      url: "https://github.com/owner/my-web/pull/8001"
       state: OPEN
       isDraft: false
       mergeable: MERGEABLE
@@ -191,11 +191,11 @@ prs:
       reviewRequests: []
       unresolvedThreadCount: 0
     unresolved_epoch: 0
-  "https://github.com/delightiq/diq-backend/pull/7100":
+  "https://github.com/owner/my-app/pull/7100":
     snapshot:
       number: 7100
       title: "canon base"
-      url: "https://github.com/delightiq/diq-backend/pull/7100"
+      url: "https://github.com/owner/my-app/pull/7100"
       state: MERGED
       isDraft: false
       mergeable: MERGEABLE
@@ -218,11 +218,11 @@ prs:
       reviewRequests: []
       unresolvedThreadCount: 0
     unresolved_epoch: 0
-  "https://github.com/delightiq/diq-backend/pull/7101":
+  "https://github.com/owner/my-app/pull/7101":
     snapshot:
       number: 7101
       title: "canon top"
-      url: "https://github.com/delightiq/diq-backend/pull/7101"
+      url: "https://github.com/owner/my-app/pull/7101"
       state: MERGED
       isDraft: false
       mergeable: MERGEABLE
@@ -245,11 +245,11 @@ prs:
       reviewRequests: []
       unresolvedThreadCount: 0
     unresolved_epoch: 0
-  "https://github.com/delightiq/diq-backend/pull/7300":
+  "https://github.com/owner/my-app/pull/7300":
     snapshot:
       number: 7300
       title: "archived merged"
-      url: "https://github.com/delightiq/diq-backend/pull/7300"
+      url: "https://github.com/owner/my-app/pull/7300"
       state: MERGED
       isDraft: false
       mergeable: MERGEABLE
@@ -315,7 +315,7 @@ func TestListPRsTreeRollupsAndNoSnapshot(t *testing.T) {
 		cr.UnresolvedCount != 3 || cr.Stack != 1 || cr.StackTotal != 3 || cr.BlockedBy != 0 {
 		t.Fatalf("7002 entry = %+v", cr)
 	}
-	if cr.Title != "email/meeting APIs v2" || cr.Repo != "delightiq/diq-backend" || cr.Feature != "Entity resolution" {
+	if cr.Title != "email/meeting APIs v2" || cr.Repo != "owner/my-app" || cr.Feature != "Entity resolution" {
 		t.Fatalf("7002 identity = %+v", cr)
 	}
 	if cr.SelfReviewedAt == nil || cr.TeamAskedAt == nil || cr.SnoozedUntil == nil || !cr.Snoozed {
@@ -355,7 +355,7 @@ func TestListPRsTreeRollupsAndNoSnapshot(t *testing.T) {
 	entity := view.Features[0]
 	if entity.Done || entity.WorstStatus != "ci_failed" || entity.StatusCounts["changes_requested"] != 1 ||
 		entity.StatusCounts["unknown"] != 0 || len(entity.Repos) != 2 ||
-		entity.Repos[0].Repo != "delightiq/diq-backend" || entity.Repos[1].Repo != "delightiq/diq-frontend" {
+		entity.Repos[0].Repo != "owner/my-app" || entity.Repos[1].Repo != "owner/my-web" {
 		t.Fatalf("entity rollup = %+v", entity)
 	}
 	if len(entity.Repos[0].PRs) != 3 || entity.Repos[0].PRs[0].Number != 7002 || entity.Repos[0].PRs[2].Number != 7004 {
@@ -383,7 +383,7 @@ func TestListPRsFilters(t *testing.T) {
 		t.Fatalf("unknown feature err = %v, want exit 2 with candidates", err)
 	}
 	// --repo
-	view, err = svc.ListPRs(PRListFilter{Repo: "delightiq/diq-frontend"})
+	view, err = svc.ListPRs(PRListFilter{Repo: "owner/my-web"})
 	if err != nil || len(view.Features) != 1 || len(view.Features[0].Repos) != 1 || view.Features[0].Repos[0].PRs[0].Number != 8001 {
 		t.Fatalf("repo filter = %+v err=%v", view, err)
 	}
@@ -432,7 +432,7 @@ func TestShowPRDetailAndNeighbors(t *testing.T) {
 	svc, s, _ := newTestService(t, baseTime)
 	writeReadFixture(t, s, "2026-12-11T09:59:00Z", "")
 
-	view, err := svc.ShowPR(PRRef{Raw: "delightiq/diq-backend#7002"})
+	view, err := svc.ShowPR(PRRef{Raw: "owner/my-app#7002"})
 	if err != nil {
 		t.Fatalf("ShowPR 7002: %v", err)
 	}
@@ -471,7 +471,7 @@ func TestShowPRDetailAndNeighbors(t *testing.T) {
 		t.Fatalf("7002 freshness stale, want fresh: %+v", view.Freshness)
 	}
 
-	mid, err := svc.ShowPR(PRRef{Raw: "7003", Repo: "delightiq/diq-backend"})
+	mid, err := svc.ShowPR(PRRef{Raw: "7003", Repo: "owner/my-app"})
 	if err != nil {
 		t.Fatalf("ShowPR 7003 bare+repo: %v", err)
 	}
@@ -486,7 +486,7 @@ func TestShowPRDetailAndNeighbors(t *testing.T) {
 	if _, err := svc.ShowPR(PRRef{Raw: backend7002}); err != nil {
 		t.Fatalf("ShowPR first PR by URL: %v", err)
 	}
-	ghost, err := svc.ShowPR(PRRef{Raw: "https://github.com/delightiq/diq-backend/pull/7200"})
+	ghost, err := svc.ShowPR(PRRef{Raw: "https://github.com/owner/my-app/pull/7200"})
 	if err != nil {
 		t.Fatalf("ShowPR 7200: %v", err)
 	}
@@ -496,7 +496,7 @@ func TestShowPRDetailAndNeighbors(t *testing.T) {
 	if ghost.Derivation.Status != StatusUnknown || ghost.Derivation.CICategory != "unknown" {
 		t.Fatalf("7200 derivation = %+v", ghost.Derivation)
 	}
-	if _, err := svc.ShowPR(PRRef{Raw: "delightiq/diq-backend#9999"}); err == nil || errExit(t, err) != 2 {
+	if _, err := svc.ShowPR(PRRef{Raw: "owner/my-app#9999"}); err == nil || errExit(t, err) != 2 {
 		t.Fatalf("unknown ShowPR err = %v, want exit 2", err)
 	}
 }

@@ -19,9 +19,9 @@ features:
   - name: Feature
     on_merged: remove
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
-      - url: https://github.com/delightiq/diq-backend/pull/7003
+      - url: https://github.com/owner/my-app/pull/7003
         stack: 2
 `
 
@@ -29,12 +29,12 @@ func TestRunCycleRemovesAfterHooksAndRenumbers(t *testing.T) {
 	st := newLoopStore(t, loopTestConfig)
 	writeTestFile(t, st.TrackingPath(), onMergedTracking)
 
-	const mergedURL = "https://github.com/delightiq/diq-backend/pull/7002"
+	const mergedURL = "https://github.com/owner/my-app/pull/7002"
 	ectx := engine.EventContext{
 		Event:   engine.EventPRMerged,
 		PRURL:   mergedURL,
 		Number:  7002,
-		Repo:    "delightiq/diq-backend",
+		Repo:    "owner/my-app",
 		Feature: "Feature",
 	}
 	loop := &Loop{Store: st}
@@ -87,14 +87,14 @@ func TestRunCycleRemovesAfterHooksAndRenumbers(t *testing.T) {
 	}
 }
 
-const mergedURL7002 = "https://github.com/delightiq/diq-backend/pull/7002"
+const mergedURL7002 = "https://github.com/owner/my-app/pull/7002"
 
 func mergedEvent(command string) engine.Event {
 	ectx := engine.EventContext{
 		Event:   engine.EventPRMerged,
 		PRURL:   mergedURL7002,
 		Number:  7002,
-		Repo:    "delightiq/diq-backend",
+		Repo:    "owner/my-app",
 		Feature: "Feature",
 	}
 	return engine.Event{
@@ -169,7 +169,7 @@ features:
   - name: Feature
     on_merged: remove
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
 `
 	writeTestFile(t, st.TrackingPath(), single)
@@ -208,7 +208,7 @@ func TestRunCycleRemoveAbsentCandidateIsNoop(t *testing.T) {
 	loop.pollOnce = func(ctx context.Context) (poll.Result, error) {
 		return poll.Result{
 			Failures:               map[string]string{},
-			MergedRemoveCandidates: []poll.MergedRemoveCandidate{{URL: "https://github.com/delightiq/diq-backend/pull/9999", Feature: "Feature"}},
+			MergedRemoveCandidates: []poll.MergedRemoveCandidate{{URL: "https://github.com/owner/my-app/pull/9999", Feature: "Feature"}},
 		}, nil
 	}
 	loop.runCycle(context.Background())
@@ -256,7 +256,7 @@ func TestRunCycleOtherPRHookFailureDoesNotBlockRemoval(t *testing.T) {
 	writeTestFile(t, st.TrackingPath(), onMergedTracking)
 
 	other := mergedEvent("false")
-	other.Context.PRURL = "https://github.com/delightiq/diq-backend/pull/7003"
+	other.Context.PRURL = "https://github.com/owner/my-app/pull/7003"
 	other.Context.Number = 7003
 	other.Runs[0].Context = other.Context
 

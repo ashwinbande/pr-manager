@@ -738,7 +738,7 @@ func TestErrorHintsConfirmationAndUnknown(t *testing.T) {
 	// never calls gh; JSON mode carries the hint in the envelope.
 	dir := t.TempDir()
 	writeCLIFixture(t, dir, freshGeneratedAt, "")
-	code, _, stderr = runCapture(argsFor(dir, "--json", "pr", "untrack", "delightiq/diq-backend#7002")...)
+	code, _, stderr = runCapture(argsFor(dir, "--json", "pr", "untrack", "owner/my-app#7002")...)
 	if code != 4 {
 		t.Fatalf("untrack unconfirmed exit=%d, want 4; stderr=%q", code, stderr)
 	}
@@ -750,7 +750,7 @@ func TestErrorHintsConfirmationAndUnknown(t *testing.T) {
 		t.Errorf("confirmation_required hint=%q, want it to name --yes", env.Error.Hint)
 	}
 	// Text mode mirrors the hint.
-	_, _, stderr = runCapture(argsFor(dir, "pr", "untrack", "delightiq/diq-backend#7002")...)
+	_, _, stderr = runCapture(argsFor(dir, "pr", "untrack", "owner/my-app#7002")...)
 	if !strings.Contains(stderr, "hint:") || !strings.Contains(stderr, "--yes") {
 		t.Errorf("confirmation_required text stderr=%q, want a --yes hint", stderr)
 	}

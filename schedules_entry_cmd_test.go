@@ -348,7 +348,7 @@ func writeScheduleHooksFixture(t *testing.T, dir string) {
 	t.Helper()
 	writeHooksFixture(t, dir, `config_version: 1
 repos:
-  - name: delightiq/diq-backend
+  - name: owner/my-app
 `)
 	writeTextFile(t, filepath.Join(dir, "tracking.yaml"), `tracking_version: 1
 features:
@@ -376,7 +376,7 @@ features:
           unset_one: {cron: "0 9 * * *", actions: [{command: "touch marker-{{vars.missing}}.txt"}]}
       - url: `+cliBackend7003+`
         stack: 2
-      - url: https://github.com/delightiq/diq-backend/pull/7004
+      - url: https://github.com/owner/my-app/pull/7004
         stack: 3
 `)
 	// 7003 snapshot (both needed for per_pr fan-out); 7004 has none.
@@ -407,7 +407,7 @@ func TestHooksTestSchedulePRDryRunAndExecute(t *testing.T) {
 	dir := t.TempDir()
 	writeScheduleHooksFixture(t, dir)
 
-	data := hooksTestJSON(t, dir, "hooks", "test", "schedule", "daily_nudge", "--pr", "delightiq/diq-backend#7002")
+	data := hooksTestJSON(t, dir, "hooks", "test", "schedule", "daily_nudge", "--pr", "owner/my-app#7002")
 	if data["schedule"] != "daily_nudge" || data["event"] != "schedule_due" || data["scope"] != "pr" || data["executed"] != false {
 		t.Fatalf("schedule test data = %v", data)
 	}
@@ -429,13 +429,13 @@ func TestHooksTestSchedulePRDryRunAndExecute(t *testing.T) {
 		t.Errorf("dry-run created sched.txt")
 	}
 	// <number> + --repo PRREF form resolves identically.
-	data = hooksTestJSON(t, dir, "hooks", "test", "schedule", "daily_nudge", "--pr", "7002", "--repo", "delightiq/diq-backend")
+	data = hooksTestJSON(t, dir, "hooks", "test", "schedule", "daily_nudge", "--pr", "7002", "--repo", "owner/my-app")
 	if data["pr_url"] != cliBackend7002 {
 		t.Errorf("--repo form pr_url = %v, want %s", data["pr_url"], cliBackend7002)
 	}
 
 	// Execute: marker file + actions.log scope/schedule/via.
-	stdout, _ := mustRunPinned(t, dir, "hooks", "test", "schedule", "daily_nudge", "--pr", "delightiq/diq-backend#7002", "--execute")
+	stdout, _ := mustRunPinned(t, dir, "hooks", "test", "schedule", "daily_nudge", "--pr", "owner/my-app#7002", "--execute")
 	if !strings.Contains(stdout, "schedule: daily_nudge") {
 		t.Errorf("execute text missing schedule line:\n%s", stdout)
 	}
@@ -460,11 +460,11 @@ func TestHooksTestSchedulePRDryRunAndExecute(t *testing.T) {
 	}
 
 	// Unset var: dry-run warns, execute skips+logs, no marker.
-	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "schedule", "unset_one", "--pr", "delightiq/diq-backend#7002")
+	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "schedule", "unset_one", "--pr", "owner/my-app#7002")
 	if !strings.Contains(stdout, "unset var: missing") || !strings.Contains(stdout, "would skip") {
 		t.Errorf("dry unset text:\n%s", stdout)
 	}
-	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "schedule", "unset_one", "--pr", "delightiq/diq-backend#7002", "--execute")
+	stdout, _ = mustRunPinned(t, dir, "hooks", "test", "schedule", "unset_one", "--pr", "owner/my-app#7002", "--execute")
 	if !strings.Contains(stdout, "unset_var=missing") {
 		t.Errorf("execute unset text:\n%s", stdout)
 	}
@@ -478,7 +478,7 @@ func TestHooksTestScheduleErrors(t *testing.T) {
 	writeScheduleHooksFixture(t, dir)
 
 	// Missing schedule: exit 2 listing available names.
-	env := runHookExpect2(t, dir, "hooks", "test", "schedule", "nope", "--pr", "delightiq/diq-backend#7002")
+	env := runHookExpect2(t, dir, "hooks", "test", "schedule", "nope", "--pr", "owner/my-app#7002")
 	if env.Error.Code != "schedule_not_found" || !strings.Contains(env.Error.Message, "daily_nudge") || !strings.Contains(env.Error.Message, "unset_one") {
 		t.Errorf("missing schedule: code=%q msg=%q", env.Error.Code, env.Error.Message)
 	}
@@ -487,15 +487,15 @@ func TestHooksTestScheduleErrors(t *testing.T) {
 		t.Errorf("missing feature schedule: code=%q msg=%q", env.Error.Code, env.Error.Message)
 	}
 	// --pr + --feature = exit 2; neither = exit 2; --scope = exit 2.
-	runHookExpect2(t, dir, "hooks", "test", "schedule", "daily_nudge", "--pr", "delightiq/diq-backend#7002", "--feature", "Alpha")
+	runHookExpect2(t, dir, "hooks", "test", "schedule", "daily_nudge", "--pr", "owner/my-app#7002", "--feature", "Alpha")
 	runHookExpect2(t, dir, "hooks", "test", "schedule", "daily_nudge")
-	env = runHookExpect2(t, dir, "hooks", "test", "schedule", "daily_nudge", "--pr", "delightiq/diq-backend#7002", "--scope", "pr")
+	env = runHookExpect2(t, dir, "hooks", "test", "schedule", "daily_nudge", "--pr", "owner/my-app#7002", "--scope", "pr")
 	if !strings.Contains(env.Error.Message, "--scope") {
 		t.Errorf("--scope rejection msg = %q", env.Error.Message)
 	}
-	runHookExpect2(t, dir, "hooks", "test", "schedule", "daily_nudge", "--pr", "delightiq/diq-backend#7002", "--scope", "all")
+	runHookExpect2(t, dir, "hooks", "test", "schedule", "daily_nudge", "--pr", "owner/my-app#7002", "--scope", "all")
 	// Missing name positional = exit 2.
-	runHookExpect2(t, dir, "hooks", "test", "schedule", "--pr", "delightiq/diq-backend#7002")
+	runHookExpect2(t, dir, "hooks", "test", "schedule", "--pr", "owner/my-app#7002")
 }
 
 func TestHooksTestScheduleFeatureForms(t *testing.T) {
@@ -578,12 +578,12 @@ features:
   - name: Alpha
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7004
+      - url: https://github.com/owner/my-app/pull/7004
         stack: 1
         schedules:
           lonely: {cron: "0 9 * * *", actions: [{command: "echo {{schedule_name}} {{title}}"}]}
 `)
-	data := hooksTestJSON(t, dir, "hooks", "test", "schedule", "lonely", "--pr", "delightiq/diq-backend#7004")
+	data := hooksTestJSON(t, dir, "hooks", "test", "schedule", "lonely", "--pr", "owner/my-app#7004")
 	if data["degraded"] != true {
 		t.Fatalf("degraded = %v, want true (never polled)", data["degraded"])
 	}
@@ -649,9 +649,9 @@ features:
               - command: "echo second {{schedule_name}}"
       - url: `+cliBackend7003+`
         stack: 2
-      - url: https://github.com/delightiq/diq-backend/pull/7004
+      - url: https://github.com/owner/my-app/pull/7004
         stack: 3
-      - url: https://github.com/delightiq/diq-backend/pull/7005
+      - url: https://github.com/owner/my-app/pull/7005
         stack: 4
 `)
 	statePath := filepath.Join(dir, "state.yaml")
@@ -659,11 +659,11 @@ features:
 	if err != nil {
 		t.Fatalf("read state: %v", err)
 	}
-	writeTextFile(t, statePath, string(raw)+`  "https://github.com/delightiq/diq-backend/pull/7005":
+	writeTextFile(t, statePath, string(raw)+`  "https://github.com/owner/my-app/pull/7005":
     snapshot:
       number: 7005
       title: "draft PR"
-      url: "https://github.com/delightiq/diq-backend/pull/7005"
+      url: "https://github.com/owner/my-app/pull/7005"
       state: OPEN
       isDraft: true
       mergeable: MERGEABLE
@@ -682,7 +682,7 @@ func TestHooksTestScheduleMultiActionExpansionOrder(t *testing.T) {
 	writeMultiActionScheduleFixture(t, dir)
 
 	// PR form: every action, list order, notify timeout 0.
-	data := hooksTestJSON(t, dir, "hooks", "test", "schedule", "multi", "--pr", "delightiq/diq-backend#7002")
+	data := hooksTestJSON(t, dir, "hooks", "test", "schedule", "multi", "--pr", "owner/my-app#7002")
 	cmds := testCommands(t, data)
 	if len(cmds) != 2 {
 		t.Fatalf("PR multi commands = %v, want 2", cmds)
@@ -751,7 +751,7 @@ features:
   - name: Alpha
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7004
+      - url: https://github.com/owner/my-app/pull/7004
         stack: 1
         schedules:
           lonely:
@@ -761,7 +761,7 @@ features:
                   body: "degraded {{schedule_name}} {{title}}"
               - command: "echo {{schedule_name}}"
 `)
-	data := hooksTestJSON(t, dir, "hooks", "test", "schedule", "lonely", "--pr", "delightiq/diq-backend#7004")
+	data := hooksTestJSON(t, dir, "hooks", "test", "schedule", "lonely", "--pr", "owner/my-app#7004")
 	if data["degraded"] != true {
 		t.Fatalf("degraded = %v, want true", data["degraded"])
 	}
@@ -790,7 +790,7 @@ features:
 	}
 
 	out := installFakeNotifier(t, dir)
-	stdout, _ := mustRunPinned(t, dir, "hooks", "test", "schedule", "lonely", "--pr", "delightiq/diq-backend#7004", "--execute")
+	stdout, _ := mustRunPinned(t, dir, "hooks", "test", "schedule", "lonely", "--pr", "owner/my-app#7004", "--execute")
 	if !strings.Contains(stdout, "timeout=0s") || !strings.Contains(stdout, "notify: pr-manager — degraded lonely ") {
 		t.Errorf("execute text:\n%s", stdout)
 	}
@@ -839,13 +839,13 @@ features:
     archived: false
     vars: {greeting: featval}
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/07002
+      - url: https://github.com/owner/my-app/pull/07002
         stack: 1
         vars: {greeting: variantval}
         schedules:
           daily: {cron: "0 9 * * *", actions: [{command: "echo {{vars.greeting}} {{schedule_name}}"}]}
 `)
-	data := hooksTestJSON(t, dir, "hooks", "test", "schedule", "daily", "--pr", "delightiq/diq-backend#7002")
+	data := hooksTestJSON(t, dir, "hooks", "test", "schedule", "daily", "--pr", "owner/my-app#7002")
 	cmds := testCommands(t, data)
 	if len(cmds) != 1 {
 		t.Fatalf("commands = %v, want 1", cmds)

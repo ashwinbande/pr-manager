@@ -136,7 +136,7 @@ func chunkPR(n int) map[string]any {
 	return map[string]any{
 		"number":         n,
 		"title":          fmt.Sprintf("chunked PR %d", n),
-		"url":            fmt.Sprintf("https://github.com/delightiq/diq-backend/pull/%d", n),
+		"url":            fmt.Sprintf("https://github.com/owner/my-app/pull/%d", n),
 		"state":          "OPEN",
 		"isDraft":        false,
 		"mergeable":      "MERGEABLE",

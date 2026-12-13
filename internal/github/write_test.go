@@ -39,11 +39,11 @@ func argvOf(invs []invocation) []string {
 func TestWriteOpenPRArgv(t *testing.T) {
 	logPath := setupFakeGH(t, writeResponsesDir(t, "opened\n"))
 
-	if err := NewClient().OpenPR(context.Background(), "delightiq/diq-backend", 7002); err != nil {
+	if err := NewClient().OpenPR(context.Background(), "owner/my-app", 7002); err != nil {
 		t.Fatalf("OpenPR: %v", err)
 	}
 	invs := readInvocations(t, logPath)
-	want := []string{"pr view 7002 --repo delightiq/diq-backend --web"}
+	want := []string{"pr view 7002 --repo owner/my-app --web"}
 	if got := argvOf(invs); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("argv = %v, want %v", got, want)
 	}
@@ -53,7 +53,7 @@ func TestWriteDiffPRArgvAndRawPatch(t *testing.T) {
 	patch := "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n"
 	logPath := setupFakeGH(t, writeResponsesDir(t, patch))
 
-	got, err := NewClient().DiffPR(context.Background(), "delightiq/diq-backend", 7002)
+	got, err := NewClient().DiffPR(context.Background(), "owner/my-app", 7002)
 	if err != nil {
 		t.Fatalf("DiffPR: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestWriteDiffPRArgvAndRawPatch(t *testing.T) {
 		t.Errorf("patch = %q, want raw stub output %q", got, patch)
 	}
 	invs := readInvocations(t, logPath)
-	want := []string{"pr diff 7002 --repo delightiq/diq-backend"}
+	want := []string{"pr diff 7002 --repo owner/my-app"}
 	if got := argvOf(invs); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("argv = %v, want %v", got, want)
 	}
@@ -78,14 +78,14 @@ func TestWriteRequestReviewersArgv(t *testing.T) {
 			name: "user only",
 			user: []string{"alice", "bob"},
 			want: []string{
-				"api repos/delightiq/diq-backend/pulls/7002/requested_reviewers -X POST -f reviewers[]=alice -f reviewers[]=bob",
+				"api repos/owner/my-app/pulls/7002/requested_reviewers -X POST -f reviewers[]=alice -f reviewers[]=bob",
 			},
 		},
 		{
 			name: "team only",
 			team: []string{"platform-team"},
 			want: []string{
-				"api repos/delightiq/diq-backend/pulls/7002/requested_reviewers -X POST -f team_reviewers[]=platform-team",
+				"api repos/owner/my-app/pulls/7002/requested_reviewers -X POST -f team_reviewers[]=platform-team",
 			},
 		},
 		{
@@ -96,8 +96,8 @@ func TestWriteRequestReviewersArgv(t *testing.T) {
 			user: []string{"alice"},
 			team: []string{"platform-team", "backend-reviewers"},
 			want: []string{
-				"api repos/delightiq/diq-backend/pulls/7002/requested_reviewers -X POST -f reviewers[]=alice",
-				"api repos/delightiq/diq-backend/pulls/7002/requested_reviewers -X POST -f team_reviewers[]=platform-team -f team_reviewers[]=backend-reviewers",
+				"api repos/owner/my-app/pulls/7002/requested_reviewers -X POST -f reviewers[]=alice",
+				"api repos/owner/my-app/pulls/7002/requested_reviewers -X POST -f team_reviewers[]=platform-team -f team_reviewers[]=backend-reviewers",
 			},
 		},
 	}
@@ -109,7 +109,7 @@ func TestWriteRequestReviewersArgv(t *testing.T) {
 			}
 			logPath := setupFakeGH(t, writeResponsesDir(t, responses...))
 
-			if err := NewClient().RequestReviewers(context.Background(), "delightiq/diq-backend", 7002, tc.user, tc.team); err != nil {
+			if err := NewClient().RequestReviewers(context.Background(), "owner/my-app", 7002, tc.user, tc.team); err != nil {
 				t.Fatalf("RequestReviewers: %v", err)
 			}
 			invs := readInvocations(t, logPath)
@@ -130,21 +130,21 @@ func TestWriteApproveCommentArgvAndBodyNeverInArgv(t *testing.T) {
 	c := NewClient()
 	ctx := context.Background()
 
-	if err := c.ApprovePR(ctx, "delightiq/diq-backend", 7002, ""); err != nil {
+	if err := c.ApprovePR(ctx, "owner/my-app", 7002, ""); err != nil {
 		t.Fatalf("ApprovePR no body: %v", err)
 	}
-	if err := c.ApprovePR(ctx, "delightiq/diq-backend", 7002, bodyPath); err != nil {
+	if err := c.ApprovePR(ctx, "owner/my-app", 7002, bodyPath); err != nil {
 		t.Fatalf("ApprovePR with body file: %v", err)
 	}
-	if err := c.CommentPR(ctx, "delightiq/diq-backend", 7002, bodyPath); err != nil {
+	if err := c.CommentPR(ctx, "owner/my-app", 7002, bodyPath); err != nil {
 		t.Fatalf("CommentPR: %v", err)
 	}
 
 	invs := readInvocations(t, logPath)
 	want := []string{
-		"pr review 7002 --repo delightiq/diq-backend --approve",
-		"pr review 7002 --repo delightiq/diq-backend --approve --body-file " + bodyPath,
-		"pr review 7002 --repo delightiq/diq-backend --comment --body-file " + bodyPath,
+		"pr review 7002 --repo owner/my-app --approve",
+		"pr review 7002 --repo owner/my-app --approve --body-file " + bodyPath,
+		"pr review 7002 --repo owner/my-app --comment --body-file " + bodyPath,
 	}
 	if got := argvOf(invs); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("argv = %v, want %v", got, want)
@@ -167,15 +167,15 @@ func TestWriteMergeArgv(t *testing.T) {
 		delete bool
 		want   string
 	}{
-		{"merge", false, "pr merge 7002 --repo delightiq/diq-backend --merge"},
-		{"squash", true, "pr merge 7002 --repo delightiq/diq-backend --squash --delete-branch"},
-		{"rebase", false, "pr merge 7002 --repo delightiq/diq-backend --rebase"},
-		{"merge", true, "pr merge 7002 --repo delightiq/diq-backend --merge --delete-branch"},
+		{"merge", false, "pr merge 7002 --repo owner/my-app --merge"},
+		{"squash", true, "pr merge 7002 --repo owner/my-app --squash --delete-branch"},
+		{"rebase", false, "pr merge 7002 --repo owner/my-app --rebase"},
+		{"merge", true, "pr merge 7002 --repo owner/my-app --merge --delete-branch"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.method+"/"+fmt.Sprint(tc.delete), func(t *testing.T) {
 			logPath := setupFakeGH(t, writeResponsesDir(t, "merged\n"))
-			if err := NewClient().MergePR(context.Background(), "delightiq/diq-backend", 7002, tc.method, tc.delete); err != nil {
+			if err := NewClient().MergePR(context.Background(), "owner/my-app", 7002, tc.method, tc.delete); err != nil {
 				t.Fatalf("MergePR: %v", err)
 			}
 			invs := readInvocations(t, logPath)
@@ -190,7 +190,7 @@ func TestWriteGhFailureSurfacedSanitised(t *testing.T) {
 	logPath := setupFakeGH(t, writeResponsesDir(t, "{}\n"))
 	t.Setenv("FAKEGH_FAIL_ON", "1")
 
-	err := NewClient().ApprovePR(context.Background(), "delightiq/diq-backend", 7002, "")
+	err := NewClient().ApprovePR(context.Background(), "owner/my-app", 7002, "")
 	if err == nil {
 		t.Fatal("ApprovePR succeeded against failing stub, want error")
 	}
@@ -230,19 +230,19 @@ func TestWriteInvalidInputsMakeNoGhCall(t *testing.T) {
 	if err := c.OpenPR(ctx, "not-a-repo", 7002); err == nil {
 		t.Error("OpenPR bad repo succeeded, want error")
 	}
-	if err := c.OpenPR(ctx, "delightiq/diq-backend", 0); err == nil {
+	if err := c.OpenPR(ctx, "owner/my-app", 0); err == nil {
 		t.Error("OpenPR number 0 succeeded, want error")
 	}
-	if _, err := c.DiffPR(ctx, "delightiq/diq-backend", -1); err == nil {
+	if _, err := c.DiffPR(ctx, "owner/my-app", -1); err == nil {
 		t.Error("DiffPR negative number succeeded, want error")
 	}
-	if err := c.RequestReviewers(ctx, "delightiq/diq-backend", 7002, nil, nil); err == nil {
+	if err := c.RequestReviewers(ctx, "owner/my-app", 7002, nil, nil); err == nil {
 		t.Error("RequestReviewers empty set succeeded, want error")
 	}
-	if err := c.CommentPR(ctx, "delightiq/diq-backend", 7002, ""); err == nil {
+	if err := c.CommentPR(ctx, "owner/my-app", 7002, ""); err == nil {
 		t.Error("CommentPR empty body file succeeded, want error")
 	}
-	if err := c.MergePR(ctx, "delightiq/diq-backend", 7002, "fast-forward", false); err == nil {
+	if err := c.MergePR(ctx, "owner/my-app", 7002, "fast-forward", false); err == nil {
 		t.Error("MergePR bad method succeeded, want error")
 	}
 	if invs := readInvocations(t, logPath); len(invs) != 0 {

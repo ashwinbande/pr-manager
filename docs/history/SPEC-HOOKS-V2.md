@@ -95,7 +95,7 @@ warn "unknown key" on the new keys. `config unset-var` removing the last var del
         command: "..."
     reminder: {timeout_hours: 72}
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
         vars: {orca_workspace_id: ws-123, preferred_ai: "claude sonnet 5.5 : medium",
                reviewer_slack_ids: ["U111", "U222"]}

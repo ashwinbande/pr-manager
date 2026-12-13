@@ -287,7 +287,7 @@ func repoNameProblem(name string) string {
 	}
 	parts := strings.Split(name, "/")
 	if len(parts) != 2 {
-		return fmt.Sprintf("invalid repo %q: must be <owner>/<repo> (e.g. delightiq/diq-backend)", name)
+		return fmt.Sprintf("invalid repo %q: must be <owner>/<repo> (e.g. owner/my-app)", name)
 	}
 	for _, part := range parts {
 		if !validRepoSegment(part) {

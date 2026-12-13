@@ -179,11 +179,11 @@ func (f *fakeGitHubOps) MergePR(_ context.Context, repo string, number int, meth
 	return f.mergeErr
 }
 
-const writeRepo = "delightiq/diq-backend"
+const writeRepo = "owner/my-app"
 
 var (
-	writeRef7002 = PRRef{Raw: "delightiq/diq-backend#7002"}
-	writeRef7003 = PRRef{Raw: "delightiq/diq-backend#7003"}
+	writeRef7002 = PRRef{Raw: "owner/my-app#7002"}
+	writeRef7003 = PRRef{Raw: "owner/my-app#7003"}
 )
 
 // newWriteService builds a service on a temp store with a fake
@@ -195,7 +195,7 @@ func newWriteService(t *testing.T, fake *fakeGitHubOps, configYAML string) (*Ser
 	svc, s, _ := newTestService(t, baseTime)
 	svc.GitHub = fake
 	if configYAML == "" {
-		configYAML = "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\n"
+		configYAML = "config_version: 1\nrepos:\n  - name: owner/my-app\n"
 	}
 	writeFile(t, s.ConfigPath(), configYAML)
 	writeFile(t, s.TrackingPath(), `tracking_version: 1
@@ -203,9 +203,9 @@ features:
   - name: F
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
-      - url: https://github.com/delightiq/diq-backend/pull/7003
+      - url: https://github.com/owner/my-app/pull/7003
         stack: 2
 `)
 	return svc, s
@@ -607,7 +607,7 @@ func TestMergeBlockPrecedenceVsConfirmation(t *testing.T) {
 }
 
 func TestMergeRequireCIFalseZeroChecksProceeds(t *testing.T) {
-	configNoCI := "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\n    require_ci: false\n"
+	configNoCI := "config_version: 1\nrepos:\n  - name: owner/my-app\n    require_ci: false\n"
 	fake := &fakeGitHubOps{fetched: []github.PR{livePR(7002, []github.Check{})}}
 	svc, _ := newWriteService(t, fake, configNoCI)
 
@@ -681,7 +681,7 @@ func TestMergeConfirmationRequired(t *testing.T) {
 }
 
 func TestMergeMethodAndDeleteBranchResolution(t *testing.T) {
-	configSquash := "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\nmerge:\n  method: squash\n  delete_branch: true\n"
+	configSquash := "config_version: 1\nrepos:\n  - name: owner/my-app\nmerge:\n  method: squash\n  delete_branch: true\n"
 	cases := []struct {
 		name       string
 		config     string

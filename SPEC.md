@@ -129,9 +129,9 @@ config_version: 1
 poll_interval_seconds: 90        # daemon poll period; clamped to [15, 3600]
 
 repos:                           # predefined repo groups, display order = list order.
-  - name: delightiq/diq-backend  # github.com <owner>/<repo> ONLY in v1 (no Enterprise hosts)
+  - name: owner/my-app  # github.com <owner>/<repo> ONLY in v1 (no Enterprise hosts)
     require_ci: true             # false = PRs with zero checks are never ci_pending (§5/§7)
-  - name: delightiq/diq-frontend
+  - name: owner/my-web
   # …owner's remaining repos
 
 reminder:
@@ -191,7 +191,7 @@ features:
     reminder:                     # optional override block
       timeout_hours: 72
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1                  # position within this feature+repo; contiguous from 1
         vars: {orca_workspace_id: ws-123, preferred_ai: "claude sonnet 5.5 : medium",
                reviewer_slack_ids: ["U111", "U222"]}
@@ -204,7 +204,7 @@ features:
         self_reviewed_at: 2026-12-11T10:00:00Z   # optional
         team_asked_at: 2026-12-11T11:00:00Z      # optional
         snoozed_until: 2026-12-13T09:00:00Z      # optional
-      - url: https://github.com/delightiq/diq-backend/pull/7003
+      - url: https://github.com/owner/my-app/pull/7003
         stack: 2
 ```
 
@@ -237,7 +237,7 @@ state_version: 1
 generated_at: 2026-12-11T12:00:00Z        # last successful poll
 poll_error: ""                            # last poll error, "" if healthy
 prs:
-  "https://github.com/delightiq/diq-backend/pull/7002":
+  "https://github.com/owner/my-app/pull/7002":
     snapshot: {…GitHub fields, §5…}
     baseline: false                       # first-ever snapshot already MERGED/CLOSED (§5)
     archived: false                       # stamped every poll (D19): feature archived in that poll's tracking; prior true→now false = unarchive reseed
@@ -262,7 +262,7 @@ features:                                 # v2 per-feature state, keyed by featu
 
 - **v2 additions (additive within schema v1; `StateSchema` entries required for every key above):** per-PR `event_values` stores two strings per D17 dimension, `{observed, fired}` (presence is map-key presence — `""` is a legit value; migration: absent on upgrade = seed both to current on first v2 poll, D15; v1 `fired` strings are **not** converted and are ignored). For `self_reviewed`/`team_asked`/`status_changed`, `EventValues.observed` **is** the persisted last-seen value (flag timestamp / previous derived status) — there are no separate last-seen fields. `reminder_due` is excluded from D17 (§7.2) and keeps `last_reminded_at`. Per-PR `last_poll_at` advances only on successful fetch of that PR (global `generated_at` does not advance on partial polls). Per-feature `{aggregates: {event: bool}}` is **GC'd each poll** to names present in tracking (rename orphans collected; renamed feature re-seeds); accepted limitation: feature deleted+recreated with same name (or PR untrack+retrack) *within one poll interval* keeps old state (GC runs at poll; daemon is sole state writer) — same class as §5 PR GC. Archived features: state retained, not fetched (D19); the per-PR `archived` stamp is set every poll, and unarchive reseeds (stored aggregate bools cleared on the unarchive-detecting poll before re-seed; schedule slots re-baseline, §8.7). Per entry+schedule `{last_fired_slot, cron, timezone}` (no evaluated-at watermark, §8.7) is GC'd with PR untrack / feature delete / schedule removal (absent schedule name → dropped). Old binary reading new state ignores additions. Single atomic write per poll unchanged; the poll-time snapshot (§8.6) is built from the same tracking/config decode that produced the events.
 
-`ui.yaml` (TUI-owned, separate file): `collapsed: [{feature: "Entity resolution", repo: null}, {feature: "Entity resolution", repo: "delightiq/diq-backend"}]` — **structured entries, never `"feature/repo"` path strings**, because feature names may contain `/`.
+`ui.yaml` (TUI-owned, separate file): `collapsed: [{feature: "Entity resolution", repo: null}, {feature: "Entity resolution", repo: "owner/my-app"}]` — **structured entries, never `"feature/repo"` path strings**, because feature names may contain `/`.
 
 ---
 
@@ -750,11 +750,11 @@ BubbleTea app. Layout: full-height tree (main pane) + optional bottom/right deta
 
 ```
 ▾ Entity resolution                                          ● 2 need you · 1 waiting
-  ▾ delightiq/diq-backend                                    ● 1 conflict
+  ▾ owner/my-app                                    ● 1 conflict
       #7002  email/meeting APIs v2            [CHANGES REQ]  ⚠3 threads  stack 1/3
       #7003  models + migrations              [CI FAIL]     stack 2/3  blocked-by #7002
       #7004  handlers                         [SELF-REVIEW] stack 3/3  blocked-by #7002
-  ▸ delightiq/diq-frontend                                   ✓ all green
+  ▸ owner/my-web                                   ✓ all green
 ▾ Canon timezone                                    ✓ Done — 4/4 merged
 ```
 

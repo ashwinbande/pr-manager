@@ -62,8 +62,8 @@ func writeCLIFixture(t *testing.T, dir, generatedAt, pollError string) {
 	configYAML := `config_version: 1
 poll_interval_seconds: 90
 repos:
-  - name: delightiq/diq-backend
-  - name: delightiq/diq-frontend
+  - name: owner/my-app
+  - name: owner/my-web
     require_ci: false
 `
 	trackingYAML := `tracking_version: 1
@@ -71,44 +71,44 @@ features:
   - name: Entity resolution
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
         self_reviewed_at: 2026-12-11T09:00:00Z
         team_asked_at: 2026-12-11T10:00:00Z
         snoozed_until: 2026-12-13T09:00:00Z
-      - url: https://github.com/delightiq/diq-backend/pull/7003
+      - url: https://github.com/owner/my-app/pull/7003
         stack: 2
-      - url: https://github.com/delightiq/diq-backend/pull/7004
+      - url: https://github.com/owner/my-app/pull/7004
         stack: 3
-      - url: https://github.com/delightiq/diq-frontend/pull/8001
+      - url: https://github.com/owner/my-web/pull/8001
         stack: 1
   - name: Canon timezone
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7100
+      - url: https://github.com/owner/my-app/pull/7100
         stack: 1
-      - url: https://github.com/delightiq/diq-backend/pull/7101
+      - url: https://github.com/owner/my-app/pull/7101
         stack: 2
   - name: Never polled
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7200
+      - url: https://github.com/owner/my-app/pull/7200
         stack: 1
   - name: Old stuff
     archived: true
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7300
+      - url: https://github.com/owner/my-app/pull/7300
         stack: 1
 `
 	stateYAML := `state_version: 1
 generated_at: __GENERATED__
 poll_error: "__POLL_ERROR__"
 prs:
-  "https://github.com/delightiq/diq-backend/pull/7002":
+  "https://github.com/owner/my-app/pull/7002":
     snapshot:
       number: 7002
       title: "email/meeting APIs v2"
-      url: "https://github.com/delightiq/diq-backend/pull/7002"
+      url: "https://github.com/owner/my-app/pull/7002"
       state: OPEN
       isDraft: false
       mergeable: MERGEABLE
@@ -149,11 +149,11 @@ prs:
     waiting_since: 2026-12-10T12:00:00Z
     cr_reviewers: ["alice"]
     unresolved_epoch: 0
-  "https://github.com/delightiq/diq-backend/pull/7003":
+  "https://github.com/owner/my-app/pull/7003":
     snapshot:
       number: 7003
       title: "models + migrations"
-      url: "https://github.com/delightiq/diq-backend/pull/7003"
+      url: "https://github.com/owner/my-app/pull/7003"
       state: OPEN
       isDraft: false
       mergeable: MERGEABLE
@@ -183,11 +183,11 @@ prs:
           login: dave
       unresolvedThreadCount: 0
     unresolved_epoch: 0
-  "https://github.com/delightiq/diq-backend/pull/7004":
+  "https://github.com/owner/my-app/pull/7004":
     snapshot:
       number: 7004
       title: "handlers"
-      url: "https://github.com/delightiq/diq-backend/pull/7004"
+      url: "https://github.com/owner/my-app/pull/7004"
       state: OPEN
       isDraft: false
       mergeable: MERGEABLE
@@ -209,11 +209,11 @@ prs:
       reviewRequests: []
       unresolvedThreadCount: 0
     unresolved_epoch: 0
-  "https://github.com/delightiq/diq-frontend/pull/8001":
+  "https://github.com/owner/my-web/pull/8001":
     snapshot:
       number: 8001
       title: "timezone picker"
-      url: "https://github.com/delightiq/diq-frontend/pull/8001"
+      url: "https://github.com/owner/my-web/pull/8001"
       state: OPEN
       isDraft: false
       mergeable: MERGEABLE
@@ -235,11 +235,11 @@ prs:
       reviewRequests: []
       unresolvedThreadCount: 0
     unresolved_epoch: 0
-  "https://github.com/delightiq/diq-backend/pull/7100":
+  "https://github.com/owner/my-app/pull/7100":
     snapshot:
       number: 7100
       title: "canon base"
-      url: "https://github.com/delightiq/diq-backend/pull/7100"
+      url: "https://github.com/owner/my-app/pull/7100"
       state: MERGED
       isDraft: false
       mergeable: MERGEABLE
@@ -262,11 +262,11 @@ prs:
       reviewRequests: []
       unresolvedThreadCount: 0
     unresolved_epoch: 0
-  "https://github.com/delightiq/diq-backend/pull/7101":
+  "https://github.com/owner/my-app/pull/7101":
     snapshot:
       number: 7101
       title: "canon top"
-      url: "https://github.com/delightiq/diq-backend/pull/7101"
+      url: "https://github.com/owner/my-app/pull/7101"
       state: MERGED
       isDraft: false
       mergeable: MERGEABLE
@@ -289,11 +289,11 @@ prs:
       reviewRequests: []
       unresolvedThreadCount: 0
     unresolved_epoch: 0
-  "https://github.com/delightiq/diq-backend/pull/7300":
+  "https://github.com/owner/my-app/pull/7300":
     snapshot:
       number: 7300
       title: "archived merged"
-      url: "https://github.com/delightiq/diq-backend/pull/7300"
+      url: "https://github.com/owner/my-app/pull/7300"
       state: MERGED
       isDraft: false
       mergeable: MERGEABLE
@@ -362,7 +362,7 @@ func TestPRShowGoldens(t *testing.T) {
 	dir := t.TempDir()
 	writeCLIFixture(t, dir, freshGeneratedAt, "")
 
-	stdout, stderr := mustRunPinned(t, dir, "pr", "show", "delightiq/diq-backend#7002")
+	stdout, stderr := mustRunPinned(t, dir, "pr", "show", "owner/my-app#7002")
 	if stderr != "" {
 		t.Fatalf("pr show stderr = %q", stderr)
 	}
@@ -373,7 +373,7 @@ func TestPRShowGoldens(t *testing.T) {
 		}
 	}
 
-	code, stdout, stderr := runPinned(argsFor(dir, "--json", "pr", "show", "delightiq/diq-backend#7002")...)
+	code, stdout, stderr := runPinned(argsFor(dir, "--json", "pr", "show", "owner/my-app#7002")...)
 	if code != 0 || stderr != "" {
 		t.Fatalf("pr show --json exit=%d stderr=%q", code, stderr)
 	}
@@ -399,13 +399,13 @@ func TestPRShowNoSnapshotBothModes(t *testing.T) {
 	dir := t.TempDir()
 	writeCLIFixture(t, dir, freshGeneratedAt, "")
 
-	stdout, _ := mustRunPinned(t, dir, "pr", "show", "delightiq/diq-backend#7200")
+	stdout, _ := mustRunPinned(t, dir, "pr", "show", "owner/my-app#7200")
 	for _, want := range []string{"[NO-SNAPSHOT]", "status: unknown", "snapshot: none (no snapshot — never polled)"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("no-snapshot text missing %q:\n%s", want, stdout)
 		}
 	}
-	code, stdout, stderr := runPinned(argsFor(dir, "--json", "pr", "show", "7200", "--repo", "delightiq/diq-backend")...)
+	code, stdout, stderr := runPinned(argsFor(dir, "--json", "pr", "show", "7200", "--repo", "owner/my-app")...)
 	if code != 0 {
 		t.Fatalf("bare-number show exit=%d stderr=%q", code, stderr)
 	}
@@ -429,7 +429,7 @@ func TestPRListFiltersAndValidation(t *testing.T) {
 	if !strings.Contains(stdout, "Done") || strings.Contains(stdout, "7002") {
 		t.Errorf("feature filter output:\n%s", stdout)
 	}
-	stdout, _ = mustRunPinned(t, dir, "pr", "list", "--repo", "delightiq/diq-frontend")
+	stdout, _ = mustRunPinned(t, dir, "pr", "list", "--repo", "owner/my-web")
 	if !strings.Contains(stdout, "#8001") || strings.Contains(stdout, "#7002") {
 		t.Errorf("repo filter output:\n%s", stdout)
 	}
@@ -479,7 +479,7 @@ func TestPRListFiltersAndValidation(t *testing.T) {
 	}
 	// pr show bad refs: exit 2.
 	for _, rest := range [][]string{
-		{"pr", "show", "delightiq/diq-backend#9999"},
+		{"pr", "show", "owner/my-app#9999"},
 		{"pr", "show", "7200"}, // bare number without --repo
 		{"pr", "show", "a", "b"},
 		{"pr", "show", "--bogus"},
@@ -530,7 +530,7 @@ func TestPRReadFreshnessRequireFreshExit5(t *testing.T) {
 		t.Errorf("require-fresh stderr hint = %q, want a hint naming 'daemon status'/'doctor'", staleEnv.Error.Hint)
 	}
 	// pr show shares the helper: same JSON stale envelope on stderr.
-	code, stdout, stderr = runPinned(argsFor(dir, "--json", "pr", "show", "delightiq/diq-backend#7002", "--require-fresh")...)
+	code, stdout, stderr = runPinned(argsFor(dir, "--json", "pr", "show", "owner/my-app#7002", "--require-fresh")...)
 	if code != 5 {
 		t.Fatalf("require-fresh stale show --json exit=%d, want 5; stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -542,7 +542,7 @@ func TestPRReadFreshnessRequireFreshExit5(t *testing.T) {
 	if staleEnv.OK || staleEnv.Error.Code != "stale_state" {
 		t.Errorf("require-fresh stale show stderr envelope = %+v, want stale_state", staleEnv.Error)
 	}
-	code, stdout, stderr = runPinned(argsFor(dir, "pr", "show", "delightiq/diq-backend#7002", "--require-fresh")...)
+	code, stdout, stderr = runPinned(argsFor(dir, "pr", "show", "owner/my-app#7002", "--require-fresh")...)
 	if code != 5 || !strings.Contains(stdout, "daemon stale") {
 		t.Fatalf("require-fresh stale show exit=%d out=%q, want 5 labelled", code, stdout)
 	}
@@ -555,7 +555,7 @@ func TestPRReadFreshnessRequireFreshExit5(t *testing.T) {
 	// Stale by poll_error even with a recent generated_at.
 	dir2 := t.TempDir()
 	writeCLIFixture(t, dir2, freshGeneratedAt, "gh boom")
-	code, stdout, _ = runPinned(argsFor(dir2, "--json", "pr", "show", "delightiq/diq-backend#7002", "--require-fresh")...)
+	code, stdout, _ = runPinned(argsFor(dir2, "--json", "pr", "show", "owner/my-app#7002", "--require-fresh")...)
 	if code != 5 {
 		t.Fatalf("poll_error show exit=%d, want 5; stdout=%q", code, stdout)
 	}
@@ -597,7 +597,7 @@ func TestFeatureReadsCarryFreshnessAndSnakeCase(t *testing.T) {
 	// Task 6 keys name/prs/reminder unchanged), reminder snake_case.
 	dir2 := t.TempDir()
 	for name, content := range map[string]string{
-		"config.yaml": "config_version: 1\npoll_interval_seconds: 90\nrepos:\n  - name: delightiq/diq-backend\n",
+		"config.yaml": "config_version: 1\npoll_interval_seconds: 90\nrepos:\n  - name: owner/my-app\n",
 		"tracking.yaml": `tracking_version: 1
 features:
   - name: WithReminder
@@ -606,7 +606,7 @@ features:
       timeout_hours: 72
       repeat_hours: 12
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002
+      - url: https://github.com/owner/my-app/pull/7002
         stack: 1
         reminder:
           timeout_hours: 5

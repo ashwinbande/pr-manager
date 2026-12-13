@@ -263,12 +263,12 @@ func writeScenario(t *testing.T, payloads ...map[string]any) string {
 // --- config/tracking/state helpers -------------------------------------------
 
 const (
-	backendRepo  = "delightiq/diq-backend"
-	frontendRepo = "delightiq/diq-frontend"
-	backend7002  = "https://github.com/delightiq/diq-backend/pull/7002"
-	backend7003  = "https://github.com/delightiq/diq-backend/pull/7003"
-	backend7004  = "https://github.com/delightiq/diq-backend/pull/7004"
-	frontend8001 = "https://github.com/delightiq/diq-frontend/pull/8001"
+	backendRepo  = "owner/my-app"
+	frontendRepo = "owner/my-web"
+	backend7002  = "https://github.com/owner/my-app/pull/7002"
+	backend7003  = "https://github.com/owner/my-app/pull/7003"
+	backend7004  = "https://github.com/owner/my-app/pull/7004"
+	frontend8001 = "https://github.com/owner/my-web/pull/8001"
 )
 
 func writeConfig(t *testing.T, st *store.Store) {
@@ -558,8 +558,8 @@ func TestPerRepoFailureIsolationAndBackoff(t *testing.T) {
 		t.Fatalf("poll1 result = %+v, want Fetched=2", res)
 	}
 	invs := readInvocations(t, logPath)
-	if len(invs) != 2 || invs[0].owner != "delightiq" || invs[0].name != "diq-backend" ||
-		invs[1].owner != "delightiq" || invs[1].name != "diq-frontend" {
+	if len(invs) != 2 || invs[0].owner != "owner" || invs[0].name != "my-app" ||
+		invs[1].owner != "owner" || invs[1].name != "my-web" {
 		t.Fatalf("poll1 invocations = %+v, want one per repo in tracking order (backend, frontend)", invs)
 	}
 	poll1Generated := *now
@@ -747,17 +747,17 @@ func TestCRReviewersAddPersistRemoveAcrossPolls(t *testing.T) {
 }
 
 func TestParsePRURLAndBackoffHelpers(t *testing.T) {
-	repo, n, err := poll.ParsePRURL("https://github.com/delightiq/diq-backend/pull/7002")
+	repo, n, err := poll.ParsePRURL("https://github.com/owner/my-app/pull/7002")
 	if err != nil || repo != backendRepo || n != 7002 {
 		t.Errorf("ParsePRURL valid = %q %d %v, want %s 7002 nil", repo, n, err, backendRepo)
 	}
 	for _, bad := range []string{
-		"https://example.com/delightiq/diq-backend/pull/7002",
-		"http://github.com/delightiq/diq-backend/pull/7002",
-		"https://github.com/delightiq/diq-backend/issues/7002",
-		"https://github.com/delightiq/diq-backend/pull/0",
-		"https://github.com/delightiq/diq-backend/pull/7002/files",
-		"https://github.com/delightiq/diq-backend/pull/abc",
+		"https://example.com/owner/my-app/pull/7002",
+		"http://github.com/owner/my-app/pull/7002",
+		"https://github.com/owner/my-app/issues/7002",
+		"https://github.com/owner/my-app/pull/0",
+		"https://github.com/owner/my-app/pull/7002/files",
+		"https://github.com/owner/my-app/pull/abc",
 		"",
 	} {
 		if _, _, err := poll.ParsePRURL(bad); err == nil {

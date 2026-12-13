@@ -4,7 +4,7 @@
       "p7004": {
         "number": 7004,
         "title": "legacy status contexts",
-        "url": "https://github.com/delightiq/diq-backend/pull/7004",
+        "url": "https://github.com/owner/my-app/pull/7004",
         "state": "OPEN",
         "isDraft": true,
         "mergeable": "UNKNOWN",

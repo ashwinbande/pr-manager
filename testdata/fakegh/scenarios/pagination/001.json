@@ -4,7 +4,7 @@
       "p7003": {
         "number": 7003,
         "title": "paginated reviews",
-        "url": "https://github.com/delightiq/diq-backend/pull/7003",
+        "url": "https://github.com/owner/my-app/pull/7003",
         "state": "OPEN",
         "isDraft": false,
         "mergeable": "MERGEABLE",

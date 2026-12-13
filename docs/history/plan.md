@@ -48,7 +48,7 @@ Everything is sequential: each module's contract (types in `store`, snapshot sha
 
 ## Open questions
 
-- **Task 0 (blocking):** repo home — new repo under `delightiq` on GitHub, or a local-only repo on this Mac? Name (`pr-manager` placeholder, SPEC §18) and Go module path follow from it.
+- **Task 0 (blocking):** repo home — new repo under `owner` on GitHub, or a local-only repo on this Mac? Name (`pr-manager` placeholder, SPEC §18) and Go module path follow from it.
 - Minimum macOS version to target (launchd `bootstrap` API availability) — assumed modern macOS (14+) until Task 0 decides otherwise.
 - Binary distribution for v1: `go build` locally only, assumed. Packaging (Homebrew tap etc.) is post-v1.
 

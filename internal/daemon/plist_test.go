@@ -317,7 +317,7 @@ func TestManagerInstallStatusRestartUninstallWithFakeLaunchctl(t *testing.T) {
 	if err := st.SaveState(&store.State{
 		StateVersion:            1,
 		GeneratedAt:             &generated,
-		PollError:               pollErrAt.Format(time.RFC3339) + ": delightiq/diq-backend: simulated failure",
+		PollError:               pollErrAt.Format(time.RFC3339) + ": owner/my-app: simulated failure",
 		PollErrorAt:             &pollErrAt,
 		ConsecutivePollFailures: 2,
 		NextPollDelaySeconds:    180,

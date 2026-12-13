@@ -4,7 +4,7 @@
       "p7002": {
         "number": 7002,
         "title": "email/meeting APIs v2",
-        "url": "https://github.com/delightiq/diq-backend/pull/7002",
+        "url": "https://github.com/owner/my-app/pull/7002",
         "author": { "login": "owner1" },
         "state": "OPEN",
         "isDraft": false,

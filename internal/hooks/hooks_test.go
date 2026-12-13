@@ -24,10 +24,10 @@ func intPtr(v int) *int { return &v }
 func testContext(dir string) engine.EventContext {
 	return engine.EventContext{
 		Event:           engine.EventCIFailed,
-		PRURL:           "https://github.com/delightiq/diq-backend/pull/7002",
+		PRURL:           "https://github.com/owner/my-app/pull/7002",
 		Number:          7002,
 		Title:           "email/meeting APIs v2",
-		Repo:            "delightiq/diq-backend",
+		Repo:            "owner/my-app",
 		Feature:         "Entity resolution",
 		Reviewers:       []string{"carol", "backend-reviewers"},
 		FailingChecks:   []string{"build", "lint"},

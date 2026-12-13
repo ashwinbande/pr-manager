@@ -60,8 +60,8 @@ func mustRun(t *testing.T, dir string, rest ...string) (string, string) {
 }
 
 const (
-	cliBackend7002 = "https://github.com/delightiq/diq-backend/pull/7002"
-	cliBackend7003 = "https://github.com/delightiq/diq-backend/pull/7003"
+	cliBackend7002 = "https://github.com/owner/my-app/pull/7002"
+	cliBackend7003 = "https://github.com/owner/my-app/pull/7003"
 )
 
 func TestCLIAgentSequence(t *testing.T) {
@@ -89,7 +89,7 @@ func TestCLIAgentSequence(t *testing.T) {
 	}
 
 	// mark self-reviewed via owner/repo#number (json)
-	code, stdout, stderr = runCapture(argsFor(dir, "--json", "pr", "mark", "self-reviewed", "delightiq/diq-backend#7002")...)
+	code, stdout, stderr = runCapture(argsFor(dir, "--json", "pr", "mark", "self-reviewed", "owner/my-app#7002")...)
 	if code != 0 {
 		t.Fatalf("mark exit=%d stderr=%q", code, stderr)
 	}
@@ -99,7 +99,7 @@ func TestCLIAgentSequence(t *testing.T) {
 		t.Fatalf("pr.self_reviewed_at missing: %v", pr)
 	}
 	// Re-mark: idempotent noop.
-	code, stdout, stderr = runCapture(argsFor(dir, "--json", "pr", "mark", "self-reviewed", "delightiq/diq-backend#7002")...)
+	code, stdout, stderr = runCapture(argsFor(dir, "--json", "pr", "mark", "self-reviewed", "owner/my-app#7002")...)
 	if code != 0 {
 		t.Fatalf("re-mark exit=%d stderr=%q", code, stderr)
 	}
@@ -304,32 +304,32 @@ func TestCLIPRREFVariants(t *testing.T) {
 	initViaCLI(t, dir)
 	mustRun(t, dir, "feature", "create", "Alpha")
 	mustRun(t, dir, "pr", "add", cliBackend7002, "--feature", "Alpha")
-	mustRun(t, dir, "pr", "add", "https://github.com/delightiq/diq-frontend/pull/7002", "--feature", "Alpha")
+	mustRun(t, dir, "pr", "add", "https://github.com/owner/my-web/pull/7002", "--feature", "Alpha")
 
 	// Bare number without --repo: exit 2 with both candidates.
 	code, _, stderr := runCapture(argsFor(dir, "pr", "mark", "self-reviewed", "7002")...)
 	if code != 2 {
 		t.Fatalf("bare number exit=%d, want 2; stderr=%q", code, stderr)
 	}
-	for _, want := range []string{"diq-backend#7002", "diq-frontend#7002"} {
+	for _, want := range []string{"my-app#7002", "my-web#7002"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("bare-number stderr %q missing candidate %s", stderr, want)
 		}
 	}
 
 	// Number with --repo resolves the frontend one.
-	stdout, _ := mustRun(t, dir, "--json", "pr", "mark", "self-reviewed", "7002", "--repo", "delightiq/diq-frontend")
+	stdout, _ := mustRun(t, dir, "--json", "pr", "mark", "self-reviewed", "7002", "--repo", "owner/my-web")
 	env := decodeJSONEnvelope(t, stdout)
 	u := dataMap(t, env)["pr"].(map[string]any)["url"]
-	if u != "https://github.com/delightiq/diq-frontend/pull/7002" {
+	if u != "https://github.com/owner/my-web/pull/7002" {
 		t.Errorf("resolved url = %v, want frontend 7002", u)
 	}
 	// owner/repo#number and full URL forms.
-	mustRun(t, dir, "pr", "mark", "team-asked", "delightiq/diq-backend#7002")
+	mustRun(t, dir, "pr", "mark", "team-asked", "owner/my-app#7002")
 	mustRun(t, dir, "pr", "mark", "team-asked", cliBackend7002) // within a minute: noop, still exit 0
 
 	// Unknown PRREF: exit 2.
-	code, _, stderr = runCapture(argsFor(dir, "pr", "mark", "self-reviewed", "delightiq/diq-backend#424242")...)
+	code, _, stderr = runCapture(argsFor(dir, "pr", "mark", "self-reviewed", "owner/my-app#424242")...)
 	if code != 2 || !strings.Contains(stderr, "candidates") {
 		t.Errorf("unknown PRREF exit=%d stderr=%q, want 2 with candidates", code, stderr)
 	}
@@ -398,12 +398,12 @@ func TestCLIMoveStackAndUsage(t *testing.T) {
 	mustRun(t, dir, "pr", "add", cliBackend7002, cliBackend7003, "--feature", "A")
 
 	// pr add without --feature: exit 2.
-	code, _, stderr := runCapture(argsFor(dir, "pr", "add", "https://github.com/delightiq/diq-backend/pull/7004")...)
+	code, _, stderr := runCapture(argsFor(dir, "pr", "add", "https://github.com/owner/my-app/pull/7004")...)
 	if code != 2 || !strings.Contains(stderr, "--feature") {
 		t.Errorf("add without feature exit=%d stderr=%q, want 2 naming --feature", code, stderr)
 	}
 	// Unknown feature: exit 2 with candidates.
-	code, _, stderr = runCapture(argsFor(dir, "pr", "add", "https://github.com/delightiq/diq-backend/pull/7004", "--feature", "Nope")...)
+	code, _, stderr = runCapture(argsFor(dir, "pr", "add", "https://github.com/owner/my-app/pull/7004", "--feature", "Nope")...)
 	if code != 2 || !strings.Contains(stderr, "Alpha") && !strings.Contains(stderr, "A, B") && !strings.Contains(stderr, "known features") {
 		t.Errorf("add to unknown feature exit=%d stderr=%q, want 2 with candidates", code, stderr)
 	}

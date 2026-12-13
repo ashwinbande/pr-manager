@@ -46,7 +46,7 @@ func loadPair(t *testing.T, cfgYAML, trackYAML string) (*store.NodeFile, *store.
 	return cfgFile, trFile
 }
 
-const a6CleanConfig = "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\n"
+const a6CleanConfig = "config_version: 1\nrepos:\n  - name: owner/my-app\n"
 
 func TestValidateGlobalVarsConfigBar(t *testing.T) {
 	big := strings.Repeat("x", 130<<10)
@@ -83,10 +83,10 @@ func TestValidateGlobalVarsConfigBar(t *testing.T) {
 }
 
 func TestValidateGlobalVarRefsDefinedNowhere(t *testing.T) {
-	cfg := "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\nvars:\n  known: G\n" +
+	cfg := "config_version: 1\nrepos:\n  - name: owner/my-app\nvars:\n  known: G\n" +
 		"hooks:\n  ci_failed:\n    - command: 'echo {{vars.known}} {{vars.missing}}'\n"
 	trackingDefines := "tracking_version: 1\nfeatures:\n  - name: Feature\n    prs:\n" +
-		"      - url: https://github.com/delightiq/diq-backend/pull/7002\n        stack: 1\n" +
+		"      - url: https://github.com/owner/my-app/pull/7002\n        stack: 1\n" +
 		"        vars:\n          missing: P\n"
 	trackingEmpty := "tracking_version: 1\nfeatures:\n  - name: Feature\n"
 
@@ -126,7 +126,7 @@ func TestValidateGlobalVarRefsDefinedNowhere(t *testing.T) {
 
 func trackingWithFeaturePR(featureExtra, prExtra string) string {
 	return "tracking_version: 1\nfeatures:\n  - name: Feature\n" + featureExtra +
-		"    prs:\n      - url: https://github.com/delightiq/diq-backend/pull/7002\n        stack: 1\n" + prExtra
+		"    prs:\n      - url: https://github.com/owner/my-app/pull/7002\n        stack: 1\n" + prExtra
 }
 
 func TestValidateTrackingBar(t *testing.T) {
@@ -269,7 +269,7 @@ func TestValidateAllCyclicVarsAnchor(t *testing.T) {
 	// at both entries (path-set, not a global visited set).
 	tracking = "tracking_version: 1\nfeatures:\n  - name: Feature\n" +
 		"    vars: &shared\n      sib: 1\n" +
-		"    prs:\n      - url: https://github.com/delightiq/diq-backend/pull/7002\n        vars: *shared\n"
+		"    prs:\n      - url: https://github.com/owner/my-app/pull/7002\n        vars: *shared\n"
 	_, trFile = loadPair(t, a6CleanConfig, tracking)
 	keys := allTrackingVarKeys(trFile.Doc())
 	if !keys["sib"] {
@@ -282,7 +282,7 @@ func TestValidateAllCyclicVarsAnchor(t *testing.T) {
 // tracking) is not a validate error (it skips at runtime instead),
 // and $PR_MANAGER_SCOPE is a known env var (env-only, no placeholder).
 func TestValidateKeybindingVarsExemptFromKnownVarCheck(t *testing.T) {
-	cfg := "config_version: 1\nrepos:\n  - name: delightiq/diq-backend\n" +
+	cfg := "config_version: 1\nrepos:\n  - name: owner/my-app\n" +
 		"keybindings:\n  G: 'echo {{vars.nowhere}} \"$PR_MANAGER_VAR_NOWHERE\"'\n  H: 'echo \"$PR_MANAGER_SCOPE\"'\n"
 	for _, tracking := range []string{"", "tracking_version: 1\nfeatures: []\n"} {
 		cfgFile, trFile := loadPair(t, cfg, tracking)

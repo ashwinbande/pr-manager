@@ -4,7 +4,7 @@
       "p7006": {
         "number": 7006,
         "title": "deleted reviewer",
-        "url": "https://github.com/delightiq/diq-backend/pull/7006",
+        "url": "https://github.com/owner/my-app/pull/7006",
         "state": "OPEN",
         "isDraft": false,
         "mergeable": "MERGEABLE",

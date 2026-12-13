@@ -49,15 +49,15 @@ features:
   - name: Entity resolution
     archived: false
     prs:
-      - url: https://github.com/delightiq/diq-backend/pull/7002 # email/meeting APIs
+      - url: https://github.com/owner/my-app/pull/7002 # email/meeting APIs
         stack: 1
         self_reviewed_at: 2026-12-11T10:00:00Z # when I looked at it
-      - url: https://github.com/delightiq/diq-backend/pull/7003
+      - url: https://github.com/owner/my-app/pull/7003
         stack: 2
 `
 
-const pr7002URL = "https://github.com/delightiq/diq-backend/pull/7002"
-const pr7003URL = "https://github.com/delightiq/diq-backend/pull/7003"
+const pr7002URL = "https://github.com/owner/my-app/pull/7002"
+const pr7003URL = "https://github.com/owner/my-app/pull/7003"
 
 // setSelfReviewedAt returns a mutation that sets self_reviewed_at on the PR
 // with the given URL, preserving comments via MappingSet.
