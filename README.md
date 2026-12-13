@@ -289,7 +289,7 @@ feature one row down/up and save immediately.
 `hooks list|test|log`, `daemon run|install|uninstall|restart|status|poll`,
 `completion bash|zsh|fish`, `commands`, `skills list|search|read|add`,
 `agent setup`.
-Every command supports `--json` (envelope above) with stable exit codes
+Commands support `--json` (envelope above; exceptions: `version` and `completion` print plain text) with stable exit codes
 (0 ok · 2 usage/config · 3 `gh` failure · 4 safeguard-blocked ·
 5 stale when `--require-fresh` is passed), so agents and scripts can
 drive the whole tool non-interactively.

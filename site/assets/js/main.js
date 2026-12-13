@@ -37,15 +37,23 @@ document.querySelectorAll('[data-tabs]').forEach(function(group){
 /* Copy buttons on every <pre> */
 document.querySelectorAll('pre').forEach(function(pre){
   if(pre.querySelector('.copy-btn') || !pre.querySelector('code')) return;
+  var ctx='code block'; var prev=pre.previousElementSibling;
+  while(prev && !/H[1234]/.test(prev.tagName)) prev=prev.previousElementSibling;
+  var first=(pre.querySelector('code').innerText||'').trim().split('\n')[0].slice(0,60);
+  if(prev && prev.innerText.trim()) ctx=prev.innerText.trim().slice(0,60);
+  else if(first) ctx=first;
   var b=document.createElement('button'); b.type='button'; b.className='btn copy-btn'; b.textContent='Copy';
-  b.setAttribute('aria-label','Copy code block');
+  b.setAttribute('aria-label','Copy: '+ctx);
   b.addEventListener('click',function(){
     var text=pre.querySelector('code').innerText.trim();
-    function done(){ b.textContent='Copied ✓'; announce('Copied to clipboard'); setTimeout(function(){b.textContent='Copy';},1800); }
-    if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(text).then(done,function(){fallback();}); }
-    else fallback();
+    function ok(){ b.textContent='Copied ✓'; announce('Copied to clipboard'); setTimeout(function(){b.textContent='Copy';},1800); }
+    function fail(){ b.textContent='Copy failed — select text'; announce('Copy failed; select the text manually'); setTimeout(function(){b.textContent='Copy';},2200); }
     function fallback(){ var r=document.createRange(); r.selectNodeContents(pre.querySelector('code'));
-      var s=window.getSelection(); s.removeAllRanges(); s.addRange(r); try{document.execCommand('copy');}catch(e){} done(); }
+      var s=window.getSelection(); s.removeAllRanges(); s.addRange(r);
+      var done=false; try{done=document.execCommand('copy');}catch(e){}
+      s.removeAllRanges(); done?ok():fail(); }
+    if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(text).then(ok,fallback); }
+    else fallback();
   });
   pre.appendChild(b);
 });
@@ -63,7 +71,7 @@ if(cmdSearch){
   }
   cmdSearch.addEventListener('input',filterCmd); filterCmd();
   document.addEventListener('keydown',function(e){
-    if(e.key==='/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)){ e.preventDefault(); cmdSearch.focus(); }
+    if(e.key==='/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !document.activeElement.isContentEditable){ e.preventDefault(); cmdSearch.focus(); }
     if(e.key==='Escape' && document.activeElement===cmdSearch){ cmdSearch.value=''; filterCmd(); cmdSearch.blur(); }
   });
 }
@@ -73,9 +81,10 @@ var chips=[].slice.call(document.querySelectorAll('.chip[data-filter]'));
 var erows=[].slice.call(document.querySelectorAll('#eventTable tbody tr'));
 var ecount=document.getElementById('eventCount');
 function filterEvents(f){
-  var n=0; erows.forEach(function(r){ var show=f==='all'||r.dataset.kind===f||(f==='schedule'&&r.dataset.kind==='schedule');
-    r.style.display=show?'':'none'; if(show)n++; });
-  if(ecount) ecount.textContent=n+' events shown';
+  var bindable=0,total=0; erows.forEach(function(r){ var show=f==='all'||r.dataset.kind===f||(f==='schedule'&&r.dataset.kind==='schedule');
+    r.style.display=show?'':'none';
+    if(show){ var c=r.querySelectorAll('td:first-child code').length; total+=c; if(r.dataset.kind!=='schedule') bindable+=c; } });
+  if(ecount) ecount.textContent=bindable+' bindable events shown'+(total>bindable?' + '+(total-bindable)+' pseudo-event':'')+' ('+total+' named)';
 }
 chips.forEach(function(c){ c.addEventListener('click',function(){
   chips.forEach(function(x){ var on=x===c; x.classList.toggle('active',on); x.setAttribute('aria-pressed',String(on)); });
@@ -87,8 +96,8 @@ filterEvents('all');
 var pane=document.querySelector('.detail-pane');
 document.querySelectorAll('.keychips button').forEach(function(btn){
   btn.addEventListener('click',function(){
-    document.querySelectorAll('.keychips button').forEach(function(x){x.classList.remove('active');});
-    btn.classList.add('active');
+    document.querySelectorAll('.keychips button').forEach(function(x){x.classList.remove('active'); x.setAttribute('aria-pressed','false');});
+    btn.classList.add('active'); btn.setAttribute('aria-pressed','true');
     if(pane){ pane.querySelector('.detail-key').innerHTML='<kbd>'+btn.dataset.key+'</kbd>';
       pane.querySelector('.detail-text').textContent=btn.dataset.detail; }
   });
@@ -97,37 +106,27 @@ document.querySelectorAll('.keychips button').forEach(function(btn){
 /* Hook builder */
 var hookEvent=document.getElementById('hookEvent'), hookKind=document.getElementById('hookKind');
 if(hookEvent && hookKind){
+  function Y(ev,line){return '# tracking.yaml \u2014 on this PR\'s entry:\nhooks:\n  '+ev+':\n    - '+line;}
+  function C(cmd,body){return 'pr-manager pr add-hook owner/my-app#7002 '+cmd+' --'+body;}
   var HOOKS={
-    review_approved:{desc:'Fires when an effective approval lands. Classic “stop context-switching, your PR is approved” moment.',
-      notify:{yaml:'hooks:\n  review_approved:\n    - notify: {body: "#{{pr_number}} approved in {{feature_name}}"}',
-              cli:'pr-manager feature add-hook "Entity resolution" review_approved \\\n  --notify-body "#{{pr_number}} approved in {{feature_name}}"'},
-      command:{yaml:'hooks:\n  review_approved:\n    - command: "terminal-notifier -title \\"#$PR_MANAGER_PR_NUMBER approved\\" -open $PR_MANAGER_PR_URL"',
-               cli:'pr-manager pr add-hook owner/my-app#7002 review_approved \\\n  --command "terminal-notifier -title \\"#$PR_MANAGER_PR_NUMBER approved\\" -open $PR_MANAGER_PR_URL"'}},
+    review_approved:{desc:'Fires when an effective approval lands \u2014 the classic \u201cstop context-switching\u201d moment.',
+      notify:{yaml:Y('review_approved','notify: {body: "#{{pr_number}} approved in {{feature}}"}'), cli:C('review_approved','notify-body "#{{pr_number}} approved in {{feature}}"')},
+      command:{yaml:Y('review_approved','command: "terminal-notifier -title \\"#$PR_MANAGER_PR_NUMBER approved\\" -open $PR_MANAGER_PR_URL"'), cli:C('review_approved','command "terminal-notifier -title \\"#$PR_MANAGER_PR_NUMBER approved\\" -open $PR_MANAGER_PR_URL"')}},
     ci_failed:{desc:'Fires when CI turns red. Ping the team channel instead of refreshing the PR page.',
-      notify:{yaml:'hooks:\n  ci_failed:\n    - notify: {body: "CI red: {{pr_url}}"}',
-              cli:'pr-manager pr add-hook owner/my-app#7002 ci_failed --notify-body "CI red: {{pr_url}}"'},
-      command:{yaml:'hooks:\n  ci_failed:\n    - command: "orca slack post \'#team\' --message \\"CI red: $PR_MANAGER_PR_URL\\""',
-               cli:'pr-manager pr add-hook owner/my-app#7002 ci_failed \\\n  --command "orca slack post \'#team\' --message \\"CI red: $PR_MANAGER_PR_URL\\""'}},
+      notify:{yaml:Y('ci_failed','notify: {body: "CI red: {{pr_url}}"}'), cli:C('ci_failed','notify-body "CI red: {{pr_url}}"')},
+      command:{yaml:Y('ci_failed','command: "orca slack post \'#team\' --message \\"CI red: $PR_MANAGER_PR_URL\\""'), cli:C('ci_failed','command "orca slack post \'#team\' --message \\"CI red: $PR_MANAGER_PR_URL\\""')}},
     reminder_due:{desc:'Fires when a review has waited past your timeout (default 48h, repeats 24h). The polite nudge, automated.',
-      notify:{yaml:'hooks:\n  reminder_due:\n    - notify: {body: "Waiting {{waiting_hours}}h: {{pr_url}}"}',
-              cli:'pr-manager pr add-hook owner/my-app#7002 reminder_due --notify-body "Waiting on review: {{pr_url}}"'},
-      command:{yaml:'hooks:\n  reminder_due:\n    - command: "orca slack post \'#team\' --message \\"Friendly ping: $PR_MANAGER_PR_URL waiting $PR_MANAGER_WAITING_HOURS h\\""',
-               cli:'pr-manager pr add-hook owner/my-app#7002 reminder_due \\\n  --command "orca slack post \'#team\' --message \\"Friendly ping: $PR_MANAGER_PR_URL\\""'}},
+      notify:{yaml:Y('reminder_due','notify: {body: "Waiting {{waiting}}h: {{pr_url}}"}'), cli:C('reminder_due','notify-body "Waiting {{waiting}}h: {{pr_url}}"')},
+      command:{yaml:Y('reminder_due','command: "orca slack post \'#team\' --message \\"Friendly ping: $PR_MANAGER_PR_URL waiting $PR_MANAGER_WAITING_HOURS h\\""'), cli:C('reminder_due','command "orca slack post \'#team\' --message \\"Friendly ping: $PR_MANAGER_PR_URL waiting $PR_MANAGER_WAITING_HOURS h\\""')}},
     stack_unblocked:{desc:'Fires when the lower PR in your stack clears. Time to rebase / self-review the next one.',
-      notify:{yaml:'hooks:\n  stack_unblocked:\n    - notify: {body: "{{feature_name}}: next PR unblocked — {{pr_url}}"}',
-              cli:'pr-manager pr add-hook owner/my-app#7004 stack_unblocked --notify-body "Unblocked: {{pr_url}}"'},
-      command:{yaml:'hooks:\n  stack_unblocked:\n    - command: "echo \'stack clear: $PR_MANAGER_PR_URL\' >> ~/stack-log.txt"',
-               cli:'pr-manager pr add-hook owner/my-app#7004 stack_unblocked --command "echo unblocked $PR_MANAGER_PR_URL"'}},
+      notify:{yaml:Y('stack_unblocked','notify: {body: "Unblocked in {{feature}}: {{pr_url}}"}'), cli:C('stack_unblocked','notify-body "Unblocked in {{feature}}: {{pr_url}}"')},
+      command:{yaml:Y('stack_unblocked','command: "echo \'stack clear: $PR_MANAGER_PR_URL\' >> ~/stack-log.txt"'), cli:C('stack_unblocked','command "echo \'stack clear: $PR_MANAGER_PR_URL\' >> ~/stack-log.txt"')}},
     ready_to_merge:{desc:'Fires when approved + CI green + no conflict + zero unresolved threads + not stack-blocked. Merge-ready, zero refreshing.',
-      notify:{yaml:'hooks:\n  ready_to_merge:\n    - notify: {title: "Ready to merge", body: "#{{pr_number}} is clear to merge"}',
-              cli:'pr-manager pr add-hook owner/my-app#7002 ready_to_merge \\\n  --notify-title "Ready to merge" --notify-body "#{{pr_number}} is clear to merge"'},
-      command:{yaml:'hooks:\n  ready_to_merge:\n    - command: "echo \'ready: $PR_MANAGER_PR_URL\' | tee -a ~/merge-queue.txt"',
-               cli:'pr-manager pr add-hook owner/my-app#7002 ready_to_merge --command "echo ready $PR_MANAGER_PR_URL"'}},
-    pr_merged:{desc:'Fires on merge. Great for cleanup scripts, changelog notes, or “next PR please” pings.',
-      notify:{yaml:'hooks:\n  pr_merged:\n    - notify: {body: "#{{pr_number}} merged 🎉"}',
-              cli:'pr-manager pr add-hook owner/my-app#7002 pr_merged --notify-body "#{{pr_number}} merged"'},
-      command:{yaml:'hooks:\n  pr_merged:\n    - command: "echo \'merged $PR_MANAGER_PR_URL at $(date)\' >> ~/merged.log"',
-               cli:'pr-manager pr add-hook owner/my-app#7002 pr_merged --command "echo merged $PR_MANAGER_PR_URL"'}},
+      notify:{yaml:Y('ready_to_merge','notify: {title: "Ready to merge", body: "#{{pr_number}} is clear to merge"}'), cli:'pr-manager pr add-hook owner/my-app#7002 ready_to_merge \\\n  --notify-title "Ready to merge" --notify-body "#{{pr_number}} is clear to merge"'},
+      command:{yaml:Y('ready_to_merge','command: "echo \'ready: $PR_MANAGER_PR_URL\' | tee -a ~/merge-queue.txt"'), cli:C('ready_to_merge','command "echo \'ready: $PR_MANAGER_PR_URL\' | tee -a ~/merge-queue.txt"')}},
+    pr_merged:{desc:'Fires on merge. Great for cleanup scripts, changelog notes, or \u201cnext PR please\u201d pings.',
+      notify:{yaml:Y('pr_merged','notify: {body: "#{{pr_number}} merged"}'), cli:C('pr_merged','notify-body "#{{pr_number}} merged"')},
+      command:{yaml:Y('pr_merged','command: "echo merged $PR_MANAGER_PR_URL >> ~/merged.log"'), cli:C('pr_merged','command "echo merged $PR_MANAGER_PR_URL >> ~/merged.log"')}},
   };
   var yEl=document.getElementById('hookYaml'), cEl=document.getElementById('hookCli'), tEl=document.getElementById('hookTest'), dEl=document.getElementById('hookDesc');
   function renderHook(){
@@ -144,18 +143,20 @@ var dialog=document.getElementById('palette'), pInput=document.getElementById('p
 var targets=[
   ['★ Hooks — build a hook (command / notify)','#hooks-live'],['★ Agents — agent-first tour','#agents-live'],
   ['Install — build, script, completion','#install'],['Quick start — 5 minutes','#quickstart'],
-  ['Config files — the four YAML files','#quickstart'],['TUI key map (interactive)','#tui'],
+  ['Config files — two you edit, two you must not','#files'],['TUI key map (interactive)','#tui'],
   ['CLI scenarios — track a stack','#cli'],['CLI cheat-sheet (searchable)','#cli'],
   ['Hooks & events catalog','#hooks'],['Schedules (cron)','#hooks'],
   ['Daemon — install, poll, status','#daemon'],['Merged PRs: keep or remove','#daemon'],
-  ['Agents — agent setup, commands, skills','#agents'],['Budgets & honest limits','#daemon'],
+  ['Agents — agent setup, commands, skills','#agents'],['Budgets & honest limits','#budgets'],
   ['FAQ','#faq'],['GitHub repository','https://github.com/ashwinbande/pr-manager']
 ];
 function renderPalette(q){
   pList.innerHTML=''; var hits=targets.filter(function(t){return !q||t[0].toLowerCase().indexOf(q)>-1;});
   hits.forEach(function(t,i){ var li=document.createElement('li');
     var a=document.createElement('a'); a.href=t[1]; a.textContent=t[0]; if(i===0)a.classList.add('active');
-    a.addEventListener('click',function(){ dialog.close(); });
+    a.addEventListener('click',function(e){ dialog.close();
+      var href=a.getAttribute('href');
+      if(href && href.charAt(0)==='#'){ var t=document.querySelector(href); if(t){ if(!t.hasAttribute('tabindex')) t.setAttribute('tabindex','-1'); setTimeout(function(){t.focus({preventScroll:true});},0); } } });
     li.appendChild(a); pList.appendChild(li); });
   if(!hits.length){ var li=document.createElement('li'); li.textContent='No matches — try “hooks” or “merge”.'; pList.appendChild(li); }
 }
@@ -165,13 +166,13 @@ document.addEventListener('keydown',function(e){
   if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='k'){ e.preventDefault(); dialog.open?dialog.close():openPalette(); }
   if(dialog.open && (e.key==='ArrowDown'||e.key==='ArrowUp')){
     var items=[].slice.call(pList.querySelectorAll('a')); if(!items.length)return;
-    var idx=items.findIndex(function(a){return a.classList.contains('active');});
-    idx=e.key==='ArrowDown'?(idx+1)%items.length:(idx-1+items.length)%items.length;
-    items.forEach(function(a,i){a.classList.toggle('active',i===idx);}); e.preventDefault();
-  }
-  if(dialog.open && e.key==='Enter'){
-    var act=pList.querySelector('a.active'); if(act && document.activeElement===pInput){ e.preventDefault(); dialog.close(); location.hash=act.getAttribute('href'); }
+    var idx=items.indexOf(document.activeElement);
+    idx = idx===-1 ? (e.key==='ArrowDown'?0:items.length-1)
+      : (e.key==='ArrowDown' ? Math.min(idx+1,items.length-1) : Math.max(idx-1,0));
+    items.forEach(function(a,i){a.classList.toggle('active',i===idx);});
+    items[idx].focus(); e.preventDefault();
   }
 });
 pInput.addEventListener('input',function(){renderPalette(pInput.value.trim().toLowerCase());});
+document.querySelectorAll('.tablewrap').forEach(function(w,i){ w.setAttribute('tabindex','0'); w.setAttribute('role','region'); w.setAttribute('aria-label','Scrollable table '+(i+1)); });
 })();

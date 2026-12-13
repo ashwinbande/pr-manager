@@ -14,7 +14,7 @@ rg -n 'src="/|href="/' site/                    # must print nothing (sub-path b
 ## Deploy
 
 - Owner sets once: repo **Settings → Pages → Source = GitHub Actions**.
-- Push to `main` (or the `Github-url-based-docs` branch) touching `site/**`
+- Merge to `main` (deploys only from `main`) touching `site/**`
   or the workflow → `pages` run publishes `site/`.
 - Verify: `gh run list --workflow pages.yml` green, then open the URL and
   check CSS/JS load (no 404s in DevTools Network).
@@ -30,5 +30,6 @@ Site claims mirror `README.md`/`SPEC.md`. When they change, update:
 - [ ] Install/completion ← `README.md` Build + completion (zsh: file, do not source)
 - [ ] `og.png` regenerated from `site/og.svg` if the tagline changes
 
-Known drift to re-check: `commands --json` omits `pr comments`/`pr reply`
-and `feature create --icon/--color` (site notes this under CLI).
+Validate every builder/example placeholder against
+`KnownPlaceholders` in `internal/config/command_names.go` before shipping
+site changes to hooks examples.

@@ -2,7 +2,7 @@ name: pages
 
 on:
   push:
-    branches: [main, Github-url-based-docs]
+    branches: [main]
     paths: [site/**, .github/workflows/pages.yml]
   workflow_dispatch:
 

@@ -46,7 +46,7 @@ var completionSpec = []completionNode{
 		desc: "Manage features", effect: "group"},
 	{path: "feature set-on-merged", flags: withGlobals(),
 		desc: "Set merged-PR handling for a feature: keep (default) or remove the PR entry after pr_merged hooks run (same value = noop)", args: "<name> keep|remove", effect: "local-write"},
-	{path: "feature create", flags: withGlobals("--add", "--var", "--as-list", "--stack", "--hook", "--schedule", "--self-reviewed", "--snooze", "--snooze-until", "--on-merged", "--skip-global-defaults"),
+	{path: "feature create", flags: withGlobals("--add", "--var", "--as-list", "--stack", "--hook", "--schedule", "--self-reviewed", "--snooze", "--snooze-until", "--on-merged", "--skip-global-defaults", "--icon", "--color"),
 		desc: "Create a feature or upsert-merge into an existing one (archived = exit 2), optionally adding PR URLs atomically (--add, repeatable), vars (--var/--as-list), JSON hooks/schedules (--hook/--schedule '[...]', scope defaults to feature), and marks (--self-reviewed, --snooze/--snooze-until); config.yaml defaults template copied at pr scope unless --skip-global-defaults; stack determined from base branches by default (--stack 0 = independent, --stack n>=1 single --add only)", args: "<name>", effect: "local-write"},
 	{path: "feature set-var", flags: withGlobals("--as-list"),
 		desc: "Set one feature var (scalar; --as-list comma-splits; same value = noop)", args: "<name> <key> <value>", effect: "local-write"},
@@ -78,7 +78,7 @@ var completionSpec = []completionNode{
 		desc: "Archive a feature (confirm-gated)", args: "<name>", effect: "local-write", requiresYes: true},
 	{path: "feature unarchive", flags: withGlobals(),
 		desc: "Unarchive a feature", args: "<name>", effect: "local-write"},
-	{path: "pr", words: []string{"list", "show", "add", "untrack", "move-feature", "stack", "mark", "snooze", "unsnooze", "set-var", "unset-var", "list-vars", "add-hook", "remove-hook", "list-hooks", "add-schedule", "add-schedule-action", "remove-schedule-action", "remove-schedule", "list-schedules", "apply-defaults", "open", "diff", "re-request", "approve", "comment", "merge"}, flags: withGlobals(),
+	{path: "pr", words: []string{"list", "show", "add", "untrack", "move-feature", "stack", "mark", "snooze", "unsnooze", "set-var", "unset-var", "list-vars", "add-hook", "remove-hook", "list-hooks", "add-schedule", "add-schedule-action", "remove-schedule-action", "remove-schedule", "list-schedules", "apply-defaults", "open", "diff", "re-request", "approve", "comment", "comments", "reply", "merge"}, flags: withGlobals(),
 		desc: "Track and act on PRs", effect: "group"},
 	{path: "pr set-var", flags: withGlobals("--repo", "--as-list"),
 		desc: "Set one PR var (scalar; --as-list comma-splits; same value = noop)", args: "<PRREF> <key> <value>", effect: "local-write"},
@@ -134,6 +134,10 @@ var completionSpec = []completionNode{
 		desc: "Approve the PR (gh pr review --approve; body optional, via temp --body-file)", args: "<PRREF>", effect: "github-write"},
 	{path: "pr comment", flags: withGlobals("--repo", "--body", "--body-file"),
 		desc: "Comment on the PR (gh pr review --comment; --body or --body-file required)", args: "<PRREF>", effect: "github-write"},
+	{path: "pr comments", flags: withGlobals("--repo"),
+		desc: "List the live PR conversation (comments, reviews, review threads) oldest first; thread ids here feed pr reply (read-only)", args: "<PRREF>", effect: "read"},
+	{path: "pr reply", flags: withGlobals("--repo", "--thread", "--body", "--body-file"),
+		desc: "Reply inside a review thread (thread ids from pr comments --json; --body or --body-file required)", args: "<PRREF> --thread <id>", effect: "github-write"},
 	{path: "pr merge", flags: withGlobals("--repo", "--method", "--delete-branch", "--yes", "--override-stack"),
 		desc: "Merge the PR after live preflight (hard blocks never overridable; confirm-gated)", args: "<PRREF>", effect: "github-write", requiresYes: true},
 	{path: "feature apply-defaults", flags: withGlobals(),
@@ -288,6 +292,9 @@ var flagTakesValue = map[string]bool{
 	"--scope":                true,
 	"--timeout":              true,
 	"--var":                  true,
+	"--color":                true,
+	"--icon":                 true,
+	"--thread":               true,
 	"--version":              false,
 	"--yes":                  false,
 }
@@ -482,9 +489,10 @@ func completionPaths() []string {
 const completionUsage = `Usage: pr-manager completion <bash|zsh|fish>
 
 Print a static shell completion script for pr-manager to stdout.
-Install it with (one line, in your shell rc file or current session):
+Install it with:
   bash:  source <(pr-manager completion bash)
-  zsh:   source <(pr-manager completion zsh)
+  zsh:   mkdir -p ~/.zsh/completions && pr-manager completion zsh > ~/.zsh/completions/_pr-manager
+         (file on $fpath loaded by compinit — do NOT source/eval the zsh script)
   fish:  pr-manager completion fish | source
 `
 
@@ -519,7 +527,7 @@ func (c *cli) cmdCompletion(args []string) int {
 var completionValueFlags = []string{
 	"--config-dir", "--feature", "--repo", "--status", "--body",
 	"--body-file", "--for", "--until", "--method", "--tail", "--pr", "--add",
-	"--dir", "--file", "--var", "--as-list", "--command", "--notify-body", "--notify-title", "--timeout", "--mode", "--index", "--scope", "--cron", "--tz", "--expiry", "--stack", "--on-merged", "--hook", "--schedule", "--actions", "--snooze", "--snooze-until", "--hooks", "--schedules", "--vars",
+	"--dir", "--file", "--var", "--as-list", "--command", "--notify-body", "--notify-title", "--timeout", "--mode", "--index", "--scope", "--cron", "--tz", "--expiry", "--stack", "--on-merged", "--hook", "--schedule", "--actions", "--snooze", "--snooze-until", "--hooks", "--schedules", "--vars", "--color", "--icon", "--thread",
 }
 
 func bashCompletionScript() string {
