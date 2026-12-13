@@ -8,3 +8,4 @@ ui.yaml
 actions.log
 daemon.pid
 *.lock
+/.worktrees/

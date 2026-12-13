@@ -47,8 +47,16 @@ scripts/install.sh                          # PREFIX=$HOME/.local/bin
 PREFIX=/opt/homebrew/bin scripts/install.sh
 ```
 
-`--version` on both binaries shows the build revision when built
-from a checkout. `daemon install`/`daemon status` print the chosen
+Releases are SemVer tags (`vX.Y.Z`, first: `v1.0.0`) with
+binary tarballs for darwin/linux × arm64/amd64 on the GitHub
+Release page — verify the tarball against `sha256sums.txt`,
+unpack both binaries (plus `pr-manager-notify.app` beside them
+on macOS) into your prefix, then run `pr-manager daemon install`.
+See `docs/releasing.md` for bump rules. Building from a tagged
+checkout stamps the version the same way.
+
+`--version` on both binaries shows the release tag when built
+from a tagged checkout, else the build revision. `daemon install`/`daemon status` print the chosen
 daemon binary path (and warn when falling back to the main binary),
 and `doctor` fails when the installed plist's program binary does
 not exist.
@@ -254,7 +262,7 @@ actions with `pr|feature add-schedule-action|remove-schedule-action`
 (`--index` required when a schedule has more than one action; the last
 action cannot be removed that way - remove the schedule instead).
 
-**Breaking schedule shape change (pre-release, no migration):**
+**Breaking schedule shape change (v1.0.0; no migration from pre-releases):**
 schedules no longer carry top-level `command:`/`timeout_seconds:` -
 they moved into `actions:` items. An old-shape schedule fails
 `config validate` (unknown keys) and is dropped at poll; remove and

@@ -20,11 +20,19 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 mkdir -p "$PREFIX"
 cd "$ROOT"
 
+# Stamp the release tag when built from a tagged checkout, so
+# --version prints vX.Y.Z instead of dev (<rev>). See docs/releasing.md.
+VERSION=$(git describe --tags --exact-match 2>/dev/null || true)
+
 install_one() {
     # $1 = destination name, $2 = go build package
     tmp=$(mktemp "$PREFIX/.$1.tmp.XXXXXX")
     trap 'rm -f "$tmp"' EXIT INT TERM
-    go build -o "$tmp" "$2"
+    if [ -n "$VERSION" ]; then
+        go build -ldflags "-X main.version=$VERSION" -o "$tmp" "$2"
+    else
+        go build -o "$tmp" "$2"
+    fi
     chmod +x "$tmp"
     mv -f "$tmp" "$PREFIX/$1"
     trap - EXIT INT TERM
