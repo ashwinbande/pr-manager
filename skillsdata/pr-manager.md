@@ -26,7 +26,15 @@ interface.
   forms) plant daemon-executed actions — notify-only adds are NOT exempt
   from the owner-confirmation rule — and the var commands change the
   inputs hooks render with, so both change what the daemon runs later,
-  unattended.
+  unattended. The same rule covers every `config defaults ...` writer
+  (`add-hook`/`add-hooks`/`add-schedule`/`add-schedules`/
+  `add-schedule-action`/`set-var`/`set-vars`/`unset-var`),
+  `pr apply-defaults` / `feature apply-defaults`, and plain CLI
+  `pr add` / `feature create --add` while a non-empty `defaults:`
+  template exists: without `--skip-global-defaults` they implicitly
+  copy template hooks/schedules/vars/stamps onto new PR entries,
+  planting daemon-executed actions. Use `--skip-global-defaults` for a
+  plain add that must not copy.
 - `--yes` and `--override-stack` only on explicit owner confirmation for that
   specific action on that specific PR — never add them on your own initiative.
 - Explore/read freely, ask before outside changes. Reads (`pr list`,

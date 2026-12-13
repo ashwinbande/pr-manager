@@ -124,6 +124,10 @@ type CreateFeatureOptions struct {
 	// unchanged (new feature: keep default), else keep|remove.
 	// On an existing feature it sets/changes the value.
 	OnMerged string
+	// WithDefaults opts into the issue #11 defaults-template
+	// copy onto each --add PR (pr scope; see AddPRsOptions).
+	// Only the CLI layer sets it.
+	WithDefaults bool
 }
 
 func (s *Service) CreateFeatureWithOptions(name string, addURLs []string, opts CreateFeatureOptions) (FeatureResult, error) {
@@ -182,6 +186,16 @@ func (s *Service) createFeature(name string, addURLs []string, opts CreateFeatur
 	if err != nil {
 		return FeatureResult{}, err
 	}
+	// Issue #11 defaults copy (CLI opt-in only): with --add PRs,
+	// load and strictly validate the template before any write.
+	var tmpl *defaultsTemplate
+	if opts.WithDefaults && len(canonicals) > 0 {
+		tmpl, err = s.loadDefaultsTemplate()
+		if err != nil {
+			return FeatureResult{}, err
+		}
+	}
+	defaultsActive := tmpl.active()
 	// PR-scope extras and marks stamp --add PRs; with no --add
 	// there is nothing to apply them to (review M1: never drop
 	// them silently behind exit 0).
@@ -274,7 +288,16 @@ func (s *Service) createFeature(name string, addURLs []string, opts CreateFeatur
 		return FeatureResult{}, err
 	}
 
+	explicitVarKeys := map[string]bool{}
+	for _, a := range vars {
+		explicitVarKeys[a.Key] = true
+	}
+	var defaultsReport map[string]*DefaultsApplied
 	err = s.updateTracking(func(doc *yaml.Node) error {
+		defaultsReport = nil
+		if defaultsActive {
+			defaultsReport = map[string]*DefaultsApplied{}
+		}
 		if err := ensureTrackingDoc(doc); err != nil {
 			return err
 		}
@@ -358,6 +381,16 @@ func (s *Service) createFeature(name string, addURLs []string, opts CreateFeatur
 				return err
 			}
 			applyPRMarks(prNode, opts.SelfReviewed, snoozeUntil, nowMark)
+			// Issue #11 defaults copy at pr scope on each added
+			// PR (never the feature entry), explicit feature
+			// vars suppress same-key defaults vars.
+			if defaultsActive {
+				applied, derr := applyDefaultsToPRNode(prNode, tmpl, preparedHooks, preparedSchedules, explicitVarKeys, []store.VarMap{tmpl.cfg.Vars, freshFeature.Vars, assignmentsMap(vars)}, opts.SelfReviewed, opts.SnoozeFor != nil || opts.SnoozeUntil != nil, nowMark)
+				if derr != nil {
+					return derr
+				}
+				defaultsReport[u] = applied
+			}
 		}
 		if !freshFound {
 			unflow(seq)
@@ -380,7 +413,7 @@ func (s *Service) createFeature(name string, addURLs []string, opts CreateFeatur
 	if !ok {
 		return FeatureResult{}, usageError("feature_not_found", fmt.Sprintf("feature %q not found after create", name), "")
 	}
-	result := FeatureResult{Feature: featureView(f, true), Warnings: warnings}
+	result := FeatureResult{Feature: featureView(f, true), Warnings: warnings, DefaultsApplied: defaultsReport}
 	// Upsert no-op: feature already existed and nothing was asked
 	// to be added or stored.
 	onMergedChanged := opts.OnMerged != "" && (!foundExisting || (existingFeature.OnMerged != opts.OnMerged && !(opts.OnMerged == store.OnMergedKeep && existingFeature.OnMerged == "")))

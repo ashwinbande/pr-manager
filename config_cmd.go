@@ -11,7 +11,7 @@ import (
 	"pr-manager/internal/store"
 )
 
-const configUsage = `Usage: pr-manager config <init|validate|path|set-var|unset-var|list-vars> [options]
+const configUsage = `Usage: pr-manager config <init|validate|path|set-var|unset-var|list-vars|defaults> [options]
 
 Commands:
   init [--force]        Write starter config.yaml (hooks commented; shipped defaults execute nothing external)
@@ -20,13 +20,14 @@ Commands:
   set-var <k> <v> [--as-list]  Set one global var (same value = noop)
   unset-var <k>         Remove one global var (missing = noop; last removal deletes vars:)
   list-vars             List global vars
+  defaults ...          Manage the defaults: template block (add-hook, add-hooks, remove-hook, list-hooks, add-schedule, add-schedules, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules, set-var, set-vars, unset-var, list-vars)
 
 Global flags: --config-dir <path>, --json
 `
 
 func (c *cli) cmdConfig(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "pr-manager config: missing subcommand (init, validate, path, set-var, unset-var, list-vars)", "Run 'pr-manager config --help' for usage")
+		return c.fail("usage_error", "pr-manager config: missing subcommand (init, validate, path, set-var, unset-var, list-vars, defaults)", "Run 'pr-manager config defaults --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -44,6 +45,8 @@ func (c *cli) cmdConfig(args []string) int {
 		return c.cmdConfigUnsetVar(args[1:])
 	case "list-vars":
 		return c.cmdConfigListVars(args[1:])
+	case "defaults":
+		return c.cmdConfigDefaults(args[1:])
 	default:
 		return c.fail("usage_error", fmt.Sprintf("pr-manager config: unknown subcommand %q", args[0]), "Run 'pr-manager config --help' for usage")
 	}

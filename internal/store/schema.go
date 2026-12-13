@@ -228,6 +228,17 @@ var ConfigSchema = fieldsSchema(map[string]*Schema{
 			Elem: fieldsSchema(hookItemFields(false)),
 		},
 	},
+	// Issue #11 defaults: template block reusing the PR-scope
+	// dynamic schemas (no mode anywhere); stamps are fixed keys.
+	"defaults": fieldsSchema(map[string]*Schema{
+		"hooks":     dynamicHooksSchema(false),
+		"schedules": dynamicSchedulesSchema(false),
+		"vars":      dynamicVarsSchema,
+		"stamps": fieldsSchema(map[string]*Schema{
+			"self_reviewed": leafSchema(),
+			"snooze":        leafSchema(),
+		}),
+	}),
 	"keybindings": {AllowAnyKeys: true},
 	"environment": {AllowAnyKeys: true},
 })
