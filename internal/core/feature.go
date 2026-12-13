@@ -120,6 +120,10 @@ type CreateFeatureOptions struct {
 	SelfReviewed bool
 	SnoozeFor    *time.Duration
 	SnoozeUntil  *time.Time
+	// OnMerged is the issue #9 merged-PR handling: "" = leave
+	// unchanged (new feature: keep default), else keep|remove.
+	// On an existing feature it sets/changes the value.
+	OnMerged string
 }
 
 func (s *Service) CreateFeatureWithOptions(name string, addURLs []string, opts CreateFeatureOptions) (FeatureResult, error) {
@@ -155,6 +159,11 @@ func (s *Service) createFeature(name string, addURLs []string, opts CreateFeatur
 	}
 	if err := ValidateVarAssignments(vars); err != nil {
 		return FeatureResult{}, err
+	}
+	if !store.ValidOnMerged(opts.OnMerged) {
+		return FeatureResult{}, usageError("usage_error",
+			fmt.Sprintf("invalid on_merged %q (want keep or remove)", opts.OnMerged),
+			"Pass --on-merged keep or --on-merged remove")
 	}
 	preparedHooks, err := prepareHookSpecs(opts.Hooks, "feature")
 	if err != nil {
@@ -310,6 +319,9 @@ func (s *Service) createFeature(name string, addURLs []string, opts CreateFeatur
 		} else {
 			node = newFeatureNode(name)
 		}
+		if opts.OnMerged != "" {
+			store.MappingSet(node, "on_merged", store.StringNode(opts.OnMerged))
+		}
 		for _, a := range vars {
 			if err := setVarOnEntry(node, a, "tracking"); err != nil {
 				return err
@@ -371,7 +383,8 @@ func (s *Service) createFeature(name string, addURLs []string, opts CreateFeatur
 	result := FeatureResult{Feature: featureView(f, true), Warnings: warnings}
 	// Upsert no-op: feature already existed and nothing was asked
 	// to be added or stored.
-	if foundExisting && len(canonicals) == 0 && len(vars) == 0 && len(preparedHooks) == 0 && len(preparedSchedules) == 0 && !opts.SelfReviewed && snoozeUntil == nil {
+	onMergedChanged := opts.OnMerged != "" && (!foundExisting || (existingFeature.OnMerged != opts.OnMerged && !(opts.OnMerged == store.OnMergedKeep && existingFeature.OnMerged == "")))
+	if foundExisting && len(canonicals) == 0 && len(vars) == 0 && len(preparedHooks) == 0 && len(preparedSchedules) == 0 && !opts.SelfReviewed && snoozeUntil == nil && !onMergedChanged {
 		result.Noop = true
 	}
 	if len(preparedHooks) > 0 {
@@ -482,6 +495,63 @@ func (s *Service) UnarchiveFeature(name string) (FeatureResult, error) {
 			return featureNotFoundError(name, tr)
 		}
 		store.MappingSet(node, "archived", store.BoolNode(false))
+		return nil
+	})
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	return s.showFeatureResult(name, false)
+}
+
+// SetOnMerged sets a feature's merged-PR handling (issue #9):
+// keep (default) or remove. Setting the current effective value
+// is a no-op. Archived features reject, like other mutations.
+func (s *Service) SetOnMerged(name, value string) (FeatureResult, error) {
+	if err := s.requireStore(); err != nil {
+		return FeatureResult{}, err
+	}
+	if value != store.OnMergedKeep && value != store.OnMergedRemove {
+		return FeatureResult{}, usageError("usage_error",
+			fmt.Sprintf("invalid on_merged %q (want keep or remove)", value),
+			"Pass keep or remove, e.g. 'pr-manager feature set-on-merged \"X\" remove'")
+	}
+	name, err := validateFeatureName(name)
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	tr, err := s.loadTrackingDecoded()
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	f, _, ok := findFeatureDecoded(tr, name)
+	if !ok {
+		return FeatureResult{}, featureNotFoundError(name, tr)
+	}
+	if f.Archived {
+		return FeatureResult{}, usageError("feature_archived",
+			fmt.Sprintf("feature %q is archived", name),
+			fmt.Sprintf("Unarchive it with 'pr-manager feature unarchive \"%s\"' first", name))
+	}
+	// Noop only when the raw stored value already means `value`
+	// (absent = keep). A hand-edited invalid value resolves to
+	// keep but must be repaired by an explicit keep write, not
+	// reported noop while the file stays invalid.
+	if f.OnMerged == value || (value == store.OnMergedKeep && f.OnMerged == "") {
+		return FeatureResult{Feature: featureView(f, true), Noop: true}, nil
+	}
+	err = s.updateTracking(func(doc *yaml.Node) error {
+		if err := ensureTrackingDoc(doc); err != nil {
+			return err
+		}
+		seq, err := featuresSeq(doc)
+		if err != nil {
+			return err
+		}
+		node := findFeatureNode(seq, name)
+		if node == nil {
+			return featureNotFoundError(name, tr)
+		}
+		store.MappingSet(node, "on_merged", store.StringNode(value))
 		return nil
 	})
 	if err != nil {

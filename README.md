@@ -259,10 +259,21 @@ they moved into `actions:` items. An old-shape schedule fails
 `config validate` (unknown keys) and is dropped at poll; remove and
 re-add the schedule (or hand-edit it to `actions:`) to migrate.
 
+## Merged PRs: keep or remove
+
+By default (`on_merged: keep`) a merged PR stays tracked. Set
+`on_merged: remove` on a feature — `feature create --on-merged remove`
+or `feature set-on-merged <name> remove` — and after a PR merges
+and its `pr_merged` hooks have run, the daemon deletes its
+tracking entry (hooks/vars included, stack renumbered). The
+feature itself stays, even when empty. Closed-unmerged PRs are
+never auto-removed. Note: flipping a feature to `remove` also
+deletes its already-merged PRs on the next poll.
+
 ## CLI cheat-sheet
 
 `pr-manager --help`, plus `--help` on every subcommand, is the full surface:
-`config init|validate|path|set-var|unset-var|list-vars`, `doctor`, `feature create|list|show|archive|unarchive|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules`,
+`config init|validate|path|set-var|unset-var|list-vars`, `doctor`, `feature create|list|show|archive|unarchive|set-on-merged|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules`,
 `pr list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules|open|diff|re-request|approve|comment|comments|reply|merge`,
 `hooks list|test|log`, `daemon run|install|uninstall|restart|status`,
 `completion bash|zsh|fish`, `commands`, `skills list|search|read|add`,

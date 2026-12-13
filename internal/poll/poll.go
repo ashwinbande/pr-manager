@@ -124,6 +124,25 @@ type Result struct {
 	// SaveState-error result it discards them, since the slots were
 	// not spent).
 	ScheduleDropped []ScheduleDropped
+	// MergedRemoveCandidates lists tracked PRs the daemon must
+	// remove from tracking.yaml after this poll's hooks run
+	// (issue #9): every PR in a feature with effective
+	// on_merged=remove whose post-poll snapshot state is MERGED.
+	// PollOnce never writes tracking.yaml; the daemon performs the
+	// removal (store.RemoveTrackedPR) after RunSnapshot so
+	// pr_merged hooks complete first. Recomputed every poll, so a
+	// failed or deferred removal retries on the next poll, and
+	// baseline first-seen MERGED PRs are included (no hooks ever
+	// fired). Feature is the poll-time owning feature; the store
+	// removal re-checks it against the freshest tracking content.
+	MergedRemoveCandidates []MergedRemoveCandidate
+}
+
+// MergedRemoveCandidate is one PollOnce removal candidate: a
+// tracked PR URL and its owning feature at poll time.
+type MergedRemoveCandidate struct {
+	URL     string
+	Feature string
 }
 
 // OK reports whether the poll fully succeeded (no per-repo failures).
@@ -783,6 +802,31 @@ func (p *Poller) PollOnce(ctx context.Context) (Result, error) {
 	// along with the tolerant decode skips: the daemon logs one
 	// daemon.log line per unit.
 	result.Skipped = append(result.Skipped, snapshot.skipped...)
+
+	// Merged-removal candidates (issue #9): post-poll MERGED
+	// snapshots in on_merged=remove features (archived features
+	// excluded — their snapshots are stale by design, D19). This
+	// scans retained snapshots too, so flipping a feature to
+	// remove purges its already-merged PRs on the next poll, and
+	// a failed/deferred removal retries here. Candidates are
+	// computed even when feature aggregates were suppressed this
+	// poll (e.g. a sibling fetch failed and feature_completed is
+	// held): removal follows the PR's own MERGED snapshot, and
+	// the daemon loads the same scan next poll regardless.
+	for _, feature := range tracking.Features {
+		if feature.Archived || store.EffectiveOnMerged(feature.OnMerged) != store.OnMergedRemove {
+			continue
+		}
+		for _, tracked := range feature.PRs {
+			entry, ok := next.PRs[tracked.URL]
+			if !ok {
+				continue
+			}
+			if state, has := priorSnapshotState(entry.Snapshot); has && state == "MERGED" {
+				result.MergedRemoveCandidates = append(result.MergedRemoveCandidates, MergedRemoveCandidate{URL: tracked.URL, Feature: feature.Name})
+			}
+		}
+	}
 
 	baseInterval := ClampPollIntervalSeconds(cfg.PollIntervalSeconds)
 	if len(result.Failures) == 0 {

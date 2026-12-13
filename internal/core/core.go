@@ -132,6 +132,7 @@ type PR struct {
 type Feature struct {
 	Name      string                `json:"name"`
 	Archived  bool                  `json:"archived"`
+	OnMerged  string                `json:"on_merged"`
 	PRCount   int                   `json:"pr_count"`
 	PRs       []PR                  `json:"prs,omitempty"`
 	Reminder  *store.ReminderConfig `json:"reminder,omitempty"`
@@ -241,6 +242,7 @@ func featureView(f store.TrackingFeature, includePRs bool) Feature {
 	view := Feature{
 		Name:     f.Name,
 		Archived: f.Archived,
+		OnMerged: store.EffectiveOnMerged(f.OnMerged),
 		PRCount:  len(f.PRs),
 		Reminder: f.Reminder,
 	}
