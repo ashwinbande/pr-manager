@@ -10,7 +10,7 @@ func (m Model) updateDiffKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	switch key {
 	case "q":
-		return m, tea.Quit
+		return m.openQuitConfirm()
 	case "d", "esc":
 		// Close returns focus to the tree.
 		m.diffOpen = false

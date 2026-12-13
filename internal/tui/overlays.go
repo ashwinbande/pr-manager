@@ -180,6 +180,16 @@ func (m Model) confirmLines(width int) []string {
 		return []string{
 			fmt.Sprintf("unarchive feature %q? y confirm · esc cancel", m.confirmFeature),
 		}
+	case "rerequest":
+		return []string{
+			fmt.Sprintf("re-request review on %s?", prLabel(m.confirmURL)),
+			m.confirmURL,
+			"y confirm · esc cancel",
+		}
+	case "quit":
+		return []string{
+			"quit pr-manager? y confirm · esc cancel",
+		}
 	}
 	return []string{"y confirm · esc cancel"}
 }
@@ -274,11 +284,13 @@ func helpStaticLines() []string {
 	return []string{
 		"keymap (SPEC 9.2) — Esc always cancels an overlay",
 		"j/k ↑/↓        move selection",
+		"mouse            click row select; click PR toggles detail,",
+		"               feature/repo toggles collapse; wheel moves/scrolls; footer clickable",
 		"h/l Enter Space collapse / expand feature & repo rows",
 		"o              open PR in browser (pr open)",
 		"v              toggle detail pane (pr show)",
 		"d              toggle diff pane, read-only (pr diff)",
-		"r              re-request review (pr re-request) — EXCEPT with the",
+		"r              re-request review (confirm dialog; pr re-request) — EXCEPT with the",
 		"               diff pane open/focused, where r refreshes the diff",
 		"               (pane-local). Tree/detail focus: r re-requests.",
 		"a              approve — composer; Ctrl+S submits (empty = no body), Esc cancels",
@@ -305,7 +317,7 @@ func helpStaticLines() []string {
 		"               or press p inside the D menu for the same",
 		"L              action-log pane: tail of actions.log for the selected PR",
 		"?              this help",
-		"q              quit (inside an overlay: close the overlay)",
+		"q              quit — confirm dialog (in an overlay: close)",
 		"ctrl+c         quit anywhere",
 		"ctrl+s         submit composer / URL prompts",
 		"custom keys    config.yaml keybindings run like hook commands",

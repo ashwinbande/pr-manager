@@ -767,7 +767,7 @@ BubbleTea app. Layout: full-height tree (main pane) + optional bottom/right deta
 | `o` | Open PR in browser | `pr-manager pr open` |
 | `v` | Toggle detail pane | `pr-manager pr show` |
 | `d` | Toggle diff pane (`gh pr diff`, read-only, scrollable, `r` refreshes) | `pr-manager pr diff` |
-| `r` | Re-request review from previous reviewers (§12) | `pr-manager pr re-request` |
+| `r` | Re-request review from previous reviewers (§12); in the TUI a confirm dialog comes first (key and footer click alike; CLI `pr re-request` stays unconfirmed) | `pr-manager pr re-request` |
 | `a` | Approve (opens composer, prefilled empty; submit = approve with optional comment) | `pr-manager pr approve` |
 | `c` | Comments drawer (live chat timeline, oldest top / latest bottom, composer pinned at bottom; `Ctrl+S` sends top-level or thread reply, `Esc` scroll mode) | `pr-manager pr comments` / `pr reply` |
 | `m` | Merge (confirm modal, §12) | `pr-manager pr merge` |
@@ -783,7 +783,8 @@ BubbleTea app. Layout: full-height tree (main pane) + optional bottom/right deta
 | `D` | Daemon menu (status; install hint if absent) | `pr-manager daemon …` |
 | `L` | Action log pane (tail of `actions.log` for selected PR) | `pr-manager hooks log` |
 | `?` | Help overlay | `pr-manager --help` |
-| `q` | Quit | — |
+| `q` | Quit; in the TUI a confirm dialog comes first at every site where `q` quits (inside an overlay `q` still just closes it; `ctrl+c` stays an instant emergency quit) | — |
+| Mouse | Click a tree row to select it (PR row: select + open detail, click again closes; feature/repo row: select + toggle collapse on one click); wheel moves the tree selection or scrolls the detail/diff/comments pane under the pointer; footer hints act exactly like their keys (`r`/`q` open their confirms — the affirmative `y` stays a keypress, mouse never submits or confirms a write) | — (navigation only) |
 
 ### 9.3 Freshness and failure display
 

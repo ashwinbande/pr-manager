@@ -536,8 +536,17 @@ func TestRTreeFocusedReRequestsDiffFocusedRefreshes(t *testing.T) {
 	selectRows(tm, 2)
 	waitForText(t, tm, "› #7002")
 
-	// Tree focus: r re-requests (users + teams from the snapshot).
+	// Tree focus: r opens a confirm dialog first (no GitHub call
+	// yet); y confirms and re-requests (users + teams from the
+	// snapshot).
 	sendKey(tm, "r")
+	waitForText(t, tm, "re-request review on delightiq/diq-backend#7002?")
+	fake.mu.Lock()
+	if fake.reqCalls != 0 {
+		t.Fatalf("r dialog open already re-requested: req=%d, want 0", fake.reqCalls)
+	}
+	fake.mu.Unlock()
+	sendKey(tm, "y")
 	waitForText(t, tm, "re-requested review on delightiq/diq-backend#7002")
 	fake.mu.Lock()
 	if fake.reqCalls != 1 || fake.diffCalls != 0 {

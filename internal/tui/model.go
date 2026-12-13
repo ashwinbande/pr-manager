@@ -282,6 +282,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case tea.MouseMsg:
+		return m.updateMouse(msg)
+
 	case tea.KeyMsg:
 		// A fast typist (or a scripted pty write) can deliver
 		// several runes in one KeyMsg ("jj"); fold them into
@@ -343,7 +346,7 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	switch key {
 	case "q":
-		return m, tea.Quit
+		return m.openQuitConfirm()
 	case "j", "down":
 		return m.move(1)
 	case "k", "up":
@@ -405,13 +408,14 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m.openPR(pr)
 	case "r":
-		// Tree/detail focus (diff focus handled above): re-request.
+		// Tree/detail focus (diff focus handled above): confirm
+		// first, then re-request (footer clicks route here too).
 		pr, ok := m.requirePR()
 		if !ok {
 			m.selectPRFirst()
 			return m, nil
 		}
-		return m.reRequest(pr)
+		return m.openRerequestConfirm(pr.URL)
 	case "a":
 		pr, ok := m.requirePR()
 		if !ok {

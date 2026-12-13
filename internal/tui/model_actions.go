@@ -36,15 +36,18 @@ func (m Model) openPR(pr *core.PRListEntry) (tea.Model, tea.Cmd) {
 	})
 }
 
-// reRequest runs core ReRequestReview (tree/detail-focus `r`).
-func (m Model) reRequest(pr *core.PRListEntry) (tea.Model, tea.Cmd) {
+// reRequestURL runs core ReRequestReview off-thread. Called
+// only from the rerequest confirm (actions.go confirmKey);
+// the tree/detail `r` key and footer click open that confirm
+// first and never call this directly.
+func (m Model) reRequestURL(url string) (tea.Model, tea.Cmd) {
 	svc := m.svc
 	if svc == nil {
 		m.setErrorNotice("re-request failed: no core service")
 		return m, nil
 	}
-	ref := core.PRRef{Raw: pr.URL}
-	label := prLabel(pr.URL)
+	ref := core.PRRef{Raw: url}
+	label := prLabel(url)
 	return m, actionCmd("re-request", true, func() (string, error) {
 		res, err := svc.ReRequestReview(context.Background(), ref)
 		if err != nil {

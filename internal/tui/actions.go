@@ -623,7 +623,29 @@ func (m Model) mergeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// --- Generic confirms (untrack / archive / unarchive) -----------------------
+// openRerequestConfirm / openQuitConfirm open the generic confirm
+// overlay for the two actions that used to fire instantly on a
+// keypress: tree/detail `r` (GitHub write) and `q` at the sites
+// that quit (tree/detail/diff/comments-scroll). Keyboard and
+// footer-click paths both route here. `ctrl+c` stays an instant
+// emergency quit (updateKey checks it before overlays).
+func (m Model) openRerequestConfirm(url string) (tea.Model, tea.Cmd) {
+	m.overlay = overlayConfirm
+	m.confirmKind = "rerequest"
+	m.confirmURL = url
+	m.confirmFeature = ""
+	return m, nil
+}
+
+func (m Model) openQuitConfirm() (tea.Model, tea.Cmd) {
+	m.overlay = overlayConfirm
+	m.confirmKind = "quit"
+	m.confirmURL = ""
+	m.confirmFeature = ""
+	return m, nil
+}
+
+// --- Generic confirms (untrack / archive / unarchive / rerequest / quit) ------
 
 func (m Model) confirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
@@ -634,12 +656,21 @@ func (m Model) confirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.setNotice(kind + " cancelled")
 		return m, nil
 	case "y", "Y", "enter":
+		// Enter confirms every kind except quit: quitting
+		// needs an explicit y (Enter is too easy to hit by
+		// reflex, e.g. right after opening the dialog).
+		if key == "enter" && m.confirmKind == "quit" {
+			return m, nil
+		}
 		svc := m.svc
 		kind := m.confirmKind
 		url := m.confirmURL
 		feature := m.confirmFeature
 		label := prLabel(url)
 		m.closeOverlay()
+		if kind == "quit" {
+			return m, tea.Quit
+		}
 		if svc == nil {
 			m.setErrorNotice(kind + " failed: no core service")
 			return m, nil
@@ -667,6 +698,9 @@ func (m Model) confirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				}
 				return fmt.Sprintf("unarchived feature %q", feature), nil
 			})
+		case "rerequest":
+			// GitHub write: async like the old direct `r` path.
+			return m.reRequestURL(url)
 		}
 	}
 	return m, nil

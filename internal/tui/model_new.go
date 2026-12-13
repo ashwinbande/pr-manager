@@ -18,7 +18,7 @@ func Run(svc *core.Service, st *store.Store) error {
 // RunWithOptions is Run with explicit options.
 func RunWithOptions(svc *core.Service, st *store.Store, opts Options) error {
 	m := New(svc, st, opts)
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	_, err := p.Run()
 	return err
 }

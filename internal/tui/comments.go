@@ -586,7 +586,7 @@ func (m Model) updateCommentsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	switch key {
 	case "q":
-		return m, tea.Quit
+		return m.openQuitConfirm()
 	case "esc":
 		m.closeCommentsDrawer()
 		return m, nil
