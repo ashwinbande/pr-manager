@@ -274,6 +274,8 @@ func helpStaticLines() []string {
 	return []string{
 		"keymap (SPEC 9.2) — Esc always cancels an overlay",
 		"j/k ↑/↓        move selection",
+		"mouse            click row select; click PR toggles detail,",
+		"               feature/repo toggles collapse; wheel moves/scrolls panes",
 		"h/l Enter Space collapse / expand feature & repo rows",
 		"o              open PR in browser (pr open)",
 		"v              toggle detail pane (pr show)",

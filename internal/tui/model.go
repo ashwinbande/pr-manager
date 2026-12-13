@@ -282,6 +282,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case tea.MouseMsg:
+		return m.updateMouse(msg)
+
 	case tea.KeyMsg:
 		// A fast typist (or a scripted pty write) can deliver
 		// several runes in one KeyMsg ("jj"); fold them into

@@ -1363,19 +1363,7 @@ func (m Model) renderTreeTableContent(width, height int) string {
 	if rowsVis < 1 {
 		rowsVis = 1
 	}
-	start := m.offset
-	if m.cursor < start {
-		start = m.cursor
-	}
-	if m.cursor >= start+rowsVis {
-		start = m.cursor - rowsVis + 1
-	}
-	if maxStart := len(m.rows) - rowsVis; start > maxStart {
-		start = maxStart
-	}
-	if start < 0 {
-		start = 0
-	}
+	start := m.treeWindowStart(rowsVis)
 	end := start + rowsVis
 	if end > len(m.rows) {
 		end = len(m.rows)
