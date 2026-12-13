@@ -58,6 +58,24 @@ shasum -a 256 -c sha256sums.txt           # in the download dir
 ./pr-manager --version                    # pr-manager vX.Y.Z
 ```
 
+## Homebrew tap bump (manual, per release)
+
+Formula lives in `ashwinbande/homebrew-tap` (`Formula/pr-manager.rb`),
+pointing at the GitHub Release tarballs. After a release publishes:
+
+1. Get the four hashes from the release's `sha256sums.txt`.
+2. In the tap repo, update all four `url` lines (tag + filename) and
+   their `sha256` lines. There is no `version` stanza — brew scans it
+   from the URL.
+3. Commit and push tap `main`. Users upgrade with
+   `brew upgrade pr-manager` (once: `brew trust ashwinbande/tap` on
+   recent brew).
+
+Known audit noise: `brew audit --strict` flags the
+`pr-manager-notify.app` symlink in keg `bin/` as a non-executable.
+Intentional — the notify lookup is beside the resolved binary.
+Installs fine; documented in the formula.
+
 ## Install from a release
 
 Download the tarball for your OS/arch, verify against
