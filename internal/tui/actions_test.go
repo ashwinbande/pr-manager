@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -800,6 +802,69 @@ func TestDaemonMenuShowsStatusAndHints(t *testing.T) {
 	m := finalModel(t, tm)
 	if m.overlay != overlayNone {
 		t.Fatalf("esc did not close daemon menu")
+	}
+}
+
+// Issue #6: `.` in the tree (and `p` inside the D menu) queues a
+// daemon poll through core; with no live pidfile the notice says so
+// and nothing is signalled.
+func TestDaemonPollKeys(t *testing.T) {
+	fake := &fakeGitHub{}
+	svc, st := newActionFixture(t, fake, "")
+	var gotPID int
+	var gotSig syscall.Signal
+	svc.Signal = func(pid int, sig syscall.Signal) error {
+		gotPID, gotSig = pid, sig
+		return nil
+	}
+	tm := startProgram(t, newTestModel(svc, st), 110, 32)
+	waitForText(t, tm, "Entity resolution")
+
+	// No pidfile: not-running notice, no signal.
+	sendKey(tm, ".")
+	waitForText(t, tm, "daemon not running")
+	if gotPID != 0 {
+		t.Fatalf("poll with no pidfile signalled pid %d, want nothing", gotPID)
+	}
+
+	// Live pidfile (this process): `.` signals SIGUSR1, notice names pid.
+	if err := os.WriteFile(st.DaemonPIDPath(), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644); err != nil {
+		t.Fatalf("seed pidfile: %v", err)
+	}
+	sendKey(tm, ".")
+	waitForText(t, tm, fmt.Sprintf("daemon poll queued (pid %d)", os.Getpid()))
+	if gotPID != os.Getpid() || gotSig != syscall.SIGUSR1 {
+		t.Fatalf("signal = pid %d sig %v, want pid %d SIGUSR1", gotPID, gotSig, os.Getpid())
+	}
+
+	// Inside the D menu, `p` does the same.
+	gotPID = 0
+	sendKey(tm, "D")
+	waitForText(t, tm, "daemon — status")
+	sendKey(tm, "p")
+	waitForText(t, tm, fmt.Sprintf("daemon poll queued (pid %d)", os.Getpid()))
+	if gotPID != os.Getpid() || gotSig != syscall.SIGUSR1 {
+		t.Fatalf("D-menu p signal = pid %d sig %v, want pid %d SIGUSR1", gotPID, gotSig, os.Getpid())
+	}
+	sendKey(tm, "esc")
+
+	// Review m3: `.` must be inert while the diff pane is focused
+	// (pane-local keys only there; poll fires from tree/detail).
+	sendKey(tm, "j")
+	sendKey(tm, "j")
+	waitForText(t, tm, "› #7002")
+	sendKey(tm, "d")
+	waitForText(t, tm, "stub line")
+	gotPID = 0
+	sendKey(tm, ".")
+	sendKey(tm, "esc")
+	sendKey(tm, "ctrl+c")
+	m := finalModel(t, tm)
+	if gotPID != 0 {
+		t.Fatalf("`.` in diff focus signalled pid %d, want inert", gotPID)
+	}
+	if strings.Contains(m.notice, "daemon poll queued") {
+		t.Fatalf("`.` in diff focus set notice %q, want no poll notice", m.notice)
 	}
 }
 

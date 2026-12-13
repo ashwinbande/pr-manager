@@ -474,8 +474,15 @@ func (m Model) updateOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case overlayHelp:
 		return m.helpKey(msg)
 	case overlayDaemon:
-		if msg.String() == "esc" || msg.String() == "q" {
+		switch msg.String() {
+		case "esc", "q":
 			m.closeOverlay()
+		case "p":
+			// Queue an immediate poll (issue #6), then reload the
+			// status facts (the poll lands later via state.yaml).
+			polled, _ := m.pollDaemon()
+			updated, _ := polled.openDaemon()
+			return updated, nil
 		}
 		return m, nil
 	case overlayLog:

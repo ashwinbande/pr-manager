@@ -2,9 +2,11 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	tea "github.com/charmbracelet/bubbletea"
 	"pr-manager/internal/core"
+	"pr-manager/internal/daemon"
 	"strings"
 )
 
@@ -206,6 +208,27 @@ func (m Model) openDaemon() (tea.Model, tea.Cmd) {
 	}
 	st := status
 	m.daemonStatus = &st
+	return m, nil
+}
+
+// pollDaemon queues an immediate poll on the running daemon through
+// core (SIGUSR1; issue #6) and shows the outcome as the transient
+// notice. Synchronous: the signal is a local syscall, and the poll
+// result itself arrives later via the state.yaml watcher reload.
+func (m Model) pollDaemon() (Model, tea.Cmd) {
+	if m.svc == nil {
+		m.setNotice("daemon poll failed: no core service")
+		return m, nil
+	}
+	pid, err := m.svc.PollDaemon()
+	switch {
+	case err == nil:
+		m.setNotice(fmt.Sprintf("daemon poll queued (pid %d)", pid))
+	case errors.Is(err, daemon.ErrNotRunning):
+		m.setNotice(err.Error()) // already prefixed "daemon not running: …"
+	default:
+		m.setNotice("daemon poll failed: " + err.Error())
+	}
 	return m, nil
 }
 

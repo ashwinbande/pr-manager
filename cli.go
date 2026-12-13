@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"pr-manager/internal/core"
@@ -53,6 +54,8 @@ type cli struct {
 	daemonRunner daemon.CommandRunner
 	daemonUID    int
 	daemonBinary string
+	// daemonSignal delivers SIGUSR1 for `daemon poll` (nil = syscall.Kill).
+	daemonSignal func(pid int, sig syscall.Signal) error
 }
 
 func (c *cli) nowTime() time.Time {

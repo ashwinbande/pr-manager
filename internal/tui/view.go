@@ -129,7 +129,7 @@ func (m Model) footerText() string {
 	case overlayHelp:
 		return "j/k scroll · esc close"
 	case overlayDaemon:
-		return "esc close"
+		return "p poll now · esc close"
 	case overlayLog:
 		return "j/k scroll · esc close"
 	}
@@ -143,9 +143,9 @@ func (m Model) footerText() string {
 		return "j/k scroll · r refresh diff · d/esc back to tree · q quit"
 	}
 	if m.detailOpen {
-		return "j/k move · pgup/pgdn scroll detail · v close · ? help · q quit"
+		return "j/k move · pgup/pgdn scroll detail · v close · . poll · ? help · q quit"
 	}
-	return "j/k move · h/l collapse · v detail · d diff · o open · r re-request · a approve · c comments · m merge · ? help · q quit"
+	return "j/k move · h/l collapse · v detail · d diff · o open · r re-request · a approve · c comments · m merge · . poll · ? help · q quit"
 }
 
 // staleBanner is the persistent SPEC 9.3 banner: it carries the

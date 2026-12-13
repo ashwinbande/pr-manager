@@ -128,7 +128,7 @@ collapse, `v` detail, `d` diff, `a` approve composer, `c` comments drawer (chat 
 `m` merge (confirm modal; hard blocks are enforced live, §12 of the
 spec), `S` self-reviewed, `T` team-asked, `z` snooze, `n`/`p` new
 feature/add PR, `f` move-feature, `[/]` restack, `x` untrack, `A`
-archive feature, `D` daemon status, `L` action log, `?` help, `q` quit.
+archive feature, `D` daemon status, `.` poll daemon now, `L` action log, `?` help, `q` quit.
 
 ## Daemon
 
@@ -136,6 +136,7 @@ archive feature, `D` daemon status, `L` action log, `?` help, `q` quit.
 ./pr-manager daemon install     # launchd agent; captures your PATH so gh resolves
 ./pr-manager daemon status      # loaded?, PID, plist PATH, last poll, next poll
 ./pr-manager daemon restart
+./pr-manager daemon poll        # queue an immediate poll (SIGUSR1; async)
 ./pr-manager daemon uninstall   # removes the plist and unloads the agent
 ./pr-manager doctor             # re-checks config, gh auth, plist PATH, and the plist binary
 ```
@@ -275,7 +276,7 @@ deletes its already-merged PRs on the next poll.
 `pr-manager --help`, plus `--help` on every subcommand, is the full surface:
 `config init|validate|path|set-var|unset-var|list-vars`, `doctor`, `feature create|list|show|archive|unarchive|set-on-merged|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules`,
 `pr list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules|open|diff|re-request|approve|comment|comments|reply|merge`,
-`hooks list|test|log`, `daemon run|install|uninstall|restart|status`,
+`hooks list|test|log`, `daemon run|install|uninstall|restart|status|poll`,
 `completion bash|zsh|fish`, `commands`, `skills list|search|read|add`,
 `agent setup`.
 Every command supports `--json` (envelope above) with stable exit codes

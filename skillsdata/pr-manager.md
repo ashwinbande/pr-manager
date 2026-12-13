@@ -81,7 +81,9 @@ successfully, or `generated_at` is older than 3x the poll interval).
 Pass `--require-fresh` on `pr list`/`pr show` for machine reads that assert
 current state: exit 5 means stale. On exit 5, check
 `pr-manager daemon status --json` and `pr-manager doctor --json` — never
-present stale state as current, and never merge on stale.
+present stale state as current, and never merge on stale. To refresh
+now, run `pr-manager daemon poll` (queues an immediate poll via SIGUSR1;
+async — re-check freshness or `daemon status` last poll after).
 
 ## Stacks
 

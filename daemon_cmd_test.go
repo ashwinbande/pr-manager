@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -67,6 +69,107 @@ func runDaemonCLI(dir string, fake *fakeCLIKendctl, jsonMode bool, args ...strin
 	}
 	code := c.cmdDaemon(args)
 	return code, stdout.String(), stderr.String()
+}
+
+func runDaemonPollCLI(dir string, jsonMode bool, sig func(int, syscall.Signal) error, args ...string) (int, string, string) {
+	var stdout, stderr bytes.Buffer
+	c := &cli{
+		stdout:       &stdout,
+		stderr:       &stderr,
+		opts:         globalOptions{configDir: dir, json: jsonMode},
+		stdin:        strings.NewReader(""),
+		daemonSignal: sig,
+	}
+	code := c.cmdDaemon(args)
+	return code, stdout.String(), stderr.String()
+}
+
+// Issue #6: `daemon poll` signals a live pidfile PID (SIGUSR1) and
+// exits 2 daemon_not_running (signalling nothing) otherwise.
+func TestDaemonPollCLI(t *testing.T) {
+	dir := t.TempDir()
+	writeTextFile(t, filepath.Join(dir, "config.yaml"), "config_version: 1\npoll_interval_seconds: 90\n")
+	var gotPID int
+	var gotSig syscall.Signal
+	sig := func(pid int, s syscall.Signal) error {
+		gotPID, gotSig = pid, s
+		return nil
+	}
+
+	// No pidfile yet: exit 2, code + hint, nothing signalled.
+	// (JSON error envelopes go to stderr, success to stdout.)
+	code, _, stderr := runDaemonPollCLI(dir, true, sig, "poll")
+	env := decodeJSONEnvelope(t, stderr)
+	if code != 2 || env.Error.Code != "daemon_not_running" || !strings.Contains(env.Error.Hint, "daemon install") {
+		t.Fatalf("poll no-daemon exit=%d env=%+v, want 2 daemon_not_running with install hint", code, env.Error)
+	}
+	if gotPID != 0 {
+		t.Fatalf("poll no-daemon signalled pid %d, want nothing signalled", gotPID)
+	}
+
+	// Live pidfile (this process): JSON + text shapes, SIGUSR1 sent.
+	if err := os.WriteFile(filepath.Join(dir, "daemon.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644); err != nil {
+		t.Fatalf("seed pidfile: %v", err)
+	}
+	code, stdout, stderr := runDaemonPollCLI(dir, true, sig, "poll")
+	if code != 0 {
+		t.Fatalf("daemon poll --json exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	data := dataMap(t, decodeJSONEnvelope(t, stdout))
+	if data["label"] != "com.pr-manager.daemon" || data["pid"] != float64(os.Getpid()) || data["signalled"] != true {
+		t.Errorf("poll data = %v, want label/pid/signalled for pid %d", data, os.Getpid())
+	}
+	if gotPID != os.Getpid() || gotSig != syscall.SIGUSR1 {
+		t.Errorf("signal = pid %d sig %v, want pid %d SIGUSR1", gotPID, gotSig, os.Getpid())
+	}
+	code, stdout, _ = runDaemonPollCLI(dir, false, sig, "poll")
+	if code != 0 || !strings.Contains(stdout, "signalled daemon pid "+strconv.Itoa(os.Getpid())+"; poll queued") {
+		t.Errorf("text poll exit=%d stdout=%q, want signalled line", code, stdout)
+	}
+	code, stdout, _ = runDaemonPollCLI(dir, false, sig, "poll", "--help")
+	if code != 0 || !strings.Contains(stdout, "Async") {
+		t.Errorf("poll --help exit=%d stdout=%q, want async contract text", code, stdout)
+	}
+
+	// Review m3: CLI mappings for stale pidfile and kill failures.
+	// Stale: pidfile records a just-exited child's PID (dead), so
+	// nothing is signalled and the code is daemon_not_running.
+	child := exec.Command("true")
+	if err := child.Start(); err != nil {
+		t.Fatalf("start dead-pid child: %v", err)
+	}
+	deadPID := child.Process.Pid
+	_ = child.Wait()
+	if err := os.WriteFile(filepath.Join(dir, "daemon.pid"), []byte(strconv.Itoa(deadPID)+"\n"), 0o644); err != nil {
+		t.Fatalf("seed stale pidfile: %v", err)
+	}
+	gotPID = 0
+	code, _, stderr = runDaemonPollCLI(dir, true, sig, "poll")
+	env = decodeJSONEnvelope(t, stderr)
+	if code != 2 || env.Error.Code != "daemon_not_running" {
+		t.Errorf("poll stale exit=%d code=%q, want 2 daemon_not_running", code, env.Error.Code)
+	}
+	if gotPID != 0 {
+		t.Errorf("poll stale signalled pid %d, want nothing signalled", gotPID)
+	}
+
+	// ESRCH (died after liveness check): still daemon_not_running.
+	// EPERM: daemon_poll_failed. Both via the fake signaler seam.
+	if err := os.WriteFile(filepath.Join(dir, "daemon.pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644); err != nil {
+		t.Fatalf("reseed pidfile: %v", err)
+	}
+	esrch := func(int, syscall.Signal) error { return syscall.ESRCH }
+	code, _, stderr = runDaemonPollCLI(dir, true, esrch, "poll")
+	env = decodeJSONEnvelope(t, stderr)
+	if code != 2 || env.Error.Code != "daemon_not_running" {
+		t.Errorf("poll ESRCH exit=%d code=%q, want 2 daemon_not_running", code, env.Error.Code)
+	}
+	eperm := func(int, syscall.Signal) error { return syscall.EPERM }
+	code, _, stderr = runDaemonPollCLI(dir, true, eperm, "poll")
+	env = decodeJSONEnvelope(t, stderr)
+	if code != 2 || env.Error.Code != "daemon_poll_failed" {
+		t.Errorf("poll EPERM exit=%d code=%q, want 2 daemon_poll_failed", code, env.Error.Code)
+	}
 }
 
 func TestDaemonInstallStatusRestartUninstallCLI(t *testing.T) {

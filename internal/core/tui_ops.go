@@ -213,6 +213,23 @@ type DaemonStatusView struct {
 	PollIntervalSeconds     int        `json:"poll_interval_seconds"`
 }
 
+// PollDaemon queues an immediate poll on the running daemon
+// (daemon.Manager.Poll: SIGUSR1 to the daemon.pid PID, via the
+// Service.Signal seam). It returns the signalled PID; a missing,
+// unparseable, or stale pidfile yields daemon.ErrNotRunning. Async
+// by contract — the poll itself lands later via state.yaml.
+func (s *Service) PollDaemon() (int, error) {
+	if err := s.requireStore(); err != nil {
+		return 0, err
+	}
+	mgr := &daemon.Manager{Store: s.Store, SignalFunc: s.Signal}
+	result, err := mgr.Poll()
+	if err != nil {
+		return 0, err
+	}
+	return result.PID, nil
+}
+
 // DaemonStatus reads the daemon status facts from the pidfile,
 // state.yaml and config.yaml (plus plist existence under $HOME). A
 // malformed state.yaml is returned as an error (the TUI shows it in

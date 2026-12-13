@@ -523,6 +523,10 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.moveStack(pr, +1)
 	case "D":
 		return m.openDaemon()
+	case ".":
+		// Queue an immediate daemon poll (issue #6); `p` inside the
+		// D menu does the same. Result shows as the transient notice.
+		return m.pollDaemon()
 	case "L":
 		pr, ok := m.requirePR()
 		if !ok {

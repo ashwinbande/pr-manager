@@ -30,7 +30,7 @@ Commands:
   feature     Manage features: create, list, show, archive, unarchive, set-on-merged, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules
   pr          Track PRs: list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules, open, diff, re-request, approve, comment, comments, reply, merge
   hooks       Inspect hooks: list, test, log
-  daemon      Background poll loop: run, install, uninstall, restart, status
+  daemon      Background poll loop: run, install, uninstall, restart, status, poll
   completion  Print shell completion: bash, zsh, fish
   commands    Print the machine-readable command catalog (see --json)
   skills      Built-in agent skills: list, search, read, add

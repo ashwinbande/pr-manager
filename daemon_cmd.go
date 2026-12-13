@@ -12,7 +12,7 @@ import (
 	"pr-manager/internal/store"
 )
 
-// `pr-manager daemon run|install|uninstall|restart|status` (SPEC sections
+// `pr-manager daemon run|install|uninstall|restart|status|poll` (SPEC sections
 // 3, 6, 10.2; Task 10). Thin CLI adapters over internal/daemon: loop
 // + pidfile + log rotation for `run`, launchd plist lifecycle for the
 // rest. Signal wiring for `run` lives in internal/daemoncmd
@@ -20,7 +20,7 @@ import (
 // channel), shared with the lean daemon binary; the loop itself
 // is signal-free and unit-tested with plain channels.
 
-const daemonUsage = `Usage: pr-manager daemon <run|install|uninstall|restart|status> [options]
+const daemonUsage = `Usage: pr-manager daemon <run|install|uninstall|restart|status|poll> [options]
 
 Commands:
   run                  Foreground poll loop (polls immediately, then per config interval/backoff; SIGUSR1 polls now)
@@ -28,13 +28,14 @@ Commands:
   uninstall            Unload the launchd service and remove the plist (tolerant if absent)
   restart              launchctl kickstart -k the loaded daemon
   status [--json]      Loaded?, PID, plist PATH, last poll, next poll estimate
+  poll [--json]        Queue an immediate poll on the running daemon (SIGUSR1; async)
 
 Global flags: --config-dir <path>, --json
 `
 
 func (c *cli) cmdDaemon(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "pr-manager daemon: missing subcommand (run, install, uninstall, restart, status)", "Run 'pr-manager daemon --help' for usage")
+		return c.fail("usage_error", "pr-manager daemon: missing subcommand (run, install, uninstall, restart, status, poll)", "Run 'pr-manager daemon --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -50,6 +51,8 @@ func (c *cli) cmdDaemon(args []string) int {
 		return c.cmdDaemonRestart(args[1:])
 	case "status":
 		return c.cmdDaemonStatus(args[1:])
+	case "poll":
+		return c.cmdDaemonPoll(args[1:])
 	default:
 		return c.fail("usage_error", fmt.Sprintf("pr-manager daemon: unknown subcommand %q", args[0]), "Run 'pr-manager daemon --help' for usage")
 	}
@@ -63,6 +66,7 @@ func (c *cli) daemonManager(s *store.Store) *daemon.Manager {
 		Runner:       c.daemonRunner,
 		UID:          c.daemonUID,
 		BinaryPath:   c.daemonBinary,
+		SignalFunc:   c.daemonSignal,
 	}
 	if c.now != nil {
 		m.Now = c.now
@@ -256,6 +260,45 @@ func (c *cli) cmdDaemonRestart(args []string) int {
 		return 0
 	}
 	fmt.Fprintf(c.stdout, "restarted %s\n", result.Label)
+	return 0
+}
+
+// --- daemon poll --------------------------------------------------------------
+
+type daemonPollData struct {
+	Label     string `json:"label"`
+	PID       int    `json:"pid"`
+	Signalled bool   `json:"signalled"`
+}
+
+func (c *cli) cmdDaemonPoll(args []string) int {
+	if hasHelpFlag(args) {
+		fmt.Fprint(c.stdout, "Usage: pr-manager daemon poll [--config-dir <path>] [--json]\n\nQueue an immediate poll on the running daemon by sending SIGUSR1 to the PID in daemon.pid. Async: this queues the poll and does not wait for the GitHub fetch; confirm via 'pr-manager daemon status' (last poll) or freshness on 'pr-manager pr list'. Exits 2 daemon_not_running when no live daemon PID is recorded.\n")
+		return 0
+	}
+	positional, err := parseBoolFlags(args, map[string]*bool{})
+	if err != nil {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager daemon poll: %v", err), "Run 'pr-manager daemon poll --help' for usage")
+	}
+	if len(positional) > 0 {
+		return c.fail("usage_error", fmt.Sprintf("pr-manager daemon poll: unexpected argument %q", positional[0]), "Run 'pr-manager daemon poll --help' for usage")
+	}
+	s, ok := c.newStore()
+	if !ok {
+		return 2
+	}
+	result, err := c.daemonManager(s).Poll()
+	if err != nil {
+		if errors.Is(err, daemon.ErrNotRunning) {
+			return c.failExit("daemon_not_running", err.Error(), "Run 'pr-manager daemon install' first, or start 'pr-manager daemon run'", 2)
+		}
+		return c.failExit("daemon_poll_failed", err.Error(), "Run 'pr-manager daemon status' to check the daemon PID", 2)
+	}
+	if c.opts.json {
+		c.printJSONSuccess(daemonPollData{Label: result.Label, PID: result.PID, Signalled: true})
+		return 0
+	}
+	fmt.Fprintf(c.stdout, "signalled daemon pid %d; poll queued\n", result.PID)
 	return 0
 }
 

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"pr-manager/internal/cronparse"
@@ -54,6 +55,9 @@ type Manager struct {
 	Runner CommandRunner
 	// PIDAliveFunc checks pidfile liveness; nil means store.PIDAlive.
 	PIDAliveFunc func(int) bool
+	// SignalFunc delivers a signal to a PID; nil means syscall.Kill.
+	// Poll uses it (SIGUSR1); tests inject a recording fake.
+	SignalFunc func(pid int, sig syscall.Signal) error
 	// Now supplies status timestamps; nil means time.Now.
 	Now func() time.Time
 
@@ -110,6 +114,13 @@ func (m *Manager) pidAlive(pid int) bool {
 		return m.PIDAliveFunc(pid)
 	}
 	return store.PIDAlive(pid)
+}
+
+func (m *Manager) signalFunc() func(int, syscall.Signal) error {
+	if m.SignalFunc != nil {
+		return m.SignalFunc
+	}
+	return syscall.Kill
 }
 
 func (m *Manager) now() time.Time {
@@ -325,6 +336,49 @@ func (m *Manager) Restart() (RestartResult, error) {
 		return RestartResult{Label: Label}, fmt.Errorf("%w: %s (launchctl kickstart failed: %v: %s); run 'pr-manager daemon install' to install and load it", ErrNotLoaded, m.domainTarget(), err, condense(out))
 	}
 	return RestartResult{Label: Label}, nil
+}
+
+// PollResult describes a queued poll.
+type PollResult struct {
+	Label string
+	PID   int
+}
+
+// Poll queues an immediate poll on the running daemon by sending
+// SIGUSR1 to the PID recorded in daemon.pid (same pidfile + liveness
+// logic Status uses). Missing, unparseable, or stale pidfile fails
+// with ErrNotRunning and nothing is signalled; a daemon that dies
+// between the liveness check and the signal (ESRCH) is likewise
+// ErrNotRunning. Unreadable pidfiles and other signal failures are
+// plain errors. Poll is async by contract: it queues the poll, it
+// does not wait for it.
+//
+// Residual risk (accepted, pre-existing — Service.SignalDaemon has
+// the same shape): liveness is not identity. A stale pidfile whose
+// PID was reused by an unrelated process passes PIDAlive and the
+// signal lands there. Verifying process identity before signalling
+// is a possible follow-up.
+func (m *Manager) Poll() (PollResult, error) {
+	st := m.store()
+	pidPath := st.DaemonPIDPath()
+	pid, present, err := ReadPIDFile(pidPath)
+	switch {
+	case err != nil && present:
+		return PollResult{Label: Label}, fmt.Errorf("%w: pidfile %s is unparseable: %v", ErrNotRunning, pidPath, err)
+	case err != nil:
+		return PollResult{Label: Label}, fmt.Errorf("read pidfile %s: %w", pidPath, err)
+	case !present:
+		return PollResult{Label: Label}, fmt.Errorf("%w: no pidfile at %s", ErrNotRunning, pidPath)
+	case !m.pidAlive(pid):
+		return PollResult{Label: Label}, fmt.Errorf("%w: pid %d in %s is not alive (stale pidfile)", ErrNotRunning, pid, pidPath)
+	}
+	if err := m.signalFunc()(pid, syscall.SIGUSR1); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return PollResult{Label: Label}, fmt.Errorf("%w: pid %d died before it could be signalled", ErrNotRunning, pid)
+		}
+		return PollResult{Label: Label}, fmt.Errorf("signal daemon pid %d: %w", pid, err)
+	}
+	return PollResult{Label: Label, PID: pid}, nil
 }
 
 // Status is the `daemon status` data object (schema_version 1,
