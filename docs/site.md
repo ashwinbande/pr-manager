@@ -28,6 +28,7 @@ Site claims mirror `README.md`/`SPEC.md`. When they change, update:
 - [ ] Budgets ← `README.md` Budgets, with the new measure date
 - [ ] TUI keys ← `SPEC.md` §9.2
 - [ ] Install/completion ← `README.md` Build + completion (zsh: file, do not source)
+- [ ] Version ← latest release tag (`docs/releasing.md`); update only if the site shows a version/install download
 - [ ] `og.png` regenerated from `site/og.svg` if the tagline changes
 
 Validate every builder/example placeholder against

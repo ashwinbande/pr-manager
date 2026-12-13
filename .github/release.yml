@@ -1,0 +1,22 @@
+# Auto-generated release notes config (see docs/releasing.md).
+# Categories group PRs by label; unlabelled PRs land in Other Changes.
+changelog:
+  exclude:
+    labels:
+      - ignore
+  categories:
+    - name: Features
+      labels:
+        - feature
+        - enhancement
+    - name: Fixes
+      labels:
+        - bug
+        - fix
+    - name: Documentation
+      labels:
+        - documentation
+        - docs
+    - name: Other Changes
+      labels:
+        - "*"

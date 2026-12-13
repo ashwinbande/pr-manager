@@ -1,0 +1,81 @@
+name: release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+
+  build:
+    needs: test
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: darwin, goarch: arm64, runner: macos-latest }
+          - { goos: darwin, goarch: amd64, runner: macos-latest }
+          - { goos: linux, goarch: arm64, runner: ubuntu-latest }
+          - { goos: linux, goarch: amd64, runner: ubuntu-latest }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build tarball
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -eu
+          name="pr-manager-${VERSION}-${GOOS}-${GOARCH}"
+          stage="dist/${name}"
+          mkdir -p "$stage"
+          export CGO_ENABLED=0
+          go build -ldflags "-X main.version=${VERSION}" -o "$stage/pr-manager" .
+          go build -ldflags "-X main.version=${VERSION}" -o "$stage/pr-manager-daemon" ./cmd/pr-manager-daemon
+          if [ "${GOOS}" = "darwin" ]; then
+            ./scripts/build-notify-app.sh "$stage/pr-manager-notify.app"
+          fi
+          tar -czf "dist/${name}.tar.gz" -C dist "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pr-manager-${{ github.ref_name }}-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums and GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -eu
+          cd dist
+          sha256sum -- *.tar.gz > sha256sums.txt
+          gh release create "$VERSION" \
+            --title "pr-manager $VERSION" \
+            --generate-notes \
+            --verify-tag \
+            ./*.tar.gz sha256sums.txt
