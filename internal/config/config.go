@@ -60,7 +60,15 @@ vars: {}
 # reminder_due:
 #   - command: "echo \"$PR_MANAGER_PR_URL waiting on $PR_MANAGER_REVIEWERS\""
 hooks: {}
-# Schedules have no global block in this file: they live on feature/PR entries in tracking.yaml (owner-trusted, SPEC section 8.7). Examples (commented, in tracking.yaml):
+# Defaults is a template block (issue #11): PR-shaped hooks/schedules/vars/stamps the CLI copies onto each PR entry at add time (pr scope only; --skip-global-defaults opts out). It never fires by itself, and later edits never change existing PRs. Manage it with 'config defaults ...' or by hand. It ships empty.
+# defaults:
+#   hooks:
+#     pr_merged:
+#       - notify: {body: "Merged: {{pr_url}}"}
+#   stamps:
+#     snooze: 24h # relative duration only, applied from add time
+defaults: {}
+# Schedules have no live global block in this file: they live on feature/PR entries in tracking.yaml (owner-trusted, SPEC section 8.7); the defaults: block above holds PR-shaped schedule templates copied per PR at add time. Examples (commented, in tracking.yaml):
 # schedules:
 #   daily_nudge: {cron: "0 9 * * 1-5", timezone: Asia/Kolkata, expiry: 1h, actions: [{command: "echo nudge $PR_MANAGER_PR_URL"}]} # PR entry example
 # Feature entry example: morning_digest: {cron: "0 9 * * 1-5", mode: feature, actions: [{command: "echo digest {{feature_pr_count}}"}]}

@@ -300,6 +300,13 @@ type AddPRsOptions struct {
 	// when their JSON array is empty (review M3): presence alone
 	// selects the strict duplicate law, matching non-empty arrays.
 	StrictAdd bool
+	// WithDefaults opts into the issue #11 defaults-template
+	// copy (pr scope, fill-missing, explicit-wins). Only the CLI
+	// layer sets it (pr add without --skip-global-defaults); the
+	// zero value (TUI/core-direct adds) copies nothing, keeping
+	// the copy out of the shared core add path (SPEC 10.4
+	// CLI-only exception).
+	WithDefaults bool
 }
 
 func (s *Service) AddPRsWithOptions(featureName string, rawURLs []string, opts AddPRsOptions) (AddPRResult, error) {
@@ -354,7 +361,19 @@ func (s *Service) addPRs(featureName string, rawURLs []string, opts AddPRsOption
 	if err != nil {
 		return AddPRResult{}, err
 	}
-	allowSame := len(vars) > 0 && !strictAdd
+	// Issue #11 defaults copy (CLI opt-in only): load and strictly
+	// validate the template BEFORE anything is written (repo
+	// auto-append included). Defaults get vars-like noop-add
+	// treatment below, never strict-add treatment.
+	var tmpl *defaultsTemplate
+	if opts.WithDefaults {
+		tmpl, err = s.loadDefaultsTemplate()
+		if err != nil {
+			return AddPRResult{}, err
+		}
+	}
+	defaultsActive := tmpl.active()
+	allowSame := (len(vars) > 0 || defaultsActive) && !strictAdd
 	canonicals, repos, isNew, err := classifyAddURLs(tr, featureName, rawURLs, allowSame)
 	if err != nil {
 		return AddPRResult{}, err
@@ -387,7 +406,7 @@ func (s *Service) addPRs(featureName string, rawURLs []string, opts AddPRsOption
 	// Collision bars run before any write (config repo auto-append
 	// included): a rejected add writes nothing anywhere.
 	var global store.VarMap
-	if len(vars) > 0 {
+	if len(vars) > 0 || defaultsActive {
 		if global, err = s.loadGlobalVars(); err != nil {
 			return AddPRResult{}, err
 		}
@@ -413,7 +432,16 @@ func (s *Service) addPRs(featureName string, rawURLs []string, opts AddPRsOption
 		return AddPRResult{}, err
 	}
 
+	explicitVarKeys := map[string]bool{}
+	for _, a := range vars {
+		explicitVarKeys[a.Key] = true
+	}
+	var defaultsReport map[string]*DefaultsApplied
 	err = s.updateTracking(func(doc *yaml.Node) error {
+		defaultsReport = nil
+		if defaultsActive {
+			defaultsReport = map[string]*DefaultsApplied{}
+		}
 		if err := ensureTrackingDoc(doc); err != nil {
 			return err
 		}
@@ -490,6 +518,16 @@ func (s *Service) addPRs(featureName string, rawURLs []string, opts AddPRsOption
 				return err
 			}
 			applyPRMarks(prNode, opts.SelfReviewed, snoozeUntil, nowMark)
+			// Issue #11 defaults copy (fill-missing, explicit
+			// wins) in the same transaction; noop-add PRs get
+			// the same fill-missing treatment as vars.
+			if defaultsActive {
+				applied, derr := applyDefaultsToPRNode(prNode, tmpl, preparedHooks, preparedSchedules, explicitVarKeys, []store.VarMap{global, ft.Vars}, opts.SelfReviewed, opts.SnoozeFor != nil || opts.SnoozeUntil != nil, nowMark)
+				if derr != nil {
+					return derr
+				}
+				defaultsReport[u] = applied
+			}
 		}
 		// Feature-scope extras land once on the feature entry.
 		if err := applyPreparedHooks(node, "feature", preparedHooks); err != nil {
@@ -523,6 +561,14 @@ func (s *Service) addPRs(featureName string, rawURLs []string, opts AddPRsOption
 	result, err := s.addPRResult(featureName, canonicals, isNew, varsApplied, warnings)
 	if err != nil {
 		return AddPRResult{}, err
+	}
+	if defaultsReport != nil {
+		result.DefaultsApplied = defaultsReport
+		// Noop-add mirror of the vars rule: nothing added but a
+		// copy was attempted on already-tracked PRs.
+		if len(result.Added) == 0 {
+			result.Noop = true
+		}
 	}
 	if len(preparedHooks) > 0 || len(preparedSchedules) > 0 {
 		tr2, lerr := s.loadTrackingDecoded()

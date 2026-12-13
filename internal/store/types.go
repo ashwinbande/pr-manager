@@ -23,8 +23,48 @@ type Config struct {
 	HookDefaults        HookDefaultsConfig      `yaml:"hook_defaults,omitempty"`
 	Vars                VarMap                  `yaml:"vars,omitempty"`
 	Hooks               map[string][]HookConfig `yaml:"hooks,omitempty"`
-	Keybindings         map[string]string       `yaml:"keybindings,omitempty"`
-	Environment         map[string]string       `yaml:"environment,omitempty"`
+	// Defaults is the issue #11 template block: PR-shape
+	// hooks/schedules/vars/stamps snapshot-copied onto new PR
+	// entries at CLI add time (never fired by the poll itself;
+	// poll reads Hooks/Schedules only, never this field).
+	Defaults    *DefaultsConfig   `yaml:"defaults,omitempty"`
+	Keybindings map[string]string `yaml:"keybindings,omitempty"`
+	Environment map[string]string `yaml:"environment,omitempty"`
+}
+
+// DefaultsConfig is the `defaults:` template block of config.yaml
+// (issue #11, SPEC section 4.1/8.6): hooks/schedules/vars in PR
+// shape (no mode), plus add-stamps. The block never fires by
+// itself; the CLI copies it onto each newly added PR entry (pr
+// scope) unless --skip-global-defaults is given.
+type DefaultsConfig struct {
+	Hooks     map[string][]HookConfig   `yaml:"hooks,omitempty"`
+	Schedules map[string]ScheduleConfig `yaml:"schedules,omitempty"`
+	Vars      VarMap                    `yaml:"vars,omitempty"`
+	Stamps    *DefaultsStampsConfig     `yaml:"stamps,omitempty"`
+}
+
+// DefaultsStampsConfig is the `defaults.stamps:` subblock: stamps
+// applied to each PR at copy time. SelfReviewed stamps
+// self_reviewed_at now; Snooze is a relative duration (e.g. 24h)
+// snoozed from copy time. Hand-edit only in v1 (no writer).
+type DefaultsStampsConfig struct {
+	SelfReviewed bool   `yaml:"self_reviewed,omitempty"`
+	Snooze       string `yaml:"snooze,omitempty"`
+}
+
+// IsEmpty reports whether the template carries nothing to copy.
+func (d *DefaultsConfig) IsEmpty() bool {
+	if d == nil {
+		return true
+	}
+	if len(d.Hooks) > 0 || len(d.Schedules) > 0 || len(d.Vars) > 0 {
+		return false
+	}
+	if d.Stamps != nil && (d.Stamps.SelfReviewed || d.Stamps.Snooze != "") {
+		return false
+	}
+	return true
 }
 
 type RepoConfig struct {

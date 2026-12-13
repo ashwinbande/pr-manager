@@ -11,10 +11,10 @@ import (
 // adapter over internal/core: parsing, confirm prompt for archive,
 // envelope/text rendering.
 
-const featureUsage = `Usage: pr-manager feature <create|list|show|archive|unarchive|set-on-merged|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules> [options]
+const featureUsage = `Usage: pr-manager feature <create|list|show|archive|unarchive|set-on-merged|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules|apply-defaults> [options]
 
 Commands:
-  create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[...]'] [--schedule '[...]'] [--self-reviewed] [--snooze <dur>|--snooze-until <ts>] [--on-merged keep|remove]
+  create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[...]'] [--schedule '[...]'] [--self-reviewed] [--snooze <dur>|--snooze-until <ts>] [--on-merged keep|remove] [--skip-global-defaults]
                                       Create a feature, or upsert-merge into an existing one (archived = exit 2), optionally with PR URLs (atomic), vars, JSON hooks/schedules (scope defaults to feature), and marks
   list [--archived]                 List features (archived only with --archived)
   show <name>                       Show a feature and its PRs
@@ -37,13 +37,14 @@ Commands:
                                        Remove one feature schedule action (index required when >1; last action rejected)
   remove-schedule <name> <sname>    Remove one feature schedule (absent = exit 2)
   list-schedules <name>             List feature schedules with next-due + last slot
+  apply-defaults <name>             Backfill config.yaml defaults template onto every PR of this feature (fill-missing only)
 
 Global flags: --config-dir <path>, --json, --yes
 `
 
 func (c *cli) cmdFeature(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "pr-manager feature: missing subcommand (create, list, show, archive, unarchive, set-on-merged, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules)", "Run 'pr-manager feature --help' for usage")
+		return c.fail("usage_error", "pr-manager feature: missing subcommand (create, list, show, archive, unarchive, set-on-merged, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules, apply-defaults)", "Run 'pr-manager feature --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -83,6 +84,8 @@ func (c *cli) cmdFeature(args []string) int {
 		return c.cmdFeatureRemoveSchedule(args[1:])
 	case "list-schedules":
 		return c.cmdFeatureListSchedules(args[1:])
+	case "apply-defaults":
+		return c.cmdFeatureApplyDefaults(args[1:])
 	default:
 		return c.fail("usage_error", fmt.Sprintf("pr-manager feature: unknown subcommand %q", args[0]), "Run 'pr-manager feature --help' for usage")
 	}
@@ -98,7 +101,8 @@ func (c *cli) cmdFeatureCreate(args []string) int {
 		return c.failVarParse(err, "feature create")
 	}
 	selfReviewed := false
-	positional, values, err := parseCmdFlags(rest, map[string]bool{"add": true, "stack": false, "hook": false, "schedule": false, "snooze": false, "snooze-until": false, "on-merged": false}, map[string]*bool{"self-reviewed": &selfReviewed})
+	skipDefaults := false
+	positional, values, err := parseCmdFlags(rest, map[string]bool{"add": true, "stack": false, "hook": false, "schedule": false, "snooze": false, "snooze-until": false, "on-merged": false}, map[string]*bool{"self-reviewed": &selfReviewed, "skip-global-defaults": &skipDefaults})
 	if err != nil {
 		return c.fail("usage_error", fmt.Sprintf("pr-manager feature create: %v", err), "Run 'pr-manager feature create --help' for usage")
 	}
@@ -128,7 +132,7 @@ func (c *cli) cmdFeatureCreate(args []string) int {
 	result, err := svc.CreateFeatureWithOptions(positional[0], values["add"], core.CreateFeatureOptions{
 		Vars: assignments, Stack: stack, Hooks: hookSpecs, Schedules: scheduleSpecs,
 		SelfReviewed: selfReviewed, SnoozeFor: snoozeFor, SnoozeUntil: snoozeUntil,
-		OnMerged: singleValue(values, "on-merged"),
+		OnMerged: singleValue(values, "on-merged"), WithDefaults: !skipDefaults,
 	})
 	if err != nil {
 		return c.failCore(err)
@@ -154,6 +158,7 @@ func (c *cli) cmdFeatureCreate(args []string) int {
 		}
 	}
 	lines = append(lines, appliedSummaryLines(result.Feature.Name, result.HooksApplied, result.SchedulesApplied)...)
+	lines = append(lines, defaultsSummaryLines(result.DefaultsApplied)...)
 	return c.printSuccess(result, result.Warnings, lines...)
 }
 

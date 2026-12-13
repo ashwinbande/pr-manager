@@ -171,6 +171,9 @@ type FeatureResult struct {
 	// stored by the one-command paths (issue #4); omitted when none.
 	HooksApplied     []HookApplied     `json:"hooks_applied,omitempty"`
 	SchedulesApplied []ScheduleApplied `json:"schedules_applied,omitempty"`
+	// DefaultsApplied reports the issue #11 defaults-template
+	// copy per added PR URL; omitted when no copy ran.
+	DefaultsApplied map[string]*DefaultsApplied `json:"defaults_applied,omitempty"`
 }
 
 // AddPRResult is the outcome of adding PRs to a feature.
@@ -191,6 +194,11 @@ type AddPRResult struct {
 	// stored by the one-command path (issue #4); omitted when none.
 	HooksApplied     []HookApplied     `json:"hooks_applied,omitempty"`
 	SchedulesApplied []ScheduleApplied `json:"schedules_applied,omitempty"`
+	// DefaultsApplied reports the issue #11 defaults-template
+	// copy per target URL (new or noop-added); omitted when no
+	// copy ran. A noop-add (already tracked, nothing added) is
+	// reported Noop=true alongside it.
+	DefaultsApplied map[string]*DefaultsApplied `json:"defaults_applied,omitempty"`
 }
 
 // PRResult is the outcome of a single-PR mutation.

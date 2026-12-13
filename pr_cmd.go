@@ -16,14 +16,14 @@ import (
 // comment/merge, SPEC sections 11-12; Task 11, in pr_write_cmd.go).
 // Thin CLI adapters over internal/core.
 
-const prUsage = `Usage: pr-manager pr <list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules|open|diff|re-request|approve|comment|comments|reply|merge> [options]
+const prUsage = `Usage: pr-manager pr <list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules|apply-defaults|open|diff|re-request|approve|comment|comments|reply|merge> [options]
 
 Commands:
   list [--feature <name>] [--repo <owner/repo>] [--status <s>] [--open-only] [--require-fresh]
                                        List tracked PRs as a Feature > Repo > PR tree
   show <PRREF> [--require-fresh]       Show one tracked PR in full detail
-  add <url>... --feature <name> [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[...]'] [--schedule '[...]'] [--self-reviewed] [--snooze <dur>|--snooze-until <ts>]
-                                       Add PR URL(s) to a feature (atomic; vars+marks land on every PR; JSON hooks/schedules land in the same transaction, strict duplicates; default stack determined from base branch, else 0)
+  add <url>... --feature <name> [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[...]'] [--schedule '[...]'] [--self-reviewed] [--snooze <dur>|--snooze-until <ts>] [--skip-global-defaults]
+                                       Add PR URL(s) to a feature (atomic; vars+marks land on every PR; JSON hooks/schedules land in the same transaction, strict duplicates; config.yaml defaults template copied at pr scope unless --skip-global-defaults; default stack determined from base branch, else 0)
   set-var <PRREF> <key> <value> [--as-list]  Set one PR var (same value = noop)
   unset-var <PRREF> <key>              Remove one PR var (missing = noop)
   list-vars <PRREF>                    List PR vars per scope (G / G+F / G+F+P)
@@ -40,6 +40,7 @@ Commands:
                                          Remove one PR schedule action (index required when >1; last action rejected)
   remove-schedule <PRREF> <name>       Remove one PR schedule (absent = exit 2)
   list-schedules <PRREF>               List PR schedules with next-due + last slot
+  apply-defaults <PRREF>             Backfill config.yaml defaults template onto this PR (fill-missing only)
   untrack <PRREF> [--yes]                Stop tracking a PR (confirm-gated)
   move-feature <PRREF> --feature <name>  Move a PR to another feature
   stack <PRREF> <position>               Set stack position within feature+repo (0 = independent/unstacked)
@@ -63,7 +64,7 @@ Global flags: --config-dir <path>, --json, --yes, --override-stack (merge only)
 
 func (c *cli) cmdPR(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "pr-manager pr: missing subcommand (list, show, add, untrack, move-feature, stack, mark, snooze, unsnooze, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules, open, diff, re-request, approve, comment, comments, reply, merge)", "Run 'pr-manager pr --help' for usage")
+		return c.fail("usage_error", "pr-manager pr: missing subcommand (list, show, add, apply-defaults, untrack, move-feature, stack, mark, snooze, unsnooze, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules, open, diff, re-request, approve, comment, comments, reply, merge)", "Run 'pr-manager pr --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -109,6 +110,8 @@ func (c *cli) cmdPR(args []string) int {
 		return c.cmdPRRemoveSchedule(args[1:])
 	case "list-schedules":
 		return c.cmdPRListSchedules(args[1:])
+	case "apply-defaults":
+		return c.cmdPRApplyDefaults(args[1:])
 	case "open":
 		return c.cmdPROpen(args[1:])
 	case "diff":
@@ -132,7 +135,7 @@ func (c *cli) cmdPR(args []string) int {
 
 func (c *cli) cmdPRAdd(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager pr add <url>... --feature <name> [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[{...}]'] [--schedule '[{...}]'] [--self-reviewed] [--snooze <dur>|--snooze-until <RFC3339>] [--config-dir <path>] [--json]\n\nAdd PR URL(s) to a feature atomically: all validate or none is added. --var/--as-list vars land on EVERY added PR; a URL already tracked in this feature is a noop-add that still receives the vars (reported as vars_applied per URL). --hook/--schedule take one strict JSON array each (one item per action; nested notify:{title,body}, fields mirror tracking.yaml; per-item \"scope\":\"pr\"|\"feature\", default pr) and land in the SAME transaction — any invalid or duplicate item (in-array or already present) fails the whole command with nothing written. --self-reviewed/--snooze/--snooze-until stamp every added PR. Stack: by default determined from the PR's base branch (stacked above a tracked sibling whose head branch is its base, else stack 0 independent). --stack 0 forces independent; --stack <n>=1 inserts at that 1-based position (single URL only). Unknown repos are appended to config.yaml with a warning.\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager pr add <url>... --feature <name> [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[{...}]'] [--schedule '[{...}]'] [--self-reviewed] [--snooze <dur>|--snooze-until <RFC3339>] [--config-dir <path>] [--json]\n\nAdd PR URL(s) to a feature atomically: all validate or none is added. --var/--as-list vars land on EVERY added PR; a URL already tracked in this feature is a noop-add that still receives the vars (reported as vars_applied per URL). --hook/--schedule take one strict JSON array each (one item per action; nested notify:{title,body}, fields mirror tracking.yaml; per-item \"scope\":\"pr\"|\"feature\", default pr) and land in the SAME transaction — any invalid or duplicate item (in-array or already present) fails the whole command with nothing written. --self-reviewed/--snooze/--snooze-until stamp every added PR. Stack: by default determined from the PR's base branch (stacked above a tracked sibling whose head branch is its base, else stack 0 independent). --stack 0 forces independent; --stack <n>=1 inserts at that 1-based position (single URL only). Unless --skip-global-defaults is given, the config.yaml defaults: template (hooks/schedules/vars/stamps) is copied onto each PR at pr scope in the same transaction, fill-missing with explicit flags winning (reported as defaults_applied; a same-feature already-tracked URL is then a noop-add); an invalid template fails the whole add. Unknown repos are appended to config.yaml with a warning.\n")
 		return 0
 	}
 	rest, assignments, err := varAssignmentsFromArgs(args)
@@ -140,7 +143,8 @@ func (c *cli) cmdPRAdd(args []string) int {
 		return c.failVarParse(err, "pr add")
 	}
 	selfReviewed := false
-	positional, values, err := parseCmdFlags(rest, map[string]bool{"feature": false, "stack": false, "hook": false, "schedule": false, "snooze": false, "snooze-until": false}, map[string]*bool{"self-reviewed": &selfReviewed})
+	skipDefaults := false
+	positional, values, err := parseCmdFlags(rest, map[string]bool{"feature": false, "stack": false, "hook": false, "schedule": false, "snooze": false, "snooze-until": false}, map[string]*bool{"self-reviewed": &selfReviewed, "skip-global-defaults": &skipDefaults})
 	if err != nil {
 		return c.fail("usage_error", fmt.Sprintf("pr-manager pr add: %v", err), "Run 'pr-manager pr add --help' for usage")
 	}
@@ -172,7 +176,7 @@ func (c *cli) cmdPRAdd(args []string) int {
 	result, err := svc.AddPRsWithOptions(singleValue(values, "feature"), positional, core.AddPRsOptions{
 		Vars: assignments, Stack: stack, Hooks: hookSpecs, Schedules: scheduleSpecs,
 		SelfReviewed: selfReviewed, SnoozeFor: snoozeFor, SnoozeUntil: snoozeUntil,
-		StrictAdd: hookPresent || schedulePresent,
+		StrictAdd: hookPresent || schedulePresent, WithDefaults: !skipDefaults,
 	})
 	if err != nil {
 		return c.failCore(err)
@@ -192,6 +196,7 @@ func (c *cli) cmdPRAdd(args []string) int {
 		}
 	}
 	lines = append(lines, appliedSummaryLines(result.Feature, result.HooksApplied, result.SchedulesApplied)...)
+	lines = append(lines, defaultsSummaryLines(result.DefaultsApplied)...)
 	return c.printSuccess(result, result.Warnings, lines...)
 }
 
