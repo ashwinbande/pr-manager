@@ -79,6 +79,9 @@ func CompleteTracking(doc *yaml.Node) error {
 }
 
 func scalarString(n *yaml.Node) string {
+	// Resolve aliases: an anchored scalar reused by alias
+	// (`name: *nm`) reads as the anchor's value, not "".
+	n = resolveNodeAlias(n)
 	if n == nil || n.Kind != yaml.ScalarNode {
 		return ""
 	}

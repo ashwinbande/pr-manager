@@ -1148,8 +1148,13 @@ func TestHelpOverlay(t *testing.T) {
 	tm := startProgram(t, newTestModel(svc, st), 110, 40)
 	waitForText(t, tm, "Entity resolution")
 	sendKey(tm, "?")
-	waitForText(t, tm, "keymap (SPEC 9.2)", "refreshes the diff", "Shift+S", "daemon menu", "action-log pane")
+	waitForText(t, tm, "keymap (SPEC 9.2)", "refreshes the diff", "Shift+S", "daemon menu", "move feature down/up")
+	// The L line sits below the fold now (issue #17 added one help
+	// line); scroll like a user to reach it.
 	sendKey(tm, "j")
+	sendKey(tm, "j")
+	sendKey(tm, "j")
+	waitForText(t, tm, "action-log pane")
 	sendKey(tm, "esc")
 	m := finalModel(t, tm)
 	if m.overlay != overlayNone {

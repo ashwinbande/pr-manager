@@ -106,6 +106,11 @@ func (m Model) footerKeyAt(x int) (tea.KeyMsg, bool) {
 				return runeKeyMsg('j'), true
 			}
 			return runeKeyMsg('k'), true
+		case "J/K": // issue #17: move selected feature down/up
+			if rel <= 1 {
+				return runeKeyMsg('J'), true
+			}
+			return runeKeyMsg('K'), true
 		case "h/l":
 			if rel <= 1 {
 				return runeKeyMsg('h'), true

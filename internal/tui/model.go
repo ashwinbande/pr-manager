@@ -10,7 +10,8 @@
 // mtime watching of state.yaml/tracking.yaml/config.yaml.
 //
 // Keys: navigation/view (j/k, h/l/Enter/Space, v, d), actions
-// (o, r, a, c, m, S, T, z, n, p, f, x, A, [/], D, L, ?), owner
+// (o, r, a, c, m, S, T, z, n, p, f, x, A, [/], J/K feature move,
+// D, L, ?), owner
 // keybindings (SPEC 9.4), q/ctrl+c quit. `r` reconciles the Task 12
 // pane-local choice with the global re-request key: with the diff
 // pane open/focused, r refreshes the diff; with tree/detail focus,
@@ -519,6 +520,12 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.confirmKind = "archive"
 		}
 		return m, nil
+	case "J", "shift+j":
+		// Issue #17: move the selected row's feature down one step
+		// (shifted j; plain j/k still only move the cursor).
+		return m.moveFeatureRow(+1)
+	case "K", "shift+k":
+		return m.moveFeatureRow(-1)
 	case "[":
 		pr, ok := m.requirePR()
 		if !ok {

@@ -18,7 +18,7 @@ var ReservedKeybindings = map[string]bool{
 	"o": true, "v": true, "d": true, "r": true, "a": true, "c": true,
 	"m": true, "S": true, "T": true, "z": true, "n": true, "p": true,
 	"f": true, "x": true, "A": true, "[": true, "]": true, "D": true,
-	"L": true, ".": true,
+	"L": true, ".": true, "J": true, "K": true,
 	// Named navigation / special keys.
 	"up": true, "down": true, "left": true, "right": true,
 	"enter": true, "space": true, "esc": true,

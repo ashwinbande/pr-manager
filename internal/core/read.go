@@ -157,8 +157,11 @@ type RepoListEntry struct {
 
 // FeatureListEntry is one feature in the list tree (post-filter rollup).
 type FeatureListEntry struct {
-	Name         string          `json:"name"`
-	Archived     bool            `json:"archived"`
+	Name     string `json:"name"`
+	Archived bool   `json:"archived"`
+	// Icon/Color (issue #17): omitted when unset.
+	Icon         string          `json:"icon,omitempty"`
+	Color        string          `json:"color,omitempty"`
 	Done         bool            `json:"done"`
 	PRCount      int             `json:"pr_count"`
 	OpenCount    int             `json:"open_count"`
@@ -651,7 +654,7 @@ func (s *Service) ListPRs(filter PRListFilter) (PRListView, error) {
 		if len(visible) == 0 {
 			if len(f.PRs) == 0 {
 				fe := FeatureListEntry{
-					Name: f.Name, Archived: f.Archived,
+					Name: f.Name, Archived: f.Archived, Icon: strings.TrimSpace(f.Icon), Color: f.Color,
 					StatusCounts: zeroStatusCounts(), Repos: []RepoListEntry{},
 				}
 				view.Features = append(view.Features, fe)
@@ -666,7 +669,7 @@ func (s *Service) ListPRs(filter PRListFilter) (PRListView, error) {
 			featStatuses = append(featStatuses, d.status)
 		}
 		fe := FeatureListEntry{
-			Name: f.Name, Archived: f.Archived, Repos: []RepoListEntry{},
+			Name: f.Name, Archived: f.Archived, Icon: strings.TrimSpace(f.Icon), Color: f.Color, Repos: []RepoListEntry{},
 		}
 		fr := rollupOf(featStatuses)
 		fe.PRCount = fr.total

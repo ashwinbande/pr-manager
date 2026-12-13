@@ -179,6 +179,24 @@ func decodeFeatureTolerant(item *yaml.Node, idx int) (TrackingFeature, []Skipped
 				Reason: fmt.Sprintf("line %d: on_merged must be a scalar (keep|remove); treated as keep", onMergedNode.Line)})
 		}
 	}
+	// icon/color decode tolerantly the same way (issue #17): a
+	// non-scalar shape is one skipped unit treated as unset.
+	for _, key := range []string{"icon", "color"} {
+		node := resolveNodeAlias(MappingGet(resolved, key))
+		if node == nil || isNullNodeVal(node) {
+			continue
+		}
+		if node.Kind == yaml.ScalarNode {
+			if key == "icon" {
+				feature.Icon = strings.TrimSpace(node.Value)
+			} else {
+				feature.Color = node.Value
+			}
+		} else {
+			skipped = append(skipped, SkippedUnit{Feature: strict.Name, Block: key,
+				Reason: fmt.Sprintf("line %d: %s must be a scalar; treated as unset", node.Line, key)})
+		}
+	}
 	feature.Vars = decodeVarsTolerant(MappingGet(resolved, "vars"), SkippedUnit{Feature: strict.Name, Block: "vars"}, &skipped)
 	feature.Hooks = decodeHooksTolerant(MappingGet(resolved, "hooks"), SkippedUnit{Feature: strict.Name, Block: "hooks"}, &skipped)
 	feature.Schedules = decodeSchedulesTolerant(MappingGet(resolved, "schedules"), SkippedUnit{Feature: strict.Name, Block: "schedules"}, &skipped)

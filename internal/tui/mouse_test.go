@@ -323,7 +323,7 @@ func TestFooterSegmentsMatchRenderedText(t *testing.T) {
 	for _, s := range m.footerSegments() {
 		texts = append(texts, s.text)
 	}
-	want := []string{"j/k move", "h/l collapse", "v detail", "d diff", "o open",
+	want := []string{"j/k move", "J/K move feature", "h/l collapse", "v detail", "d diff", "o open",
 		"r re-request", "a approve", "c comments", "m merge", ". poll", "? help", "q quit"}
 	if strings.Join(texts, "|") != strings.Join(want, "|") {
 		t.Fatalf("footer segments = %v, want %v", texts, want)

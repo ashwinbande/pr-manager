@@ -168,6 +168,67 @@ func (m Model) moveStack(pr *core.PRListEntry, delta int) (tea.Model, tea.Cmd) {
 	})
 }
 
+// moveFeatureRow moves the selected row's feature one step up (-1,
+// K) or down (+1, J) in the persisted sequence via core MoveFeature,
+// which saves immediately. Works from any row of the feature.
+// At the visible top/bottom edge it is a no-op notice.
+func (m Model) moveFeatureRow(delta int) (tea.Model, tea.Cmd) {
+	row := m.selectedRow()
+	if row == nil || row.feature == "" {
+		m.setNotice("select a feature first")
+		return m, nil
+	}
+	idx := -1
+	for i, f := range m.view.Features {
+		if f.Name == row.feature {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		m.setNotice("select a feature first")
+		return m, nil
+	}
+	if delta < 0 && idx == 0 {
+		m.setNotice("already at top")
+		return m, nil
+	}
+	if delta > 0 && idx == len(m.view.Features)-1 {
+		m.setNotice("already at bottom")
+		return m, nil
+	}
+	svc := m.svc
+	if svc == nil {
+		m.setErrorNotice("move feature failed: no core service")
+		return m, nil
+	}
+	name := row.feature
+	next := ""
+	if idx+delta >= 0 && idx+delta < len(m.view.Features) {
+		next = m.view.Features[idx+delta].Name
+	}
+	// runSyncAction persists (MoveFeature writes immediately),
+	// then reloads; selection identity restores onto the moved
+	// feature, so the cursor follows it.
+	return m.runSyncAction("move feature", func() (string, error) {
+		res, err := svc.MoveFeature(name, delta)
+		if err != nil {
+			return "", err
+		}
+		if res.Noop {
+			edge := "bottom"
+			if delta < 0 {
+				edge = "top"
+			}
+			return fmt.Sprintf("%q already at %s", name, edge), nil
+		}
+		if delta < 0 {
+			return fmt.Sprintf("moved %q up (above %q)", name, next), nil
+		}
+		return fmt.Sprintf("moved %q down (below %q)", name, next), nil
+	})
+}
+
 // openPicker loads the move-feature item list through core and opens
 // the picker overlay.
 func (m Model) openPicker(pr *core.PRListEntry) (tea.Model, tea.Cmd) {
