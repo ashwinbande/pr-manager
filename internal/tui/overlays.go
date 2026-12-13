@@ -311,6 +311,7 @@ func helpStaticLines() []string {
 		"x              untrack PR (confirm; GitHub untouched)",
 		"A              archive/unarchive the selected feature (confirm)",
 		"[/]            move stack position up/down (renumbers)",
+		"J/K            move feature down/up (saved at once) · icon/colour: emoji + row tint",
 		"D              daemon menu: status display + CLI install/restart hints",
 		"               (the TUI never installs/restarts launchd in v1)",
 		".              queue an immediate daemon poll (SIGUSR1; async) —",

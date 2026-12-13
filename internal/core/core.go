@@ -130,9 +130,13 @@ type PR struct {
 // populated by ShowFeature only when global or feature hooks exist
 // (list-hooks shape at feature depth), omitted otherwise.
 type Feature struct {
-	Name      string                `json:"name"`
-	Archived  bool                  `json:"archived"`
-	OnMerged  string                `json:"on_merged"`
+	Name     string `json:"name"`
+	Archived bool   `json:"archived"`
+	OnMerged string `json:"on_merged"`
+	// Icon/Color (issue #17 decorations): omitted when unset so
+	// pre-#17 JSON output is unchanged.
+	Icon      string                `json:"icon,omitempty"`
+	Color     string                `json:"color,omitempty"`
 	PRCount   int                   `json:"pr_count"`
 	PRs       []PR                  `json:"prs,omitempty"`
 	Reminder  *store.ReminderConfig `json:"reminder,omitempty"`
@@ -251,6 +255,8 @@ func featureView(f store.TrackingFeature, includePRs bool) Feature {
 		Name:     f.Name,
 		Archived: f.Archived,
 		OnMerged: store.EffectiveOnMerged(f.OnMerged),
+		Icon:     strings.TrimSpace(f.Icon),
+		Color:    f.Color,
 		PRCount:  len(f.PRs),
 		Reminder: f.Reminder,
 	}

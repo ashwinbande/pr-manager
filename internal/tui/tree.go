@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"pr-manager/internal/core"
+	"pr-manager/internal/store"
 )
 
 // Row kinds in the flattened, selectable tree (SPEC 9.1). Only
@@ -387,6 +388,33 @@ var (
 	accentColor = lipgloss.AdaptiveColor{Light: "25", Dark: "75"}
 )
 
+// featureColors maps the store preset color names (issue #17) to
+// row backgrounds: pale on light terminals, deep on dark, so the
+// (already adaptive) title/dim foregrounds stay readable.
+var featureColors = map[string]lipgloss.AdaptiveColor{
+	"red":     {Light: "217", Dark: "52"},
+	"orange":  {Light: "216", Dark: "94"},
+	"yellow":  {Light: "228", Dark: "58"},
+	"green":   {Light: "157", Dark: "22"},
+	"cyan":    {Light: "159", Dark: "23"},
+	"blue":    {Light: "153", Dark: "17"},
+	"magenta": {Light: "218", Dark: "53"},
+	"gray":    {Light: "251", Dark: "242"},
+}
+
+// featureRowBg is the background for one feature row: the preset
+// color when set and valid, else the group/select logic. Selection
+// always wins (selBg), so a selected colored row stays visibly
+// selected; an invalid hand-edited color falls back to default.
+func featureRowBg(f *core.FeatureListEntry, selected, group bool) (lipgloss.TerminalColor, bool) {
+	if !selected && f != nil {
+		if c, ok := featureColors[f.Color]; ok {
+			return c, true
+		}
+	}
+	return bgFor(selected, group)
+}
+
 func badgeColor(status string) lipgloss.TerminalColor {
 	switch status {
 	case "conflict", "ci_failed", "changes_requested":
@@ -666,12 +694,15 @@ func (m Model) featureLine(r row, width int, selected bool) string {
 // featureLineMode is featureLine with an optional group-row
 // background (merged table cell); selection overrides it.
 func (m Model) featureLineMode(r row, width int, selected, group bool) string {
-	bg, active := bgFor(selected, group)
-	plain := func(s string) string { return plainWithBg(active, bg, s) }
 	f := r.featureEntry
+	bg, active := featureRowBg(f, selected, group)
+	plain := func(s string) string { return plainWithBg(active, bg, s) }
 	open := !m.collapsed[collapseKey{feature: r.feature}]
 	var b strings.Builder
 	b.WriteString(plain(m.arrow("", open)))
+	if icon := strings.TrimSpace(f.Icon); icon != "" && store.ValidIcon(icon) {
+		b.WriteString(plain(icon + " "))
+	}
 	b.WriteString(titleStyleBg(bg, active).Render(f.Name))
 	switch {
 	case f.Done:
@@ -895,11 +926,27 @@ func (m Model) renderTree(width, height int) string {
 		if selected {
 			gutter = "› "
 		}
-		line = renderPlain(selected, gutter) + line
+		// Colored feature row (issue #17): gutter and trailing pad
+		// take the row background too, so the tint spans the whole
+		// pane width with no uncoloured seam.
+		var featBg lipgloss.TerminalColor
+		featBgActive := false
+		if !selected && r.kind == rowFeature {
+			featBg, featBgActive = featureRowBg(r.featureEntry, false, false)
+		}
+		if featBgActive {
+			line = plainWithBg(true, featBg, gutter) + line
+		} else {
+			line = renderPlain(selected, gutter) + line
+		}
 		if selected {
 			pad := width - textWidth(line)
 			if pad > 0 {
 				line += renderPlain(true, strings.Repeat(" ", pad))
+			}
+		} else if featBgActive {
+			if pad := width - textWidth(line); pad > 0 {
+				line += plainWithBg(true, featBg, strings.Repeat(" ", pad))
 			}
 		} else {
 			line = padTo(line, width)
@@ -1069,7 +1116,13 @@ func (m Model) groupTableLine(r row, avail int, selected bool) string {
 	} else {
 		line = prefix + m.repoLineMode(r, w, selected, !selected)
 	}
-	bg, active := bgFor(selected, !selected)
+	var bg lipgloss.TerminalColor
+	var active bool
+	if r.kind == rowFeature {
+		bg, active = featureRowBg(r.featureEntry, selected, !selected)
+	} else {
+		bg, active = bgFor(selected, !selected)
+	}
 	if pad := avail - textWidth(line); pad > 0 {
 		line += plainWithBg(active, bg, strings.Repeat(" ", pad))
 	}

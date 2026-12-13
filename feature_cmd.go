@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"pr-manager/internal/core"
+	"pr-manager/internal/store"
 )
 
 // `pr-manager feature ...` (SPEC sections 4.2, 10.2; Task 6). Thin CLI
@@ -14,7 +15,7 @@ import (
 const featureUsage = `Usage: pr-manager feature <create|list|show|archive|unarchive|set-on-merged|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules|apply-defaults> [options]
 
 Commands:
-  create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[...]'] [--schedule '[...]'] [--self-reviewed] [--snooze <dur>|--snooze-until <ts>] [--on-merged keep|remove] [--skip-global-defaults]
+  create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[...]'] [--schedule '[...]'] [--self-reviewed] [--snooze <dur>|--snooze-until <ts>] [--on-merged keep|remove] [--icon <emoji>] [--color <name>] [--skip-global-defaults]
                                       Create a feature, or upsert-merge into an existing one (archived = exit 2), optionally with PR URLs (atomic), vars, JSON hooks/schedules (scope defaults to feature), and marks
   list [--archived]                 List features (archived only with --archived)
   show <name>                       Show a feature and its PRs
@@ -93,7 +94,7 @@ func (c *cli) cmdFeature(args []string) int {
 
 func (c *cli) cmdFeatureCreate(args []string) int {
 	if hasHelpFlag(args) {
-		fmt.Fprint(c.stdout, "Usage: pr-manager feature create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[{...}]'] [--schedule '[{...}]'] [--self-reviewed] [--snooze <dur>|--snooze-until <RFC3339>] [--config-dir <path>] [--json]\n\nCreate a feature, or upsert-merge into an existing non-archived feature of the same name (adds only new items; archived = exit 2). --add takes one or more PR URLs (repeatable) and is atomic: all validate or none is added. --var/--as-list vars land on the feature (a key already on an existing feature is a duplicate error). --hook/--schedule take one strict JSON array each (one item per action; nested notify:{title,body}; per-item \"scope\", default feature) in the SAME transaction — any invalid or duplicate item fails everything. --self-reviewed/--snooze/--snooze-until stamp every --add PR. Stack for --add PRs: by default determined from base branches within the batch (URL order), else stack 0 independent. --stack 0 forces independent; --stack <n>=1 inserts the single added PR at that position (single --add only).\n")
+		fmt.Fprint(c.stdout, "Usage: pr-manager feature create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[{...}]'] [--schedule '[{...}]'] [--self-reviewed] [--snooze <dur>|--snooze-until <RFC3339>] [--icon <emoji>] [--color <name>] [--config-dir <path>] [--json]\n\nCreate a feature, or upsert-merge into an existing non-archived feature of the same name (adds only new items; archived = exit 2). --add takes one or more PR URLs (repeatable) and is atomic: all validate or none is added. --var/--as-list vars land on the feature (a key already on an existing feature is a duplicate error). --hook/--schedule take one strict JSON array each (one item per action; nested notify:{title,body}; per-item \"scope\", default feature) in the SAME transaction — any invalid or duplicate item fails everything. --self-reviewed/--snooze/--snooze-until stamp every --add PR. Stack for --add PRs: by default determined from base branches within the batch (URL order), else stack 0 independent. --stack 0 forces independent; --stack <n>=1 inserts the single added PR at that position (single --add only). --icon takes a single emoji grapheme shown before the feature name in the TUI; --color takes a preset row background name ("+strings.Join(store.FeatureColorNames, ", ")+"; no hex). Both are stored on the feature in tracking.yaml; change them later by editing tracking.yaml.\n")
 		return 0
 	}
 	rest, assignments, err := varAssignmentsFromArgs(args)
@@ -102,7 +103,7 @@ func (c *cli) cmdFeatureCreate(args []string) int {
 	}
 	selfReviewed := false
 	skipDefaults := false
-	positional, values, err := parseCmdFlags(rest, map[string]bool{"add": true, "stack": false, "hook": false, "schedule": false, "snooze": false, "snooze-until": false, "on-merged": false}, map[string]*bool{"self-reviewed": &selfReviewed, "skip-global-defaults": &skipDefaults})
+	positional, values, err := parseCmdFlags(rest, map[string]bool{"add": true, "stack": false, "hook": false, "schedule": false, "snooze": false, "snooze-until": false, "on-merged": false, "icon": false, "color": false}, map[string]*bool{"self-reviewed": &selfReviewed, "skip-global-defaults": &skipDefaults})
 	if err != nil {
 		return c.fail("usage_error", fmt.Sprintf("pr-manager feature create: %v", err), "Run 'pr-manager feature create --help' for usage")
 	}
@@ -132,7 +133,7 @@ func (c *cli) cmdFeatureCreate(args []string) int {
 	result, err := svc.CreateFeatureWithOptions(positional[0], values["add"], core.CreateFeatureOptions{
 		Vars: assignments, Stack: stack, Hooks: hookSpecs, Schedules: scheduleSpecs,
 		SelfReviewed: selfReviewed, SnoozeFor: snoozeFor, SnoozeUntil: snoozeUntil,
-		OnMerged: singleValue(values, "on-merged"), WithDefaults: !skipDefaults,
+		OnMerged: singleValue(values, "on-merged"), Icon: singleValue(values, "icon"), Color: singleValue(values, "color"), WithDefaults: !skipDefaults,
 	})
 	if err != nil {
 		return c.failCore(err)

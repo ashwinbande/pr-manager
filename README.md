@@ -271,6 +271,16 @@ feature itself stays, even when empty. Closed-unmerged PRs are
 never auto-removed. Note: flipping a feature to `remove` also
 deletes its already-merged PRs on the next poll.
 
+## Feature icon, row colour, and order
+
+A feature can carry an emoji `icon:` (one grapheme, shown before its
+name in the TUI) and a preset `color:` row tint (`red`, `orange`,
+`yellow`, `green`, `cyan`, `blue`, `magenta`, `gray`; no hex), set at
+creation with `feature create --icon "🚀" --color red` and changed by
+hand-editing `tracking.yaml`. Feature order is the `features:` list
+order in `tracking.yaml`; in the TUI, `J`/`K` move the selected
+feature one row down/up and save immediately.
+
 ## CLI cheat-sheet
 
 `pr-manager --help`, plus `--help` on every subcommand, is the full surface:

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -124,6 +125,13 @@ type CreateFeatureOptions struct {
 	// unchanged (new feature: keep default), else keep|remove.
 	// On an existing feature it sets/changes the value.
 	OnMerged string
+	// Icon/Color are the issue #17 decorations: "" = leave
+	// unchanged (new feature: unset). Icon must be one emoji
+	// grapheme; Color a preset name from store.FeatureColorNames.
+	// Creation-time only: a value that differs from an existing
+	// feature's stored value is rejected (change by hand edit).
+	Icon  string
+	Color string
 	// WithDefaults opts into the issue #11 defaults-template
 	// copy onto each --add PR (pr scope; see AddPRsOptions).
 	// Only the CLI layer sets it.
@@ -168,6 +176,31 @@ func (s *Service) createFeature(name string, addURLs []string, opts CreateFeatur
 		return FeatureResult{}, usageError("usage_error",
 			fmt.Sprintf("invalid on_merged %q (want keep or remove)", opts.OnMerged),
 			"Pass --on-merged keep or --on-merged remove")
+	}
+	if !store.ValidIcon(opts.Icon) {
+		return FeatureResult{}, usageError("usage_error",
+			fmt.Sprintf("invalid icon %q: want a single emoji grapheme (e.g. \"🚀\")", opts.Icon),
+			"Pass one emoji, e.g. --icon \"🚀\" (no preset list; edit tracking.yaml to remove it)")
+	}
+	if !store.ValidColor(opts.Color) {
+		return FeatureResult{}, usageError("usage_error",
+			fmt.Sprintf("invalid color %q (want one of: %s; no hex)", opts.Color, strings.Join(store.FeatureColorNames, ", ")),
+			"Pass --color with a preset name")
+	}
+	// Issue #17: icon/color are set at creation only; changing them
+	// afterwards is a tracking.yaml hand edit (no CLI update path).
+	// Re-passing the stored value on an upsert stays a noop.
+	if foundExisting {
+		if opts.Icon != "" && strings.TrimSpace(opts.Icon) != strings.TrimSpace(existingFeature.Icon) {
+			return FeatureResult{}, usageError("usage_error",
+				fmt.Sprintf("feature %q already exists with a different icon (want %q or a hand edit)", name, strings.TrimSpace(existingFeature.Icon)),
+				"Edit the icon: line in tracking.yaml to change it")
+		}
+		if opts.Color != "" && opts.Color != existingFeature.Color {
+			return FeatureResult{}, usageError("usage_error",
+				fmt.Sprintf("feature %q already exists with a different color (want %q or a hand edit)", name, existingFeature.Color),
+				"Edit the color: line in tracking.yaml to change it")
+		}
 	}
 	preparedHooks, err := prepareHookSpecs(opts.Hooks, "feature")
 	if err != nil {
@@ -319,6 +352,16 @@ func (s *Service) createFeature(name string, addURLs []string, opts CreateFeatur
 			return verr
 		}
 		if freshFound {
+			if opts.Icon != "" && strings.TrimSpace(opts.Icon) != strings.TrimSpace(freshFeature.Icon) {
+				return usageError("usage_error",
+					fmt.Sprintf("feature %q already exists with a different icon (want %q or a hand edit)", name, strings.TrimSpace(freshFeature.Icon)),
+					"Edit the icon: line in tracking.yaml to change it")
+			}
+			if opts.Color != "" && opts.Color != freshFeature.Color {
+				return usageError("usage_error",
+					fmt.Sprintf("feature %q already exists with a different color (want %q or a hand edit)", name, freshFeature.Color),
+					"Edit the color: line in tracking.yaml to change it")
+			}
 			if err := checkDuplicateVarKeys(vars, freshFeature.Vars); err != nil {
 				return err
 			}
@@ -344,6 +387,12 @@ func (s *Service) createFeature(name string, addURLs []string, opts CreateFeatur
 		}
 		if opts.OnMerged != "" {
 			store.MappingSet(node, "on_merged", store.StringNode(opts.OnMerged))
+		}
+		if opts.Icon != "" {
+			store.MappingSet(node, "icon", store.StringNode(strings.TrimSpace(opts.Icon)))
+		}
+		if opts.Color != "" {
+			store.MappingSet(node, "color", store.StringNode(opts.Color))
 		}
 		for _, a := range vars {
 			if err := setVarOnEntry(node, a, "tracking"); err != nil {
@@ -417,7 +466,9 @@ func (s *Service) createFeature(name string, addURLs []string, opts CreateFeatur
 	// Upsert no-op: feature already existed and nothing was asked
 	// to be added or stored.
 	onMergedChanged := opts.OnMerged != "" && (!foundExisting || (existingFeature.OnMerged != opts.OnMerged && !(opts.OnMerged == store.OnMergedKeep && existingFeature.OnMerged == "")))
-	if foundExisting && len(canonicals) == 0 && len(vars) == 0 && len(preparedHooks) == 0 && len(preparedSchedules) == 0 && !opts.SelfReviewed && snoozeUntil == nil && !onMergedChanged {
+	iconChanged := opts.Icon != "" && (!foundExisting || strings.TrimSpace(opts.Icon) != strings.TrimSpace(existingFeature.Icon))
+	colorChanged := opts.Color != "" && (!foundExisting || opts.Color != existingFeature.Color)
+	if foundExisting && len(canonicals) == 0 && len(vars) == 0 && len(preparedHooks) == 0 && len(preparedSchedules) == 0 && !opts.SelfReviewed && snoozeUntil == nil && !onMergedChanged && !iconChanged && !colorChanged {
 		result.Noop = true
 	}
 	if len(preparedHooks) > 0 {
@@ -589,6 +640,119 @@ func (s *Service) SetOnMerged(name, value string) (FeatureResult, error) {
 	})
 	if err != nil {
 		return FeatureResult{}, err
+	}
+	return s.showFeatureResult(name, false)
+}
+
+// errMoveAtEdge aborts a MoveFeature mutation that raced to the
+// visible edge after the pre-lock check (review round 2, m4): the
+// store writes nothing on a mutate error, so the result is an
+// honest Noop with the file untouched.
+var errMoveAtEdge = errors.New("move at visible edge: nothing to swap")
+
+// moveTargetIndex is the nearest neighbour of features[idx] in the
+// delta direction with the same archived flag (issue #17 review):
+// the TUI sees only non-archived features, so a move must swap with
+// the nearest VISIBLE neighbour — archived entries between them
+// stay put. -1 = edge (no visible neighbour).
+func moveTargetIndex(features []store.TrackingFeature, idx, delta int) int {
+	for i := idx + delta; i >= 0 && i < len(features); i += delta {
+		if features[i].Archived == features[idx].Archived {
+			return i
+		}
+	}
+	return -1
+}
+
+// MoveFeature swaps a feature one visible step up (-1) or down (+1)
+// in the persisted tracking sequence (issue #17) and saves
+// immediately — the features list order in tracking.yaml IS the
+// sequence, so `feature list` and the TUI read the same order. No
+// absolute order numbers. At either visible edge the move is a
+// no-op (exit 0, Noop).
+func (s *Service) MoveFeature(name string, delta int) (FeatureResult, error) {
+	if delta != -1 && delta != 1 {
+		return FeatureResult{}, usageError("usage_error",
+			fmt.Sprintf("invalid move delta %d (want -1 or 1)", delta), "")
+	}
+	if err := s.requireStore(); err != nil {
+		return FeatureResult{}, err
+	}
+	name, err := validateFeatureName(name)
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	tr, err := s.loadTrackingDecoded()
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	f, idx, ok := findFeatureDecoded(tr, name)
+	if !ok {
+		return FeatureResult{}, featureNotFoundError(name, tr)
+	}
+	if moveTargetIndex(tr.Features, idx, delta) < 0 {
+		return FeatureResult{Feature: featureView(f, true), Noop: true}, nil
+	}
+	swapped := false
+	err = s.updateTracking(func(doc *yaml.Node) error {
+		swapped = false
+		if err := ensureTrackingDoc(doc); err != nil {
+			return err
+		}
+		// Fresh decode inside the lock (hand-edit race): recompute
+		// the visible neighbour there, then swap the two feature
+		// NODES in the sequence (archived nodes between stay put).
+		// Positions are DECODED INDICES, not names (review round 2
+		// M1): strict decode yields features in sequence order, so
+		// seq.Content[i] is fresh.Features[i] — name-keyed lookup
+		// breaks on duplicate names (last-wins self-swap) and on
+		// alias name nodes (raw .Value is the anchor name).
+		fresh, err := decodeTrackingDoc(doc)
+		if err != nil {
+			return err
+		}
+		_, freshIdx, freshFound := findFeatureDecoded(fresh, name)
+		if !freshFound {
+			return featureNotFoundError(name, fresh)
+		}
+		target := moveTargetIndex(fresh.Features, freshIdx, delta)
+		if target < 0 {
+			// Raced to the visible edge: abort the mutation so
+			// NOTHING is written (no completion-only save).
+			return errMoveAtEdge
+		}
+		seq, err := featuresSeq(doc)
+		if err != nil {
+			return err
+		}
+		if len(seq.Content) != len(fresh.Features) {
+			return usageError("tracking_invalid",
+				fmt.Sprintf("tracking.yaml: %d feature entries in the list but %d decoded; nothing was written", len(seq.Content), len(fresh.Features)),
+				"Fix the YAML in tracking.yaml")
+		}
+		// An alias name node (`name: *nm`) can only encode AFTER
+		// its anchor entry; swapping it above the anchor would
+		// produce an unencodable document. Materialize alias name
+		// nodes on the two swapped entries to plain scalars first
+		// (same decoded value).
+		for _, pos := range []int{freshIdx, target} {
+			item := seq.Content[pos]
+			if nn := store.MappingGet(item, "name"); nn != nil && nn.Kind == yaml.AliasNode && nn.Alias != nil {
+				store.MappingSet(item, "name", store.StringNode(nn.Alias.Value))
+			}
+		}
+		seq.Content[freshIdx], seq.Content[target] = seq.Content[target], seq.Content[freshIdx]
+		swapped = true
+		return nil
+	})
+	if errors.Is(err, errMoveAtEdge) {
+		return FeatureResult{Feature: featureView(f, true), Noop: true}, nil
+	}
+	if err != nil {
+		return FeatureResult{}, err
+	}
+	if !swapped {
+		return FeatureResult{Feature: featureView(f, true), Noop: true}, nil
 	}
 	return s.showFeatureResult(name, false)
 }

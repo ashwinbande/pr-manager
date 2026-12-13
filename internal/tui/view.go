@@ -193,7 +193,7 @@ func (m Model) footerText() string {
 	if m.detailOpen {
 		return "j/k move · pgup/pgdn scroll detail · v close · . poll · ? help · q quit"
 	}
-	return "j/k move · h/l collapse · v detail · d diff · o open · r re-request · a approve · c comments · m merge · . poll · ? help · q quit"
+	return "j/k move · J/K move feature · h/l collapse · v detail · d diff · o open · r re-request · a approve · c comments · m merge · . poll · ? help · q quit"
 }
 
 // staleBanner is the persistent SPEC 9.3 banner: it carries the

@@ -253,9 +253,14 @@ func ValidOnMerged(v string) bool {
 }
 
 type TrackingFeature struct {
-	Name      string                    `yaml:"name"`
-	Archived  bool                      `yaml:"archived,omitempty"`
-	OnMerged  string                    `yaml:"on_merged,omitempty"`
+	Name     string `yaml:"name"`
+	Archived bool   `yaml:"archived,omitempty"`
+	OnMerged string `yaml:"on_merged,omitempty"`
+	// Icon / Color are the issue #17 decorations: one emoji grapheme
+	// and one preset color name (see feature_decoration.go). Both
+	// omit when unset, so a pre-#17 tracking.yaml decodes unchanged.
+	Icon      string                    `yaml:"icon,omitempty"`
+	Color     string                    `yaml:"color,omitempty"`
 	Vars      VarMap                    `yaml:"vars,omitempty"`
 	Hooks     map[string][]HookConfig   `yaml:"hooks,omitempty"`
 	Schedules map[string]ScheduleConfig `yaml:"schedules,omitempty"`

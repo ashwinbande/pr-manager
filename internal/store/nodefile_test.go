@@ -21,6 +21,8 @@ features:
   - name: Entity resolution
     archived: false
     # on_merged: keep  # optional: keep (default) or remove; remove deletes the PR entry after its pr_merged hooks run
+    # icon: 🚀  # optional: single emoji shown before the feature name in the TUI
+    # color: red  # optional: preset TUI row background (red, orange, yellow, green, cyan, blue, magenta, gray)
     # vars:  # optional: custom variables passed to hook actions (PR > feature > global)
     # hooks:  # optional: per-entry actions (command or notify) per event (run after global+feature scopes)
     # schedules:  # optional: cron schedules owned by this entry; actions are command or notify (see SPEC section 8.7)

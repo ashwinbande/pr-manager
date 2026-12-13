@@ -37,6 +37,7 @@ type Reader interface {
 	SetStack(core.PRRef, int) (core.StackResult, error)
 	UntrackPR(core.PRRef, bool) (core.PRResult, error)
 	ArchiveFeature(string, bool) (core.FeatureResult, error)
+	MoveFeature(string, int) (core.FeatureResult, error)
 	UnarchiveFeature(string) (core.FeatureResult, error)
 	MovePR(core.PRRef, string) (core.MovePRResult, error)
 	CreateFeature(string, []string) (core.FeatureResult, error)

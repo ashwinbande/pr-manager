@@ -179,6 +179,25 @@ PRs on the next poll.
 A merged PR that vanished from `pr list` under `remove` is
 expected behaviour, not data loss on GitHub.
 
+## Feature icon, row colour, and order
+
+Each feature may carry `icon:` (a single emoji grapheme, any emoji)
+and `color:` (a preset row background: `red`, `orange`, `yellow`,
+`green`, `cyan`, `blue`, `magenta`, `gray` — preset names only, no
+hex). Both show in the TUI feature row (icon before the name, colour
+tinting the whole row; selection still wins on a selected row).
+Set them at creation with `feature create --icon "🚀" --color red`;
+invalid values exit 2 (the colour error lists the presets). There is
+no CLI update command and no TUI editor: change them by hand-editing
+`tracking.yaml` (bad hand edits are hard `config validate` errors and
+render as unset until fixed).
+
+Feature order is the `features:` list order in `tracking.yaml` — the
+one sequence behind both the TUI tree and `feature list`. In the TUI,
+`J`/`K` move the selected feature one row down/up and save at once
+(plain `j`/`k` still only move the cursor; ends are no-ops). New
+features append at the end.
+
 ## Triage order when something looks wrong
 
 1. `pr-manager doctor --json` — gh presence/auth, config validity, plist PATH.

@@ -59,6 +59,7 @@ func (r *Result) validateTrackingFile(cfgFile, trFile *store.NodeFile) {
 		}
 		r.checkDuplicateBlockKeys(featNode, featPath)
 		r.checkOnMerged(featNode, featPath)
+		r.checkIconColor(featNode, featPath)
 		featureEntries := r.trackingVarsEntries(featNode, featPath+".vars")
 		gf := mergeVarEntries(globalEntries, featureEntries)
 		r.checkEffectiveVars(gf, featPath+".vars")
@@ -186,6 +187,44 @@ func (r *Result) checkOnMerged(featNode *yaml.Node, featPath string) {
 	if !store.ValidOnMerged(node.Value) {
 		issue.Message = fmt.Sprintf("invalid on_merged %q (want keep or remove)", node.Value)
 		r.Errors = append(r.Errors, issue)
+	}
+}
+
+// checkIconColor validates one feature entry's icon/color keys
+// (issue #17): absent/null = unset; otherwise icon must be a single
+// emoji grapheme and color a preset name. Hard errors in
+// r.Errors like on_merged (config validate rejects, exit 2);
+// rendering falls back to no icon / default background until fixed.
+func (r *Result) checkIconColor(featNode *yaml.Node, featPath string) {
+	for _, key := range []string{"icon", "color"} {
+		_, node, found := mappingEntry(featNode, key)
+		if !found {
+			continue
+		}
+		for node.Kind == yaml.AliasNode && node.Alias != nil {
+			node = node.Alias
+		}
+		if isNullNode(node) {
+			continue
+		}
+		issue := Issue{Path: featPath + "." + key, Line: node.Line}
+		if node.Kind != yaml.ScalarNode {
+			issue.Message = key + " must be a scalar"
+			r.Errors = append(r.Errors, issue)
+			continue
+		}
+		switch key {
+		case "icon":
+			if !store.ValidIcon(node.Value) {
+				issue.Message = fmt.Sprintf("invalid icon %q (want a single emoji grapheme)", node.Value)
+				r.Errors = append(r.Errors, issue)
+			}
+		case "color":
+			if !store.ValidColor(node.Value) {
+				issue.Message = fmt.Sprintf("invalid color %q (want one of: %s)", node.Value, strings.Join(store.FeatureColorNames, ", "))
+				r.Errors = append(r.Errors, issue)
+			}
+		}
 	}
 }
 

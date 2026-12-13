@@ -159,6 +159,8 @@ var TrackingFeatureFields = []TrackingField{
 	{Key: "name", Mode: FieldActive},
 	{Key: "archived", Mode: FieldActive, Default: func() *yaml.Node { return BoolNode(false) }},
 	{Key: "on_merged", Mode: FieldCommented, Example: "keep", Comment: "optional: keep (default) or remove; remove deletes the PR entry after its pr_merged hooks run"},
+	{Key: "icon", Mode: FieldCommented, Example: "🚀", Comment: "optional: single emoji shown before the feature name in the TUI"},
+	{Key: "color", Mode: FieldCommented, Example: "red", Comment: "optional: preset TUI row background (red, orange, yellow, green, cyan, blue, magenta, gray)"},
 	{Key: "vars", Mode: FieldCommented, Dynamic: true, ElemSchema: dynamicVarsSchema, Comment: dynamicVarsComment},
 	{Key: "hooks", Mode: FieldCommented, Dynamic: true, ElemSchema: dynamicHooksSchema(true), Comment: dynamicHooksComment},
 	{Key: "schedules", Mode: FieldCommented, Dynamic: true, ElemSchema: dynamicSchedulesSchema(true), Comment: dynamicSchedulesComment},
