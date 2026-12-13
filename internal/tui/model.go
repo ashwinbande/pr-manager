@@ -21,6 +21,8 @@ package tui
 
 import (
 	"fmt"
+	"strings"
+
 	tea "github.com/charmbracelet/bubbletea"
 	"pr-manager/internal/config"
 	"pr-manager/internal/core"
@@ -55,7 +57,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.marqueeCmd()
 
 	case tickMsg:
-		if m.noticeTicks > 0 {
+		if !m.noticeError && m.noticeTicks > 0 {
 			m.noticeTicks--
 			if m.noticeTicks == 0 {
 				m.notice = ""
@@ -82,10 +84,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					if bindings, err := m.svc.LoadKeybindings(); err != nil {
 						m.keybindings = nil
 						m.keybindingsErr = err.Error()
-						m.setNotice("config keybindings invalid: " + err.Error())
+						m.setErrorNotice("config keybindings invalid: " + err.Error())
 					} else {
 						m.keybindings = bindings
 						m.keybindingsErr = ""
+						// The config is valid again: a sticky
+						// config-invalid notice must not outlive
+						// its fix (it never tick-expires).
+						if m.noticeError && strings.HasPrefix(m.notice, "config keybindings invalid:") {
+							m.clearNotice()
+						}
 					}
 				}
 			}
@@ -120,11 +128,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.rebuildRows()
 		m.restoreSelection(identity, index)
 		m.ensureVisible()
-		if msg.trackingChanged {
-			m.notice = "tracking.yaml reloaded"
+		if msg.trackingChanged && !m.noticeError {
 			// ~10 ticks of visibility (5s at the default
-			// interval); any keypress also dismisses it.
-			m.noticeTicks = 10
+			// interval); any keypress also dismisses it. A
+			// sticky error notice survives the reload.
+			m.setNotice("tracking.yaml reloaded")
 		}
 		// Capture the updated sigs for whatever we just read so
 		// the ticker does not immediately reload again.
@@ -203,7 +211,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case commentsSentMsg:
 		if msg.err != nil {
 			m.commentsBoxErr = msg.err.Error()
-			m.setNotice("send failed: " + msg.err.Error())
+			m.setErrorNotice("send failed: " + msg.err.Error())
 			return m, nil
 		}
 		m.commentsText.Reset()
@@ -222,7 +230,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case actionDoneMsg:
 		if msg.err != nil {
-			m.setNotice(fmt.Sprintf("%s failed: %s", msg.kind, msg.err.Error()))
+			m.setErrorNotice(fmt.Sprintf("%s failed: %s", msg.kind, msg.err.Error()))
 		} else {
 			m.setNotice(msg.summary)
 		}
@@ -262,13 +270,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// TUI trace. First missing key, exactly `unset var: <key>`.
 			m.setNotice("unset var: " + msg.result.Var)
 		case msg.err != nil:
-			m.setNotice(fmt.Sprintf("keybinding %s failed: %s", msg.key, msg.err.Error()))
+			m.setErrorNotice(fmt.Sprintf("keybinding %s failed: %s", msg.key, msg.err.Error()))
 		case msg.result.Error != "":
-			m.setNotice(fmt.Sprintf("keybinding %s failed: %s", msg.key, msg.result.Error))
+			m.setErrorNotice(fmt.Sprintf("keybinding %s failed: %s", msg.key, msg.result.Error))
 		case msg.result.TimedOut:
-			m.setNotice(fmt.Sprintf("keybinding %s failed: timed out", msg.key))
+			m.setErrorNotice(fmt.Sprintf("keybinding %s failed: timed out", msg.key))
 		case msg.result.ExitCode != 0:
-			m.setNotice(fmt.Sprintf("keybinding %s failed: exit %d", msg.key, msg.result.ExitCode))
+			m.setErrorNotice(fmt.Sprintf("keybinding %s failed: exit %d", msg.key, msg.result.ExitCode))
 		default:
 			m.setNotice(fmt.Sprintf("keybinding %s ok", msg.key))
 		}
