@@ -194,7 +194,8 @@ and `color:` (a preset row background: `red`, `orange`, `yellow`,
 hex). The icon shows before the name on the TUI feature row; the
 colour tints the whole feature block (header, repo rows, PR rows,
 separator/rule lines, with a `▁` hairline at feature boundaries;
-selection still wins on a selected row).
+selection still wins on a selected row — bold text with a rose
+`▌` marker).
 Set them at creation with `feature create --icon "🚀" --color red`;
 invalid values exit 2 (the colour error lists the presets). There is
 no CLI update command and no TUI editor: change them by hand-editing

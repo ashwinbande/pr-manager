@@ -81,6 +81,17 @@ func TestFeatureLineShowsIconAndRowColor(t *testing.T) {
 	if !strings.Contains(tabSel, "48;5;236") || strings.Contains(tabSel, "48;5;52") {
 		t.Fatalf("selected table group line = %q, want sel bg 236 only", tabSel)
 	}
+	// Selected marker: rose ▌ (fg 211 on dark) instead of ›,
+	// and plain segments bold on the selection background.
+	if !strings.Contains(tabSel, "▌") || !strings.Contains(tabSel, "38;5;211") {
+		t.Fatalf("selected table group line missing rose marker: %q", tabSel)
+	}
+	if !strings.Contains(tabSel, "1;48;5;236m") {
+		t.Fatalf("selected table group line plain segments not bold: %q", tabSel)
+	}
+	if strings.Contains(tab, "▌") {
+		t.Fatalf("unselected table group line leaked marker: %q", tab)
+	}
 }
 
 // Feature colour tints the whole block: repo rows, PR rows
@@ -134,6 +145,18 @@ func TestFeatureColorTintsWholeBlock(t *testing.T) {
 	tblSel := m.prTableLine(prRow, cols, now, true)
 	if !strings.Contains(tblSel, "48;5;236") || strings.Contains(tblSel, "48;5;52") {
 		t.Fatalf("selected pr table line = %q, want sel bg 236 only", tblSel)
+	}
+	// Selected PR row: rose ▌ marker in the num cell and bold
+	// plain segments (bold+selBg sequence); neither leaks into
+	// the unselected row.
+	if !strings.Contains(tblSel, "▌") || !strings.Contains(tblSel, "38;5;211") || strings.Count(tblSel, "▌") != 1 {
+		t.Fatalf("selected pr table line missing rose marker: %q", tblSel)
+	}
+	if !strings.Contains(tblSel, "1;48;5;236m") {
+		t.Fatalf("selected pr table line plain segments not bold: %q", tblSel)
+	}
+	if strings.Contains(tbl, "▌") || strings.Contains(tbl, "38;5;211") {
+		t.Fatalf("unselected pr table line leaked marker: %q", tbl)
 	}
 
 	plain := m.prLine(prRow, 140, now, false)

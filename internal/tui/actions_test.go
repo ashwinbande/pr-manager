@@ -272,7 +272,7 @@ func TestComposerApproveWithBodyAndEmptyBody(t *testing.T) {
 		tm := startProgram(t, newTestModel(svc, st), 110, 30)
 		waitForText(t, tm, "#7002")
 		selectRows(tm, 2) // feature, repo, 7002
-		waitForText(t, tm, "› #7002")
+		waitForText(t, tm, "▌ #7002")
 		sendKey(tm, "a")
 		waitForText(t, tm, "approve owner/my-app#7002")
 		sendKey(tm, "looks good, ship it")
@@ -291,7 +291,7 @@ func TestComposerApproveWithBodyAndEmptyBody(t *testing.T) {
 		tm := startProgram(t, newTestModel(svc, st), 110, 30)
 		waitForText(t, tm, "#7002")
 		selectRows(tm, 2)
-		waitForText(t, tm, "› #7002")
+		waitForText(t, tm, "▌ #7002")
 		sendKey(tm, "a")
 		waitForText(t, tm, "approve owner/my-app#7002")
 		sendCtrlS(tm)
@@ -336,7 +336,7 @@ func TestCommentsDrawerOpenSendAndDiscard(t *testing.T) {
 	tm := startProgram(t, newTestModel(svc, st), 110, 30)
 	waitForText(t, tm, "#7002")
 	selectRows(tm, 2)
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 
 	// c opens the drawer in scroll mode, pinned to the latest message
 	// (selected, accent bar), box showing its placeholder.
@@ -351,7 +351,7 @@ func TestCommentsDrawerOpenSendAndDiscard(t *testing.T) {
 	sendKey(tm, "esc")
 	waitForText(t, tm, "j/k select")
 	sendKey(tm, "esc")
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 	time.Sleep(150 * time.Millisecond)
 	fake.mu.Lock()
 	if fake.issueCommentCalls != 0 || fake.replyCalls != 0 || fake.commentCalls != 0 {
@@ -381,7 +381,7 @@ func TestCommentsDrawerReplyInThread(t *testing.T) {
 	tm := startProgram(t, newTestModel(svc, st), 110, 30)
 	waitForText(t, tm, "#7002")
 	selectRows(tm, 2)
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 	sendKey(tm, "c")
 	// Drawer opens in scroll mode pinned to latest; the early thread
 	// is off-screen until we jump to the top.
@@ -412,7 +412,7 @@ func TestComposerGHErrorTransientLine(t *testing.T) {
 	tm := startProgram(t, newTestModel(svc, st), 110, 30)
 	waitForText(t, tm, "#7002")
 	selectRows(tm, 2)
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 	sendKey(tm, "a")
 	waitForText(t, tm, "approve owner/my-app#7002")
 	sendKey(tm, "ship it")
@@ -431,7 +431,7 @@ func TestMergeBlockedModalNeverCallsMerge(t *testing.T) {
 	tm := startProgram(t, newTestModel(svc, st), 110, 32)
 	waitForText(t, tm, "#7002")
 	selectRows(tm, 2)
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 	sendKey(tm, "m")
 	waitForText(t, tm, "BLOCKED ci_not_green", "BLOCKED conflicting", "BLOCKED unresolved_threads", "merge refused")
 
@@ -466,7 +466,7 @@ func TestMergeAlreadyMergedModalNeverCallsMerge(t *testing.T) {
 	tm := startProgram(t, newTestModel(svc, st), 110, 32)
 	waitForText(t, tm, "#7002")
 	selectRows(tm, 2)
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 	sendKey(tm, "m")
 	waitForText(t, tm, "BLOCKED already_merged")
 
@@ -495,7 +495,7 @@ func TestMergeStackBlockedSecondConfirm(t *testing.T) {
 	tm := startProgram(t, newTestModel(svc, st), 110, 32)
 	waitForText(t, tm, "#7003")
 	selectRows(tm, 3) // 7003 at stack 2, blocked by open 7002
-	waitForText(t, tm, "› #7003")
+	waitForText(t, tm, "▌ #7003")
 	sendKey(tm, "m")
 	waitForText(t, tm, "stack_blocked: blocked by #7002")
 	sendKey(tm, "y")
@@ -517,7 +517,7 @@ func TestMergeCleanSingleConfirm(t *testing.T) {
 	tm := startProgram(t, newTestModel(svc, st), 110, 32)
 	waitForText(t, tm, "#7002")
 	selectRows(tm, 2)
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 	sendKey(tm, "m")
 	waitForText(t, tm, "ci: green", "press y to merge")
 	sendKey(tm, "y")
@@ -534,7 +534,7 @@ func TestRTreeFocusedReRequestsDiffFocusedRefreshes(t *testing.T) {
 	tm := startProgram(t, newTestModel(svc, st), 110, 30)
 	waitForText(t, tm, "#7002")
 	selectRows(tm, 2)
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 
 	// Tree focus: r opens a confirm dialog first (no GitHub call
 	// yet); y confirms and re-requests (users + teams from the
@@ -596,7 +596,7 @@ func TestSelfReviewedToggleAndShiftUnset(t *testing.T) {
 	tm := startProgram(t, newTestModel(svc, st), 110, 30)
 	waitForText(t, tm, "#7003")
 	selectRows(tm, 3)
-	waitForText(t, tm, "› #7003")
+	waitForText(t, tm, "▌ #7003")
 
 	sendKey(tm, "S")
 	waitForText(t, tm, "self-reviewed owner/my-app#7003")
@@ -620,7 +620,7 @@ func TestTeamAskedNow(t *testing.T) {
 	tm := startProgram(t, newTestModel(svc, st), 110, 30)
 	waitForText(t, tm, "#7003")
 	selectRows(tm, 3)
-	waitForText(t, tm, "› #7003")
+	waitForText(t, tm, "▌ #7003")
 	sendKey(tm, "T")
 	waitForText(t, tm, "team-asked owner/my-app#7003 now")
 	view, err := svc.ShowPR(core.PRRef{Raw: url7003})
@@ -637,7 +637,7 @@ func TestSnoozeMenuDurationsCustomAndUnsnooze(t *testing.T) {
 		tm := startProgram(t, newTestModel(svc, st), 110, 30)
 		waitForText(t, tm, "#7003")
 		selectRows(tm, 3)
-		waitForText(t, tm, "› #7003")
+		waitForText(t, tm, "▌ #7003")
 		sendKey(tm, "z")
 		waitForText(t, tm, "custom days…")
 		sendKey(tm, "j") // 1h -> 1d
@@ -656,7 +656,7 @@ func TestSnoozeMenuDurationsCustomAndUnsnooze(t *testing.T) {
 		tm := startProgram(t, newTestModel(svc, st), 110, 30)
 		waitForText(t, tm, "#7003")
 		selectRows(tm, 3)
-		waitForText(t, tm, "› #7003")
+		waitForText(t, tm, "▌ #7003")
 		sendKey(tm, "z")
 		waitForText(t, tm, "custom days…")
 		selectRows(tm, 3) // to custom days…
@@ -674,7 +674,7 @@ func TestSnoozeMenuDurationsCustomAndUnsnooze(t *testing.T) {
 		tm := startProgram(t, newTestModel(svc, st), 110, 30)
 		waitForText(t, tm, "#7002")
 		selectRows(tm, 2) // 7002 is snoozed in the fixture
-		waitForText(t, tm, "› #7002")
+		waitForText(t, tm, "▌ #7002")
 		sendKey(tm, "z")
 		waitForText(t, tm, "Unsnooze", "currently snoozed")
 		selectRows(tm, 4) // 1h,1d,1w,custom -> Unsnooze
@@ -694,7 +694,7 @@ func TestStackMoveRenumberVisible(t *testing.T) {
 	tm := startProgram(t, newTestModel(svc, st), 110, 30)
 	waitForText(t, tm, "#7003")
 	selectRows(tm, 3)
-	waitForText(t, tm, "› #7003")
+	waitForText(t, tm, "▌ #7003")
 	sendKey(tm, "[")
 	waitForText(t, tm, "stack owner/my-app#7003 now 1/3")
 	// Let the post-action reload land, then boundary-press at the top.
@@ -714,7 +714,7 @@ func TestUntrackConfirmEscThenConfirm(t *testing.T) {
 	tm := startProgram(t, newTestModel(svc, st), 110, 30)
 	waitForText(t, tm, "#7003")
 	selectRows(tm, 3)
-	waitForText(t, tm, "› #7003")
+	waitForText(t, tm, "▌ #7003")
 	sendKey(tm, "x")
 	waitForText(t, tm, "untrack owner/my-app#7003?")
 	sendKey(tm, "esc")
@@ -774,7 +774,7 @@ func TestMoveFeaturePicker(t *testing.T) {
 	tm := startProgram(t, newTestModel(svc, st), 110, 30)
 	waitForText(t, tm, "#7002")
 	selectRows(tm, 2)
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 	sendKey(tm, "f")
 	waitForText(t, tm, "move owner/my-app#7002 to feature", "Canon timezone", "Entity resolution (current)")
 	sendKey(tm, "j") // Entity resolution -> Canon timezone
@@ -892,7 +892,7 @@ func TestDaemonPollKeys(t *testing.T) {
 	// (pane-local keys only there; poll fires from tree/detail).
 	sendKey(tm, "j")
 	sendKey(tm, "j")
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 	sendKey(tm, "d")
 	waitForText(t, tm, "stub line")
 	gotPID = 0
@@ -925,7 +925,7 @@ func TestLogPaneShowsSelectedPRTail(t *testing.T) {
 	tm := startProgram(t, newTestModel(svc, st), 110, 32)
 	waitForText(t, tm, "#7002")
 	selectRows(tm, 2)
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 	sendKey(tm, "L")
 	waitForText(t, tm, "actions.log", "echo hello-7002", "echo second-7002-line", "via=keybinding")
 	// The other PR's entry must not appear while the L pane is up
@@ -963,7 +963,7 @@ func TestCustomKeybindingExecutesWithPRAndFeatureContext(t *testing.T) {
 	tm := startProgram(t, newTestModel(svc, st), 110, 32)
 	waitForText(t, tm, "#7002")
 	selectRows(tm, 2)
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 
 	kbPath := st.Dir + "/kb.txt"
 	sendKey(tm, "G")
@@ -982,7 +982,7 @@ func TestCustomKeybindingExecutesWithPRAndFeatureContext(t *testing.T) {
 	// (number 0, no title/url) — file becomes just "0".
 	sendKey(tm, "k") // repo row
 	sendKey(tm, "k") // feature row
-	waitForText(t, tm, "› ▾ Entity resolution")
+	waitForText(t, tm, "▌ ▾ Entity resolution")
 	sendKey(tm, "G")
 	waitForCond(t, "kb.txt empty-PR context", func() bool {
 		data, err := os.ReadFile(kbPath)
@@ -1021,7 +1021,7 @@ features:
 	tm := startProgram(t, newTestModel(svc, st), 110, 32)
 	waitForText(t, tm, "#7002")
 	selectRows(tm, 2)
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 
 	// H on the PR row: feature var renders, scope env is keybinding.
 	sendKey(tm, "H")
@@ -1113,7 +1113,7 @@ func TestComposerTextPreservedAcrossTrackingReload(t *testing.T) {
 	tm := startProgram(t, newTestModel(svc, st), 110, 32)
 	waitForText(t, tm, "#7002")
 	selectRows(tm, 2)
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 	sendKey(tm, "a")
 	waitForText(t, tm, "approve owner/my-app#7002")
 	sendKey(tm, "keep this text")
@@ -1168,7 +1168,7 @@ func TestOpenInBrowserViaCore(t *testing.T) {
 	tm := startProgram(t, newTestModel(svc, st), 110, 30)
 	waitForText(t, tm, "#7002")
 	selectRows(tm, 2)
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 	sendKey(tm, "o")
 	waitForText(t, tm, "opened owner/my-app#7002 in browser")
 	_, open, _, _, _, _, _ := fake.counts()

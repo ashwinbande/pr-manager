@@ -378,6 +378,7 @@ func statusBadge(status string) string {
 // values keep the original ANSI-256 picks.
 var (
 	selBg       = lipgloss.AdaptiveColor{Light: "252", Dark: "236"}
+	selMarkerFg = lipgloss.AdaptiveColor{Light: "168", Dark: "211"}
 	groupBg     = lipgloss.AdaptiveColor{Light: "254", Dark: "238"}
 	titleFg     = lipgloss.AdaptiveColor{Light: "16", Dark: "15"}
 	diffAddFg   = lipgloss.AdaptiveColor{Light: "#1a7f37", Dark: "#3fb950"}
@@ -686,6 +687,20 @@ func plainWithBg(active bool, bg lipgloss.TerminalColor, s string) string {
 	return lipgloss.NewStyle().Background(bg).Render(s)
 }
 
+// selMarkerStyle is the selected-row marker: a thick rose
+// half-block (▌) on the selection background, bold. Replaces
+// the thin › marker so the cursor stays visible on tinted rows.
+func selMarkerStyle() lipgloss.Style {
+	return lipgloss.NewStyle().Foreground(selMarkerFg).Background(selBg).Bold(true)
+}
+
+func boldIf(s lipgloss.Style, on bool) lipgloss.Style {
+	if on {
+		return s.Bold(true)
+	}
+	return s
+}
+
 func bgFor(selected, group bool) (lipgloss.TerminalColor, bool) {
 	if selected {
 		return selBg, true
@@ -728,7 +743,12 @@ func (m Model) featureLine(r row, width int, selected bool) string {
 func (m Model) featureLineMode(r row, width int, selected, group bool) string {
 	f := r.featureEntry
 	bg, active := featureRowBg(f, selected, group)
-	plain := func(s string) string { return plainWithBg(active, bg, s) }
+	plain := func(s string) string {
+		if selected {
+			return lipgloss.NewStyle().Background(bg).Bold(true).Render(s)
+		}
+		return plainWithBg(active, bg, s)
+	}
 	open := !m.collapsed[collapseKey{feature: r.feature}]
 	var b strings.Builder
 	b.WriteString(plain(m.arrow("", open)))
@@ -740,7 +760,7 @@ func (m Model) featureLineMode(r row, width int, selected, group bool) string {
 	case f.Done:
 		b.WriteString(plain(" ") + okStyleBg(bg, active).Render(fmt.Sprintf("✓ Done — %d/%d merged", f.MergedCount, f.PRCount)))
 	case f.PRCount == 0:
-		b.WriteString(dimStyleBg(bg, active).Render(" (no PRs)"))
+		b.WriteString(boldIf(dimStyleBg(bg, active), selected).Render(" (no PRs)"))
 	default:
 		if f.WorstStatus != "" {
 			b.WriteString(plain(" ") + badgeStyleBg(f.WorstStatus, bg, active).Render("● "+statusBadge(f.WorstStatus)))
@@ -762,7 +782,12 @@ func (m Model) repoLineMode(r row, width int, selected, group bool) string {
 	if !active {
 		bg, active = bgFor(selected, group)
 	}
-	plain := func(s string) string { return plainWithBg(active, bg, s) }
+	plain := func(s string) string {
+		if selected {
+			return lipgloss.NewStyle().Background(bg).Bold(true).Render(s)
+		}
+		return plainWithBg(active, bg, s)
+	}
 	re := r.repoEntry
 	open := !m.collapsed[collapseKey{feature: r.feature, repo: r.repo, repoLevel: true}]
 	var b strings.Builder
@@ -782,7 +807,12 @@ func (m Model) repoLineMode(r row, width int, selected, group bool) string {
 
 func (m Model) prLine(r row, width int, now time.Time, selected bool) string {
 	bg, active := rowBg(r, selected)
-	plain := func(s string) string { return plainWithBg(active, bg, s) }
+	plain := func(s string) string {
+		if selected {
+			return lipgloss.NewStyle().Background(bg).Bold(true).Render(s)
+		}
+		return plainWithBg(active, bg, s)
+	}
 	pr := r.pr
 	prefix := fmt.Sprintf("    #%d ", pr.Number)
 	badge := "[" + statusBadge(pr.Status) + "]"
@@ -817,7 +847,7 @@ func (m Model) prLine(r row, width int, now time.Time, selected bool) string {
 	if pr.Stack > 0 {
 		stack = fmt.Sprintf("stack %d/%d", pr.Stack, pr.StackTotal)
 	}
-	segs = append(segs, mk(stack, styleWithBg(lipgloss.NewStyle(), bg, active), 12))
+	segs = append(segs, mk(stack, boldIf(styleWithBg(lipgloss.NewStyle(), bg, active), selected), 12))
 	if pr.BlockedBy > 0 {
 		t := fmt.Sprintf("blocked-by #%d", pr.BlockedBy)
 		segs = append(segs, mk(t, warnStyleBg(bg, active), 0))
@@ -960,9 +990,6 @@ func (m Model) renderTree(width, height int) string {
 		// visible without relying on colour alone and badge
 		// colours survive selection.
 		gutter := "  "
-		if selected {
-			gutter = "› "
-		}
 		// Colored feature block (issue #17): gutter and trailing
 		// pad take the parent feature's preset too (any row kind),
 		// so the tint spans the whole pane width with no seam.
@@ -973,8 +1000,10 @@ func (m Model) renderTree(width, height int) string {
 		}
 		if featBgActive {
 			line = plainWithBg(true, featBg, gutter) + line
+		} else if selected {
+			line = selMarkerStyle().Render("▌") + plainWithBg(true, selBg, " ") + line
 		} else {
-			line = renderPlain(selected, gutter) + line
+			line = gutter + line
 		}
 		if selected {
 			pad := width - textWidth(line)
@@ -1160,7 +1189,7 @@ func (m Model) groupTableLine(r row, avail int, selected bool) string {
 		if w < 1 {
 			w = 1
 		}
-		prefix = plainWithBg(true, selBg, "› ")
+		prefix = selMarkerStyle().Render("▌") + plainWithBg(true, selBg, " ")
 	}
 	var line string
 	if r.kind == rowFeature {
@@ -1360,10 +1389,6 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 	bg, active := rowBg(r, selected)
 	pr := r.pr
 	sep := styleWithBg(lipgloss.NewStyle().Foreground(accentColor), bg, active).Render("│")
-	marker := " "
-	if selected {
-		marker = "›"
-	}
 	threads := ""
 	if pr.UnresolvedCount > 0 {
 		threads = fmt.Sprintf("⚠%d", pr.UnresolvedCount)
@@ -1380,7 +1405,7 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 		}
 		return ""
 	}
-	plainSt := styleWithBg(lipgloss.NewStyle(), bg, active)
+	plainSt := boldIf(styleWithBg(lipgloss.NewStyle(), bg, active), selected)
 	// STATE cell: PR age first (when known), then CI circle, then
 	// flag icons (legend in help): ☾ snoozed · ✓ self-reviewed ·
 	// → team-asked · ◷ waiting · ? no-snapshot.
@@ -1411,7 +1436,13 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 	for _, c := range cols {
 		switch c.key {
 		case "num":
-			parts = append(parts, cell("num", fmt.Sprintf("%s #%d", marker, pr.Number), plainSt))
+			if selected {
+				// Rose ▌ marker takes the first cell; number
+				// segment fills the rest of the column.
+				parts = append(parts, selMarkerStyle().Render("▌")+plainSt.Render(padCell(fmt.Sprintf(" #%d", pr.Number), c.width-1)))
+			} else {
+				parts = append(parts, cell("num", fmt.Sprintf("  #%d", pr.Number), plainSt))
+			}
 		case "title":
 			titleSt := styleWithBg(lipgloss.NewStyle().Foreground(titleFg).Bold(true), bg, active)
 			if selected && m.marqueeFor == pr.Number {

@@ -477,13 +477,13 @@ func TestNavigationCollapsePersistAcrossRestart(t *testing.T) {
 	// j j lands on the first backend PR; k returns to the repo row.
 	sendKey(tm, "j")
 	sendKey(tm, "j")
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 	sendKey(tm, "k")
-	waitForText(t, tm, "›   ▾ owner/my-app")
+	waitForText(t, tm, "▌   ▾ owner/my-app")
 
 	// h collapses the backend repo; its PRs leave the row set.
 	sendKey(tm, "h")
-	waitForText(t, tm, "›   ▸ owner/my-app")
+	waitForText(t, tm, "▌   ▸ owner/my-app")
 
 	m := finalModel(t, tm)
 	if got := rowPRNumbers(m); containsInt(got, 7002) || containsInt(got, 7003) {
@@ -529,7 +529,7 @@ func TestDoneAutoCollapseOncePersistedChoice(t *testing.T) {
 	for i := 0; i < 7; i++ {
 		sendKey(tm, "j")
 	}
-	waitForText(t, tm, "› ▸ Canon timezone")
+	waitForText(t, tm, "▌ ▸ Canon timezone")
 	// The marker text may have coalesced; expanding is the act
 	// under test: l expands the Done feature.
 	sendKey(tm, "l")
@@ -566,7 +566,7 @@ func TestDetailPaneToggleShowsDerivation(t *testing.T) {
 
 	sendKey(tm, "j")
 	sendKey(tm, "j")
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 
 	sendKey(tm, "v")
 	waitForText(t, tm, "Derivation", "Effective Changes Requested", "CR Reviewers: alice", "Unresolved Threads: 3")
@@ -592,7 +592,7 @@ func TestDetailPaneLabelsTitleCaseAndNoSnake(t *testing.T) {
 	waitForText(t, tm, "#7002")
 	sendKey(tm, "j")
 	sendKey(tm, "j")
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 	sendKey(tm, "v")
 	waitForText(t, tm, "Derivation", "CI Category")
 	m := finalModel(t, tm)
@@ -610,7 +610,7 @@ func TestDetailPaneScrollsWithPgDn(t *testing.T) {
 	waitForText(t, tm, "#7002")
 	sendKey(tm, "j")
 	sendKey(tm, "j")
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 	sendKey(tm, "v")
 	waitForText(t, tm, "Derivation")
 	// Freshness is below the fold at this height until scrolled.
@@ -651,7 +651,7 @@ func TestDiffPaneStubRefreshAndEsc(t *testing.T) {
 
 	sendKey(tm, "j")
 	sendKey(tm, "j")
-	waitForText(t, tm, "› #7002")
+	waitForText(t, tm, "▌ #7002")
 
 	sendKey(tm, "d")
 	waitForText(t, tm, "stub added line v1")
