@@ -139,6 +139,10 @@ hooks:
 
   <div class="grid3">
     <article class="card"><h3>⏰ Reminders that respect your flow</h3><p><code>reminder_due</code> fires after your timeout (default 48h, repeat 24h) — but the clock only starts once <em>you</em> enter ask-team phase (self-reviewed or team-asked) with review actually requested, on an open non-draft, not-yet-approved PR. It survives CI failures and snoozes; it clears on approval, changes-requested, draft, or close. Per PR &gt; feature &gt; config.</p></article>
+    <article class="card"><h3>🖱️ Custom actions: fire by hand</h3><p>Named commands (<code>ping reviewer</code>, <code>delete workspace</code>) defined at global/feature/PR scope and fired from the TUI <code>u</code> menu or <code>pr|feature run-action</code> — the daemon runs the enqueue-time snapshot in the background and notifies you. <code>confirm: true</code> shows the rendered command first.</p>
+<pre><code>pr-manager config add-action --name ping-reviewer --on pr \
+  --command 'slack message send --to {{reviewers}} --text "Please review {{pr_url}}"'
+pr-manager pr run-action owner/my-app#7002 ping-reviewer</code></pre></article>
     <article class="card"><h3>🗓️ Schedules: cron digests</h3><p>Named cron per feature/PR with timezone + expiry — a 9am weekday “waiting on review” digest to Slack or your desktop. At most one slot per schedule per poll; old slots are <code>superseded</code>/<code>expired</code>, never a storm.</p></article>
     <article class="card"><h3>🧩 Scoped vars &amp; hooks</h3><p>Attach hooks/vars at global, feature, or single-PR scope (nearer wins). One PR can ping a different channel than the rest — no global config edits, no restarts.</p>
 <pre><code>pr-manager pr add-hook owner/my-app#7002 ci_failed --notify-body "CI red: {{pr_url}}"
@@ -186,6 +190,7 @@ pr-manager pr show owner/my-app#7002 --json --require-fresh   # full derivation:
 <pre><code># Owner-confirmation required — agents must ASK first, every time:
 #   pr approve · pr comment · pr reply · pr merge · pr re-request · hooks test --execute
 #   pr|feature add-hook · add-schedule · add-schedule-action · set-var · unset-var · --var
+#   config|feature|pr add-action (plants a daemon-run command, like add-hook)
 #   config defaults writers · pr/feature apply-defaults · pr add while defaults: is non-empty
 #   (all of these plant daemon-run actions or change what hooks render)
 # --yes / --override-stack only on explicit owner confirmation for that PR.

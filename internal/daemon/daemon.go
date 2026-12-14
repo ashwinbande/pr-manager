@@ -413,6 +413,11 @@ func (l *Loop) Run(ctx context.Context, wake <-chan struct{}) error {
 // context so a shutdown requested mid-poll still finishes the atomic
 // state write; hooks run on ctx so shutdown cancels them.
 func (l *Loop) runCycle(ctx context.Context) time.Duration {
+	// Manual-action queue first (issue #26, SPEC 8.8): queued runs
+	// drain before this cycle's poll, verbatim from their
+	// enqueue-time snapshots. An entry enqueued during the poll
+	// below drains at the next cycle (or promptly on wake).
+	DrainActionQueue(ctx, l.Store, l.runner(), l.now(), func(line string) { l.logf("%s", line) })
 	result, err := l.runPoll(context.Background())
 	// One daemon.log line per tolerant-decode skipped unit
 	// (SPEC-HOOKS-V2 section 4a). PollOnce returns skips in Result

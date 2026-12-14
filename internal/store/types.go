@@ -23,6 +23,10 @@ type Config struct {
 	HookDefaults        HookDefaultsConfig      `yaml:"hook_defaults,omitempty"`
 	Vars                VarMap                  `yaml:"vars,omitempty"`
 	Hooks               map[string][]HookConfig `yaml:"hooks,omitempty"`
+	// Actions is the global named custom-actions list (issue #26):
+	// owner-defined commands fired by hand from the TUI/CLI and
+	// executed by the daemon from an enqueue-time snapshot.
+	Actions []ActionConfig `yaml:"actions,omitempty"`
 	// Defaults is the issue #11 template block: PR-shape
 	// hooks/schedules/vars/stamps snapshot-copied onto new PR
 	// entries at CLI add time (never fired by the poll itself;
@@ -134,6 +138,39 @@ type HookConfig struct {
 	TimeoutSeconds *int          `yaml:"timeout_seconds,omitempty"`
 	Mode           string        `yaml:"mode,omitempty"`
 }
+
+// ActionConfig is one named custom action (issue #26): a hook-shaped
+// item (command XOR notify, timeout on command only) plus a name, a
+// row applicability (On: "pr" or "feature"), and an optional confirm
+// gate. Actions are defined at global/feature/PR level with
+// nearest-wins precedence on name; they never fire from the daemon's
+// poll — only a person triggers them (TUI/CLI enqueue, daemon runs).
+type ActionConfig struct {
+	Name           string        `yaml:"name"`
+	On             string        `yaml:"on"`
+	Confirm        bool          `yaml:"confirm,omitempty"`
+	Command        string        `yaml:"command,omitempty"`
+	Notify         *NotifyConfig `yaml:"notify,omitempty"`
+	TimeoutSeconds *int          `yaml:"timeout_seconds,omitempty"`
+}
+
+// ValidActionName mirrors the var-key charset (issue #26):
+// [A-Za-z0-9_-]+.
+func ValidActionName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, c := range name {
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// ValidActionOn reports whether on is a legal row applicability.
+func ValidActionOn(on string) bool { return on == "pr" || on == "feature" }
 
 // ScheduleConfig is one per-entry schedule (SPEC-HOOKS-V2 sections
 // 2.2/6). Shape only in A1; cron parsing and evaluation land in
@@ -264,6 +301,7 @@ type TrackingFeature struct {
 	Vars      VarMap                    `yaml:"vars,omitempty"`
 	Hooks     map[string][]HookConfig   `yaml:"hooks,omitempty"`
 	Schedules map[string]ScheduleConfig `yaml:"schedules,omitempty"`
+	Actions   []ActionConfig            `yaml:"actions,omitempty"`
 	Reminder  *ReminderConfig           `yaml:"reminder,omitempty"`
 	PRs       []TrackedPR               `yaml:"prs,omitempty"`
 }
@@ -274,6 +312,7 @@ type TrackedPR struct {
 	Vars           VarMap                    `yaml:"vars,omitempty"`
 	Hooks          map[string][]HookConfig   `yaml:"hooks,omitempty"`
 	Schedules      map[string]ScheduleConfig `yaml:"schedules,omitempty"`
+	Actions        []ActionConfig            `yaml:"actions,omitempty"`
 	SelfReviewedAt *time.Time                `yaml:"self_reviewed_at,omitempty"`
 	TeamAskedAt    *time.Time                `yaml:"team_asked_at,omitempty"`
 	SnoozedUntil   *time.Time                `yaml:"snoozed_until,omitempty"`

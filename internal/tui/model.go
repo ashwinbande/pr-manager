@@ -553,6 +553,8 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m.openLog(pr)
+	case "u":
+		return m.openCustomActions()
 	case "?":
 		m.overlay = overlayHelp
 		m.helpOffset = 0

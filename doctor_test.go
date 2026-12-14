@@ -6,6 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"pr-manager/internal/daemon"
+	"pr-manager/internal/store"
 )
 
 // writeFakeGH installs a stub `gh` script dir and points PATH at it.
@@ -97,12 +101,12 @@ func TestDoctorPassesWithFakeGhAndStockConfig(t *testing.T) {
 	if env.SchemaVersion != 1 || !env.OK || env.Data.ConfigPath != filepath.Join(dir, "config.yaml") {
 		t.Fatalf("doctor envelope = %+v", env)
 	}
-	if len(env.Data.Checks) != 5 {
-		t.Fatalf("doctor checks = %+v, want 5 (config, gh present, gh authed, daemon plist PATH, daemon binary)", env.Data.Checks)
+	if len(env.Data.Checks) != 6 {
+		t.Fatalf("doctor checks = %+v, want 6 (config, gh present, gh authed, daemon plist PATH, daemon binary, action queue)", env.Data.Checks)
 	}
 	// Daemon not installed (fresh HOME from writeFakeGH): the plist
 	// checks are explicit WARNs, not failures — doctor still exits 0.
-	wantStatuses := []string{"pass", "pass", "pass", "warn", "warn"}
+	wantStatuses := []string{"pass", "pass", "pass", "warn", "warn", "pass"}
 	for i, check := range env.Data.Checks {
 		if check.Status != wantStatuses[i] {
 			t.Errorf("check %d %q status = %q, want %q", i, check.Name, check.Status, wantStatuses[i])
@@ -320,5 +324,42 @@ func TestDoctorPlistFailureOutranksGhFailure(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "FAIL daemon plist PATH:") || !strings.Contains(stdout, "FAIL gh authed:") {
 		t.Errorf("doctor stdout = %q, want both failures reported", stdout)
+	}
+}
+
+func TestDoctorQueueCheckCounts(t *testing.T) {
+	dir := t.TempDir()
+	s, err := store.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Empty queue: pass.
+	if got := doctorQueueCheck(s); got.Status != "pass" {
+		t.Fatalf("empty queue check = %+v, want pass", got)
+	}
+	// One fresh + one expired + one undecodable: warn with counts.
+	qdir := daemon.QueueDir(dir)
+	if err := os.MkdirAll(qdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	mk := func(name string, e daemon.QueuedAction) {
+		e.EnqueuedAt = now
+		if err := daemon.EnqueueAction(dir, e); err != nil {
+			t.Fatal(err)
+		}
+		_ = name
+	}
+	mk("fresh", daemon.QueuedAction{Type: daemon.QueueEntryRun, Action: "fresh"})
+	old := daemon.QueuedAction{Type: daemon.QueueEntryRun, Action: "old", EnqueuedAt: now.Add(-2 * daemon.QueueMaxAge)}
+	if err := daemon.EnqueueAction(dir, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(qdir, "broken.json"), []byte("{nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := doctorQueueCheck(s)
+	if got.Status != "warn" || !strings.Contains(got.Detail, "2 queued (1 expired, 1 undecodable)") {
+		t.Fatalf("queue check = %+v, want warn with counts", got)
 	}
 }

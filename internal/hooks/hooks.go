@@ -67,6 +67,9 @@ const (
 	// ViaKeybinding is the via value for owner keybinding commands
 	// executed from the TUI (SPEC section 9.4; Task 13).
 	ViaKeybinding = "keybinding"
+	// ViaAction is the via value for owner-triggered named custom
+	// actions executed by the daemon from its queue (issue #26).
+	ViaAction = "action"
 )
 
 // NoHooksRenderedCommand is the rendered_command of the synthesised
@@ -360,6 +363,8 @@ type CommandResult struct {
 	// for snapshot runs, "global" for legacy config-resolved event
 	// hooks, and "keybinding" for TUI keybinding runs (A7, D26).
 	Scope string `json:"scope,omitempty"`
+	// Action is the custom-action name on manual runs (issue #26).
+	Action string `json:"action,omitempty"`
 	// Feature is the run's feature name (SPEC-HOOKS-V2 section 4
 	// run record); Schedule stays "" until stage (d) schedule runs
 	// land in the same snapshot shape.
@@ -799,25 +804,70 @@ func (r *Runner) runNotify(parent context.Context, ectx engine.EventContext, tit
 	}
 
 	effectiveTitle := EffectiveNotifyTitle(renderedTitle)
-	result.RenderedNotifyTitle = effectiveTitle
-	result.RenderedCommand = renderedBody
+	return r.executeRenderedNotify(parent, ectx, titleRaw, bodyRaw, effectiveTitle, renderedBody, via, scope, feature, schedule, "", vars)
+}
 
+// executeRenderedNotify is runNotify's post-render half (issue #26
+// pre-rendered seam): deliver an already-rendered notify verbatim
+// and append its actions.log record.
+func (r *Runner) executeRenderedNotify(parent context.Context, ectx engine.EventContext, titleRaw, bodyRaw, renderedTitle, renderedBody, via, scope, feature, schedule, action string, vars store.VarMap) CommandResult {
+	result := CommandResult{
+		Scope: scope, Feature: feature, Schedule: schedule, Action: action,
+		Kind: "notify", NotifyTitle: titleRaw, NotifyBody: bodyRaw,
+		Command: "", ExitCode: ExitCodeNotRun,
+		RenderedNotifyTitle: renderedTitle, RenderedCommand: renderedBody,
+	}
 	start := time.Now()
-	exitCode, execErrText := r.execNotify(parent, ectx, vars, scope, effectiveTitle, renderedBody)
+	exitCode, execErrText := r.execNotify(parent, ectx, vars, scope, renderedTitle, renderedBody)
 	result.ExitCode = exitCode
 	result.TimedOut = false
 	result.DurationMs = time.Since(start).Milliseconds()
 	if execErrText != "" {
 		result.Error = execErrText
 	}
-	appendLog(LogEntry{
+	entry := LogEntry{
 		Ts: r.now(), Event: string(ectx.Event), PRURL: ectx.PRURL,
-		RenderedCommand: renderedBody, RenderedNotifyTitle: effectiveTitle,
+		RenderedCommand: renderedBody, RenderedNotifyTitle: renderedTitle,
+		Kind: "notify", NotifyTitle: titleRaw, NotifyBody: bodyRaw,
 		ExitCode: exitCode, TimedOut: false,
 		DurationMs: result.DurationMs, StdoutTail: "", StderrTail: "",
-		Via: via, Scope: scope, Feature: feature, Schedule: schedule,
-	})
+		Via: via, Scope: scope, Feature: feature, Schedule: schedule, Action: action,
+	}
+	if err := r.logWriter().Append(entry); err != nil {
+		logErr := fmt.Sprintf("log append: %v", err)
+		if result.Error != "" {
+			result.Error += "; " + logErr
+		} else {
+			result.Error = logErr
+		}
+	}
 	return result
+}
+
+// RunRenderedNotify executes an already-rendered notify snapshot
+// verbatim (issue #26 daemon queue drain). renderedTitle must
+// already be the effective title (default applied by the writer).
+func (r *Runner) RunRenderedNotify(ctx context.Context, titleRaw, bodyRaw, renderedTitle, renderedBody string, ectx engine.EventContext, via, scope, feature, action string, vars store.VarMap) CommandResult {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ectx.ConfigDir == "" {
+		ectx.ConfigDir = r.dir()
+	}
+	return r.executeRenderedNotify(ctx, ectx, titleRaw, bodyRaw, renderedTitle, renderedBody, via, scope, feature, "", action, vars)
+}
+
+// Notify sends one notification directly, with NO actions.log
+// record (issue #26 completion notifications: one record per
+// execution is preserved). Returns (exitCode, errText).
+func (r *Runner) Notify(ctx context.Context, ectx engine.EventContext, vars store.VarMap, scope, title, body string) (int, string) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ectx.ConfigDir == "" {
+		ectx.ConfigDir = r.dir()
+	}
+	return r.execNotify(ctx, ectx, vars, scope, title, body)
 }
 
 // runCmd renders and executes a single command with an already
@@ -857,7 +907,18 @@ func (r *Runner) runCmd(parent context.Context, ectx engine.EventContext, comman
 		return result
 	}
 	result.RenderedCommand = rendered
+	return r.executeRenderedCmd(parent, ectx, command, rendered, timeoutSeconds, via, scope, feature, schedule, "", vars)
+}
 
+// executeRenderedCmd is runCmd's post-render half (issue #26
+// pre-rendered seam): execute an already-rendered command verbatim
+// — no re-render, so literal {{...}} arriving via var values is
+// never re-substituted — and append its actions.log record.
+func (r *Runner) executeRenderedCmd(parent context.Context, ectx engine.EventContext, template, rendered string, timeoutSeconds int, via, scope, feature, schedule, action string, vars store.VarMap) CommandResult {
+	result := CommandResult{
+		Scope: scope, Feature: feature, Schedule: schedule, Action: action,
+		Command: template, RenderedCommand: rendered, ExitCode: ExitCodeNotRun,
+	}
 	timeout := time.Duration(timeoutSeconds) * time.Second
 	exitCode, timedOut, durationMs, stdoutTail, stderrTail, execErr := r.execute(parent, rendered, ectx, timeout, vars, scope)
 	result.ExitCode = exitCode
@@ -873,7 +934,7 @@ func (r *Runner) runCmd(parent context.Context, ectx engine.EventContext, comman
 		Ts: r.now(), Event: string(ectx.Event), PRURL: ectx.PRURL,
 		RenderedCommand: rendered, ExitCode: exitCode, TimedOut: timedOut,
 		DurationMs: durationMs, StdoutTail: stdoutTail, StderrTail: stderrTail,
-		Via: via, Scope: scope, Feature: feature, Schedule: schedule,
+		Via: via, Scope: scope, Feature: feature, Schedule: schedule, Action: action,
 	}
 	if err := r.logWriter().Append(entry); err != nil {
 		// A log-write failure must not crash the runner (or lose
@@ -886,6 +947,20 @@ func (r *Runner) runCmd(parent context.Context, ectx engine.EventContext, comman
 		}
 	}
 	return result
+}
+
+// RunRenderedCommand executes an already-rendered command snapshot
+// verbatim (issue #26): the daemon's queue drain path, where the
+// writer rendered at enqueue time. vars still build the child env
+// (env-form $PR_MANAGER_VAR_* expansion happens in the shell).
+func (r *Runner) RunRenderedCommand(ctx context.Context, template, rendered string, ectx engine.EventContext, timeoutSeconds int, via, scope, feature, action string, vars store.VarMap) CommandResult {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ectx.ConfigDir == "" {
+		ectx.ConfigDir = r.dir()
+	}
+	return r.executeRenderedCmd(ctx, ectx, template, rendered, timeoutSeconds, via, scope, feature, "", action, vars)
 }
 
 // execute runs one rendered command via `sh -c` in the config dir with

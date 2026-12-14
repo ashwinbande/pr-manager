@@ -86,6 +86,9 @@ func (s *Service) ShowFeature(name string) (Feature, error) {
 		hv := hooksView("feature", "", name, cfg.Hooks, f.Hooks, nil)
 		view.Hooks = &hv
 	}
+	if av := actionsViewForRow("feature", name, "", cfg.Actions, f.Actions, nil, "feature"); av != nil {
+		view.Actions = av
+	}
 	return view, nil
 }
 

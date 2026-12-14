@@ -361,7 +361,7 @@ Safety rules (in the snippet and the pr-manager skill): never run the
 github-write commands (`pr approve`, `pr comment`, `pr merge`,
 `pr re-request`) or `hooks test --execute` unless the owner explicitly asked
 for that specific action on that specific PR in the current conversation,
-and never run `add-hook`/`add-schedule`/`add-schedule-action` (including `--notify-*` forms - notify-only adds are NOT exempt from the owner-confirmation rule) / `set-var`/`unset-var`/`--var` (they plant daemon-executed actions /
+and never run `add-hook`/`add-schedule`/`add-schedule-action`/`add-action` (including `--notify-*` forms - notify-only adds are NOT exempt from the owner-confirmation rule) / `set-var`/`unset-var`/`--var` (they plant daemon-executed actions /
 change hook inputs) without an explicit owner ask for that action;
 `--yes`/`--override-stack` only on explicit owner confirmation; explore/read
 freely, ask before outside changes. Errors carry a `hint` naming the next

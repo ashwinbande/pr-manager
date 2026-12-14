@@ -80,6 +80,10 @@ type LogEntry struct {
 	// run — no rendered command. Zero on every executed record.
 	Expired    int `json:"expired,omitempty"`
 	Superseded int `json:"superseded,omitempty"`
+	// Action carries the custom-action name on manual runs
+	// (issue #26, SPEC 8.8): via="action" records only. Empty on
+	// every daemon/test/keybinding record (byte-identical there).
+	Action string `json:"action,omitempty"`
 }
 
 // LogWriter appends LogEntries to one actions.log file under its

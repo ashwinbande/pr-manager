@@ -46,6 +46,8 @@ func (m Model) renderOverlay(width, height int) string {
 		} else {
 			lines = m.snoozeLines(innerW)
 		}
+	case overlayCustomActions:
+		lines = m.customActionLines(innerW)
 	case overlayPicker:
 		lines = m.pickerLines(innerW)
 	case overlayPrompt:
@@ -190,6 +192,8 @@ func (m Model) confirmLines(width int) []string {
 		return []string{
 			"quit pr-manager? y confirm · esc cancel",
 		}
+	case "custom-action":
+		return m.customActionConfirmLines()
 	}
 	return []string{"y confirm · esc cancel"}
 }
@@ -317,6 +321,9 @@ func helpStaticLines() []string {
 		".              queue an immediate daemon poll (SIGUSR1; async) —",
 		"               or press p inside the D menu for the same",
 		"L              action-log pane: tail of actions.log for the selected PR",
+		"u              custom actions menu for the selected row: pick a named",
+		"               action (pr run-action / feature run-action); confirm:true",
+		"               actions show the rendered command first. Daemon runs them.",
 		"?              this help",
 		"q              quit — confirm dialog (in an overlay: close)",
 		"ctrl+c         quit anywhere",

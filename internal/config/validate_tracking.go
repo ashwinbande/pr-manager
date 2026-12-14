@@ -73,12 +73,14 @@ func (r *Result) validateTrackingFile(cfgFile, trFile *store.NodeFile) {
 		}
 		r.validateEntryHooks(featNode, "feature", featPath, unionKeys)
 		r.validateTrackingScheduleActions(featNode, "feature", featPath, varKeySetOf(gf), unionKeys)
+		r.validateEntryActions(featNode, "feature", featPath, unionKeys)
 
 		for _, pr := range prInfos {
 			gfp := mergeVarEntries(gf, pr.entries)
 			r.checkEffectiveVars(gfp, pr.path+".vars")
 			r.validateEntryHooks(pr.node, "pr", pr.path, varKeySetOf(gfp))
 			r.validateTrackingScheduleActions(pr.node, "pr", pr.path, varKeySetOf(gfp), varKeySetOf(gfp))
+			r.validateEntryActions(pr.node, "pr", pr.path, varKeySetOf(gfp))
 		}
 	}
 
@@ -152,7 +154,7 @@ func (r *Result) checkDuplicateBlockKeys(entryNode *yaml.Node, entryPath string)
 			continue
 		}
 		switch keyNode.Value {
-		case "vars", "hooks", "schedules":
+		case "vars", "hooks", "schedules", "actions":
 			if seen[keyNode.Value] {
 				r.trackingError(entryPath+"."+keyNode.Value, keyNode, "duplicate block key %q on one entry (first block wins)", keyNode.Value)
 			}

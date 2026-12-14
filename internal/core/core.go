@@ -135,14 +135,17 @@ type Feature struct {
 	OnMerged string `json:"on_merged"`
 	// Icon/Color (issue #17 decorations): omitted when unset so
 	// pre-#17 JSON output is unchanged.
-	Icon      string                `json:"icon,omitempty"`
-	Color     string                `json:"color,omitempty"`
-	PRCount   int                   `json:"pr_count"`
-	PRs       []PR                  `json:"prs,omitempty"`
-	Reminder  *store.ReminderConfig `json:"reminder,omitempty"`
-	Vars      *VarsView             `json:"vars,omitempty"`
-	Hooks     *HooksView            `json:"hooks,omitempty"`
-	Freshness *Freshness            `json:"freshness,omitempty"`
+	Icon     string                `json:"icon,omitempty"`
+	Color    string                `json:"color,omitempty"`
+	PRCount  int                   `json:"pr_count"`
+	PRs      []PR                  `json:"prs,omitempty"`
+	Reminder *store.ReminderConfig `json:"reminder,omitempty"`
+	Vars     *VarsView             `json:"vars,omitempty"`
+	Hooks    *HooksView            `json:"hooks,omitempty"`
+	// Actions is the effective custom-actions view for the feature
+	// row (issue #26, additive): present only when non-empty.
+	Actions   *ActionsView `json:"actions,omitempty"`
+	Freshness *Freshness   `json:"freshness,omitempty"`
 }
 
 // HookApplied reports one hook stored by a one-command
