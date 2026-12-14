@@ -109,6 +109,22 @@ func dynamicHooksSchema(withMode bool) *Schema {
 	return &Schema{AllowAnyKeys: true, Elem: &Schema{Elem: fieldsSchema(hookItemFields(withMode))}}
 }
 
+// actionItemFields is the known-key set of one named custom action
+// (issue #26): name/on/confirm plus the hook action payload (no mode).
+func actionItemFields() map[string]*Schema {
+	fields := hookItemFields(false)
+	fields["name"] = leafSchema()
+	fields["on"] = leafSchema()
+	fields["confirm"] = leafSchema()
+	return fields
+}
+
+// dynamicActionsSchema is the schema of one entry's actions: value
+// (a sequence of named action items, issue #26).
+func dynamicActionsSchema() *Schema {
+	return &Schema{Elem: fieldsSchema(actionItemFields())}
+}
+
 func dynamicSchedulesSchema(withMode bool) *Schema {
 	fields := map[string]*Schema{
 		"cron":     leafSchema(),
@@ -139,6 +155,7 @@ const (
 	dynamicVarsComment      = "optional: custom variables passed to hook actions (PR > feature > global)"
 	dynamicHooksComment     = "optional: per-entry actions (command or notify) per event (run after global+feature scopes)"
 	dynamicSchedulesComment = "optional: cron schedules owned by this entry; actions are command or notify (see SPEC section 8.7)"
+	dynamicActionsComment   = "optional: named custom actions fired by hand from the TUI/CLI (on: pr|feature; see SPEC section 8.8)"
 )
 
 // TrackingPRFields is the ordered spec for one features[].prs[] entry.
@@ -148,6 +165,7 @@ var TrackingPRFields = []TrackingField{
 	{Key: "vars", Mode: FieldCommented, Dynamic: true, ElemSchema: dynamicVarsSchema, Comment: dynamicVarsComment},
 	{Key: "hooks", Mode: FieldCommented, Dynamic: true, ElemSchema: dynamicHooksSchema(false), Comment: dynamicHooksComment},
 	{Key: "schedules", Mode: FieldCommented, Dynamic: true, ElemSchema: dynamicSchedulesSchema(false), Comment: dynamicSchedulesComment},
+	{Key: "actions", Mode: FieldCommented, Dynamic: true, Seq: true, ElemSchema: dynamicActionsSchema(), Comment: dynamicActionsComment},
 	{Key: "self_reviewed_at", Mode: FieldCommented, Example: "2026-01-01T00:00:00Z", Comment: "optional: when you finished self-review"},
 	{Key: "team_asked_at", Mode: FieldCommented, Example: "2026-01-01T00:00:00Z", Comment: "optional: when you asked/re-asked reviewers"},
 	{Key: "snoozed_until", Mode: FieldCommented, Example: "2026-01-01T00:00:00Z", Comment: "optional: suppress reminder_due until this time"},
@@ -164,6 +182,7 @@ var TrackingFeatureFields = []TrackingField{
 	{Key: "vars", Mode: FieldCommented, Dynamic: true, ElemSchema: dynamicVarsSchema, Comment: dynamicVarsComment},
 	{Key: "hooks", Mode: FieldCommented, Dynamic: true, ElemSchema: dynamicHooksSchema(true), Comment: dynamicHooksComment},
 	{Key: "schedules", Mode: FieldCommented, Dynamic: true, ElemSchema: dynamicSchedulesSchema(true), Comment: dynamicSchedulesComment},
+	{Key: "actions", Mode: FieldCommented, Dynamic: true, Seq: true, ElemSchema: dynamicActionsSchema(), Comment: dynamicActionsComment},
 	{Key: "reminder", Mode: FieldCommented, Comment: "optional: reminder override for this feature", Children: TrackingReminderFields},
 	{Key: "prs", Mode: FieldActive, Seq: true, Children: TrackingPRFields, Default: emptySeqLite},
 }
@@ -241,6 +260,8 @@ var ConfigSchema = fieldsSchema(map[string]*Schema{
 			"snooze":        leafSchema(),
 		}),
 	}),
+	// Named custom actions (issue #26): a sequence of named items.
+	"actions":     {Elem: fieldsSchema(actionItemFields())},
 	"keybindings": {AllowAnyKeys: true},
 	"environment": {AllowAnyKeys: true},
 })

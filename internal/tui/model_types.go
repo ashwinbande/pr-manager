@@ -49,6 +49,11 @@ type Reader interface {
 	LoadKeybindings() (map[string]string, error)
 	HookContextForTest(core.PRRef, string) (core.HookTestContext, error)
 	RunKeybinding(context.Context, string, engine.EventContext) (hooks.CommandResult, error)
+	ListPRActions(core.PRRef) (core.ActionsView, error)
+	ListFeatureActions(string) (core.ActionsView, error)
+	PrepareActionRunForPR(core.PRRef, string) (core.PreparedActionRun, error)
+	PrepareActionRunForFeature(string, string) (core.PreparedActionRun, error)
+	RunPreparedAction(core.PreparedActionRun, bool) (core.ActionRunReceipt, error)
 }
 
 // Options carries model construction knobs (tests override the
@@ -226,9 +231,22 @@ type Model struct {
 	pickerCursor int
 	pickerURL    string
 
-	confirmKind    string // "untrack" | "archive" | "unarchive" | "rerequest" | "quit"
+	confirmKind    string // "untrack" | "archive" | "unarchive" | "rerequest" | "quit" | "custom-action"
 	confirmURL     string
 	confirmFeature string
+
+	// Custom-actions menu (u, issue #26): effective actions for the
+	// row the menu opened on, rendered payload for its confirm.
+	customActions  []core.ActionListEntry
+	customCursor   int
+	customURL      string
+	customFeature  string
+	customName     string
+	customRendered string
+	// customPrepared is the exact snapshot the confirm overlay
+	// showed; `y` enqueues it verbatim (no re-render).
+	customPrepared    core.PreparedActionRun
+	customPreparedSet bool
 
 	mergeURL     string
 	mergePF      *core.MergePreflightView

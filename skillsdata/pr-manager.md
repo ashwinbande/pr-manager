@@ -35,6 +35,13 @@ interface.
   copy template hooks/schedules/vars/stamps onto new PR entries,
   planting daemon-executed actions. Use `--skip-global-defaults` for a
   plain add that must not copy.
+- Never run `add-action` (`config`/`feature`/`pr` forms, including
+  `--notify-*` forms) unless the owner explicitly asked for that
+  specific action in the current conversation: `add-action` plants a
+  daemon-executed command — the same trust class as `add-hook` — and
+  notify-only adds are NOT exempt. (`run-action` itself only queues
+  an owner-defined action for the daemon; a `confirm: true` action
+  still needs `--yes`, exit 4 `confirmation_required` otherwise.)
 - `--yes` and `--override-stack` only on explicit owner confirmation for that
   specific action on that specific PR — never add them on your own initiative.
 - Explore/read freely, ask before outside changes. Reads (`pr list`,

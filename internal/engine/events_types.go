@@ -50,6 +50,11 @@ const (
 // PR and feature events) when a schedule's latest due slot fires.
 const EventScheduleDue EventName = "schedule_due"
 
+// EventAction is the pseudo-event a manual custom action runs under
+// (issue #26): deliberately NOT in config.KnownEvents, like
+// EventScheduleDue; {{event}}/PR_MANAGER_EVENT render "action".
+const EventAction EventName = "action"
+
 // EventContext carries everything hook rendering needs (SPEC section
 // 8.2 placeholders and PR_MANAGER_* environment). It is built by Detect;
 // Task 9's runner fills ConfigDir (the daemon knows the config dir,

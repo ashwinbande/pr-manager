@@ -154,6 +154,19 @@ func completeMapping(mapping *yaml.Node, fields []TrackingField, extras ...*yaml
 		for target.Kind == yaml.AliasNode && target.Alias != nil {
 			target = target.Alias
 		}
+		if f.Seq {
+			// Sequence-valued dynamic block (actions:, issue #26):
+			// empty deletes the key; item semantics (duplicate
+			// names are values, not keys) are validation's, never
+			// a failed save.
+			if target.Kind != yaml.SequenceNode {
+				return fmt.Errorf("tracking.yaml: line %d: %q must be a list (nothing was written)", v.Line, f.Key)
+			}
+			if len(target.Content) == 0 {
+				MappingDelete(mapping, f.Key)
+			}
+			continue
+		}
 		if target.Kind != yaml.MappingNode {
 			return fmt.Errorf("tracking.yaml: line %d: %q must be a mapping (nothing was written)", v.Line, f.Key)
 		}

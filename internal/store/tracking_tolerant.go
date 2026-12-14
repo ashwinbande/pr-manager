@@ -200,6 +200,7 @@ func decodeFeatureTolerant(item *yaml.Node, idx int) (TrackingFeature, []Skipped
 	feature.Vars = decodeVarsTolerant(MappingGet(resolved, "vars"), SkippedUnit{Feature: strict.Name, Block: "vars"}, &skipped)
 	feature.Hooks = decodeHooksTolerant(MappingGet(resolved, "hooks"), SkippedUnit{Feature: strict.Name, Block: "hooks"}, &skipped)
 	feature.Schedules = decodeSchedulesTolerant(MappingGet(resolved, "schedules"), SkippedUnit{Feature: strict.Name, Block: "schedules"}, &skipped)
+	feature.Actions = decodeActionsTolerant(MappingGet(resolved, "actions"), SkippedUnit{Feature: strict.Name, Block: "actions"}, &skipped)
 
 	prsNode := resolveNodeAlias(MappingGet(resolved, "prs"))
 	if prsNode == nil || isNullNodeVal(prsNode) {
@@ -252,6 +253,7 @@ func decodePRTolerant(item *yaml.Node, featureName string, featureIdx, prIdx int
 	pr.Vars = decodeVarsTolerant(MappingGet(resolved, "vars"), at("vars"), &skipped)
 	pr.Hooks = decodeHooksTolerant(MappingGet(resolved, "hooks"), at("hooks"), &skipped)
 	pr.Schedules = decodeSchedulesTolerant(MappingGet(resolved, "schedules"), at("schedules"), &skipped)
+	pr.Actions = decodeActionsTolerant(MappingGet(resolved, "actions"), at("actions"), &skipped)
 	return pr, skipped, nil
 }
 

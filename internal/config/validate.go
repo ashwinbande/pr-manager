@@ -140,6 +140,7 @@ func validate(f *store.NodeFile, strict bool, trackingKeys map[string]bool) Resu
 	result.validateMerge(root)
 	result.validateTimeouts(root)
 	result.validateHooks(root, trackingKeys)
+	result.validateGlobalActions(root, trackingKeys)
 	result.validateDefaults(root, trackingKeys)
 	result.validateKeybindings(root)
 	result.validateGlobalVars(root)

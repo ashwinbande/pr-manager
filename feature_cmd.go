@@ -12,7 +12,7 @@ import (
 // adapter over internal/core: parsing, confirm prompt for archive,
 // envelope/text rendering.
 
-const featureUsage = `Usage: pr-manager feature <create|list|show|archive|unarchive|set-on-merged|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules|apply-defaults> [options]
+const featureUsage = `Usage: pr-manager feature <create|list|show|archive|unarchive|set-on-merged|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules|add-action|remove-action|list-actions|run-action|apply-defaults> [options]
 
 Commands:
   create <name> [--add <url> ...] [--var k=v ...] [--as-list k=a,b ...] [--stack <n>] [--hook '[...]'] [--schedule '[...]'] [--self-reviewed] [--snooze <dur>|--snooze-until <ts>] [--on-merged keep|remove] [--icon <emoji>] [--color <name>] [--skip-global-defaults]
@@ -38,6 +38,11 @@ Commands:
                                        Remove one feature schedule action (index required when >1; last action rejected)
   remove-schedule <name> <sname>    Remove one feature schedule (absent = exit 2)
   list-schedules <name>             List feature schedules with next-due + last slot
+  add-action <name> --name <action> --on pr|feature (--command "<shell>" | --notify-body "<text>") [--confirm] [--timeout <s>]
+                                    Add a named custom action to this feature
+  remove-action <name> --name <action> Remove the first feature action with that name
+  list-actions <name>                 List effective custom actions for this feature row
+  run-action <name> <action> [--yes]  Queue a named custom action (daemon runs it; confirm:true needs --yes)
   apply-defaults <name>             Backfill config.yaml defaults template onto every PR of this feature (fill-missing only)
 
 Global flags: --config-dir <path>, --json, --yes
@@ -45,7 +50,7 @@ Global flags: --config-dir <path>, --json, --yes
 
 func (c *cli) cmdFeature(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "pr-manager feature: missing subcommand (create, list, show, archive, unarchive, set-on-merged, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules, apply-defaults)", "Run 'pr-manager feature --help' for usage")
+		return c.fail("usage_error", "pr-manager feature: missing subcommand (create, list, show, archive, unarchive, set-on-merged, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules, add-action, remove-action, list-actions, run-action, apply-defaults)", "Run 'pr-manager feature --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -85,6 +90,14 @@ func (c *cli) cmdFeature(args []string) int {
 		return c.cmdFeatureRemoveSchedule(args[1:])
 	case "list-schedules":
 		return c.cmdFeatureListSchedules(args[1:])
+	case "add-action":
+		return c.cmdFeatureAddAction(args[1:])
+	case "remove-action":
+		return c.cmdFeatureRemoveAction(args[1:])
+	case "list-actions":
+		return c.cmdFeatureListActions(args[1:])
+	case "run-action":
+		return c.cmdFeatureRunAction(args[1:])
 	case "apply-defaults":
 		return c.cmdFeatureApplyDefaults(args[1:])
 	default:

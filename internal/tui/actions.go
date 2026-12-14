@@ -48,17 +48,18 @@ import (
 type overlayKind int
 
 const (
-	overlayNone     overlayKind = iota
-	overlayComposer             // approve / comment textarea
-	overlayMerge                // merge confirm modal (SPEC 12)
-	overlayConfirm              // untrack / archive / unarchive confirms
-	overlaySnooze               // snooze menu (+ custom-days prompt stage)
-	overlayPicker               // move-feature picker
-	overlayPrompt               // single-line prompt (new feature name)
-	overlayMulti                // multi-line URL prompt (new feature / add PRs)
-	overlayHelp                 // ? help overlay
-	overlayDaemon               // D daemon menu (display + hints only)
-	overlayLog                  // L action-log pane
+	overlayNone          overlayKind = iota
+	overlayComposer                  // approve / comment textarea
+	overlayMerge                     // merge confirm modal (SPEC 12)
+	overlayConfirm                   // untrack / archive / unarchive confirms
+	overlaySnooze                    // snooze menu (+ custom-days prompt stage)
+	overlayPicker                    // move-feature picker
+	overlayPrompt                    // single-line prompt (new feature name)
+	overlayMulti                     // multi-line URL prompt (new feature / add PRs)
+	overlayHelp                      // ? help overlay
+	overlayDaemon                    // D daemon menu (display + hints only)
+	overlayLog                       // L action-log pane
+	overlayCustomActions             // u custom-actions menu (issue #26)
 )
 
 // selfReviewedUnsetForKey resolves the self-reviewed keys (SPEC 9.2):
@@ -440,6 +441,14 @@ func (m *Model) closeOverlay() {
 	m.confirmKind = ""
 	m.confirmURL = ""
 	m.confirmFeature = ""
+	m.customActions = nil
+	m.customCursor = 0
+	m.customURL = ""
+	m.customFeature = ""
+	m.customName = ""
+	m.customRendered = ""
+	m.customPrepared = core.PreparedActionRun{}
+	m.customPreparedSet = false
 	m.mergeURL = ""
 	m.mergePF = nil
 	m.mergeErr = ""
@@ -478,6 +487,8 @@ func (m Model) updateOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.snoozeCustomKey(msg)
 		}
 		return m.snoozeMenuKey(msg)
+	case overlayCustomActions:
+		return m.customActionsKey(msg)
 	case overlayPicker:
 		return m.pickerKey(msg)
 	case overlayPrompt:
@@ -666,6 +677,9 @@ func (m Model) confirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		kind := m.confirmKind
 		url := m.confirmURL
 		feature := m.confirmFeature
+		customName := m.customName
+		customPrepared := m.customPrepared
+		customPreparedSet := m.customPreparedSet
 		label := prLabel(url)
 		m.closeOverlay()
 		if kind == "quit" {
@@ -701,6 +715,19 @@ func (m Model) confirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "rerequest":
 			// GitHub write: async like the old direct `r` path.
 			return m.reRequestURL(url)
+		case "custom-action":
+			// The prepared snapshot was captured before
+			// closeOverlay cleared it: enqueue it verbatim.
+			if !customPreparedSet {
+				// Unreachable by construction: the custom-action
+				// confirm is only ever opened with a prepared
+				// snapshot (custom_actions.go). Never re-prepare
+				// here — that would resurrect preview != executed.
+				m.setErrorNotice("custom action failed: no prepared snapshot")
+				return m, nil
+			}
+			_ = customName
+			return m.runPreparedNow(customPrepared)
 		}
 	}
 	return m, nil

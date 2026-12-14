@@ -191,6 +191,11 @@ func runDoctor(s *store.Store) doctorOutcome {
 		binaryHint = "Run 'pr-manager daemon install' again so the installed plist points at an existing daemon binary, then re-run 'pr-manager doctor'"
 	}
 
+	// Action-queue check (issue #26): queued/expired manual-action
+	// entries. Warn-only — an old daemon binary that never drains
+	// must leave a visible trace here (SPEC 8.8).
+	data.Checks = append(data.Checks, doctorQueueCheck(s))
+
 	outcome := doctorOutcome{data: data}
 	switch {
 	case configFailed:
@@ -222,6 +227,33 @@ func runDoctor(s *store.Store) doctorOutcome {
 		outcome.failMessage = failedCheckDetails(data)
 	}
 	return outcome
+}
+
+// doctorQueueCheck lists queued manual-action entries: pass when
+// the queue is empty or all entries are fresh; warn when entries
+// wait (with the expired/undecodable counts named).
+func doctorQueueCheck(s *store.Store) doctorCheck {
+	entries, bad, err := daemon.ListQueuedActions(s.Dir)
+	if err != nil {
+		return doctorCheck{Name: "action queue", Status: "warn", Detail: fmt.Sprintf("cannot read action queue: %v", err)}
+	}
+	now := time.Now()
+	expired := 0
+	for _, e := range entries {
+		if now.Sub(e.Action.EnqueuedAt) > daemon.QueueMaxAge {
+			expired++
+		}
+	}
+	switch {
+	case len(entries) == 0 && len(bad) == 0:
+		return doctorCheck{Name: "action queue", Status: "pass", Detail: "empty"}
+	case expired > 0 || len(bad) > 0:
+		return doctorCheck{Name: "action queue", Status: "warn",
+			Detail: fmt.Sprintf("%d queued (%d expired, %d undecodable); a running daemon drains them at its next poll — check 'pr-manager daemon status'", len(entries), expired, len(bad))}
+	default:
+		return doctorCheck{Name: "action queue", Status: "warn",
+			Detail: fmt.Sprintf("%d queued; the daemon drains them at its next poll", len(entries))}
+	}
 }
 
 func failedCheckDetails(data doctorData) string {

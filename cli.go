@@ -249,6 +249,9 @@ func (c *cli) coreService() (*core.Service, bool) {
 		return nil, false
 	}
 	svc := core.NewService(s)
+	if c.daemonSignal != nil {
+		svc.Signal = c.daemonSignal
+	}
 	// Wire the real gh client so add-time stack determination can
 	// live-fetch base/head branches (best-effort; core tests inject
 	// fakes or leave GitHub nil). CLI write tests put the fakegh

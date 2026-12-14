@@ -16,7 +16,7 @@ import (
 // comment/merge, SPEC sections 11-12; Task 11, in pr_write_cmd.go).
 // Thin CLI adapters over internal/core.
 
-const prUsage = `Usage: pr-manager pr <list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules|apply-defaults|open|diff|re-request|approve|comment|comments|reply|merge> [options]
+const prUsage = `Usage: pr-manager pr <list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules|add-action|remove-action|list-actions|run-action|apply-defaults|open|diff|re-request|approve|comment|comments|reply|merge> [options]
 
 Commands:
   list [--feature <name>] [--repo <owner/repo>] [--status <s>] [--open-only] [--require-fresh]
@@ -40,6 +40,11 @@ Commands:
                                          Remove one PR schedule action (index required when >1; last action rejected)
   remove-schedule <PRREF> <name>       Remove one PR schedule (absent = exit 2)
   list-schedules <PRREF>               List PR schedules with next-due + last slot
+  add-action <PRREF> --name <action> --on pr (--command "<shell>" | --notify-body "<text>") [--confirm] [--timeout <s>] [--repo <repo>]
+                                     Add a named custom action to this PR
+  remove-action <PRREF> --name <action>  Remove the first PR action with that name
+  list-actions <PRREF>                   List effective custom actions for this PR row
+  run-action <PRREF> <action> [--yes]    Queue a named custom action (daemon runs it; confirm:true needs --yes)
   apply-defaults <PRREF>             Backfill config.yaml defaults template onto this PR (fill-missing only)
   untrack <PRREF> [--yes]                Stop tracking a PR (confirm-gated)
   move-feature <PRREF> --feature <name>  Move a PR to another feature
@@ -64,7 +69,7 @@ Global flags: --config-dir <path>, --json, --yes, --override-stack (merge only)
 
 func (c *cli) cmdPR(args []string) int {
 	if len(args) == 0 {
-		return c.fail("usage_error", "pr-manager pr: missing subcommand (list, show, add, apply-defaults, untrack, move-feature, stack, mark, snooze, unsnooze, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules, open, diff, re-request, approve, comment, comments, reply, merge)", "Run 'pr-manager pr --help' for usage")
+		return c.fail("usage_error", "pr-manager pr: missing subcommand (list, show, add, apply-defaults, untrack, move-feature, stack, mark, snooze, unsnooze, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules, add-action, remove-action, list-actions, run-action, open, diff, re-request, approve, comment, comments, reply, merge)", "Run 'pr-manager pr --help' for usage")
 	}
 	switch args[0] {
 	case "help", "-h", "--help":
@@ -110,6 +115,14 @@ func (c *cli) cmdPR(args []string) int {
 		return c.cmdPRRemoveSchedule(args[1:])
 	case "list-schedules":
 		return c.cmdPRListSchedules(args[1:])
+	case "add-action":
+		return c.cmdPRAddAction(args[1:])
+	case "remove-action":
+		return c.cmdPRRemoveAction(args[1:])
+	case "list-actions":
+		return c.cmdPRListActions(args[1:])
+	case "run-action":
+		return c.cmdPRRunAction(args[1:])
 	case "apply-defaults":
 		return c.cmdPRApplyDefaults(args[1:])
 	case "open":

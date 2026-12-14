@@ -295,7 +295,11 @@ type PRShowView struct {
 	// Hooks is the per-scope hooks view (ticket A10 review M3,
 	// additive): present only when global, feature, or PR hooks
 	// exist (list-hooks shape), so hook-free output is byte-identical.
-	Hooks          *HooksView         `json:"hooks,omitempty"`
+	Hooks *HooksView `json:"hooks,omitempty"`
+	// Actions is the effective custom-actions view for this PR row
+	// (issue #26, additive): present only when the effective set is
+	// non-empty, so action-free output is byte-identical.
+	Actions        *ActionsView       `json:"actions,omitempty"`
 	Snapshot       *SnapshotDetail    `json:"snapshot"`
 	Derivation     DerivationView     `json:"derivation"`
 	StackNeighbors StackNeighborsView `json:"stack_neighbors"`
@@ -806,6 +810,11 @@ func (s *Service) ShowPR(ref PRRef) (PRShowView, error) {
 		if hasAnyHooks(inputs.cfg.Hooks, featureHooks, target.tracked.Hooks) {
 			hv := hooksView("pr", target.tracked.URL, target.featureName, inputs.cfg.Hooks, featureHooks, target.tracked.Hooks)
 			view.Hooks = &hv
+		}
+		// Additive custom-actions view (issue #26): the effective
+		// set for this PR row, present only when non-empty.
+		if av := actionsViewForRow("pr", target.featureName, target.tracked.URL, inputs.cfg.Actions, featureActionsOf(inputs.tracking, target.featureName), target.tracked.Actions, "pr"); av != nil {
+			view.Actions = av
 		}
 	}
 
