@@ -130,13 +130,13 @@ func (m *Model) rebuildRows() {
 		for j := range f.Repos {
 			re := f.Repos[j]
 			rp := re
-			m.rows = append(m.rows, row{kind: rowRepo, feature: f.Name, repo: re.Repo, repoEntry: &rp})
+			m.rows = append(m.rows, row{kind: rowRepo, feature: f.Name, repo: re.Repo, featureEntry: &fe, repoEntry: &rp})
 			if m.collapsed[collapseKey{feature: f.Name, repo: re.Repo, repoLevel: true}] {
 				continue
 			}
 			for k := range re.PRs {
 				pr := re.PRs[k]
-				m.rows = append(m.rows, row{kind: rowPR, feature: f.Name, repo: re.Repo, pr: &pr})
+				m.rows = append(m.rows, row{kind: rowPR, feature: f.Name, repo: re.Repo, featureEntry: &fe, pr: &pr})
 			}
 		}
 	}
@@ -407,12 +407,33 @@ var featureColors = map[string]lipgloss.AdaptiveColor{
 // always wins (selBg), so a selected colored row stays visibly
 // selected; an invalid hand-edited color falls back to default.
 func featureRowBg(f *core.FeatureListEntry, selected, group bool) (lipgloss.TerminalColor, bool) {
-	if !selected && f != nil {
-		if c, ok := featureColors[f.Color]; ok {
+	if !selected {
+		if c, ok := featurePresetBg(f); ok {
 			return c, true
 		}
 	}
 	return bgFor(selected, group)
+}
+
+// featurePresetBg is a feature's preset background, when set and
+// valid (issue #17).
+func featurePresetBg(f *core.FeatureListEntry) (lipgloss.TerminalColor, bool) {
+	if f == nil {
+		return nil, false
+	}
+	c, ok := featureColors[f.Color]
+	return c, ok
+}
+
+// rowBg is the background for any tree row: selection always wins
+// (selBg), else the parent feature's preset — the preset tints
+// the whole feature block (header, repo rows, PR rows, and the
+// table rule lines under them), not only the feature row.
+func rowBg(r row, selected bool) (lipgloss.TerminalColor, bool) {
+	if selected {
+		return selBg, true
+	}
+	return featurePresetBg(r.featureEntry)
 }
 
 func badgeColor(status string) lipgloss.TerminalColor {
@@ -435,20 +456,24 @@ func badgeStyle(status string) lipgloss.Style {
 }
 
 func badgeStyleFor(status string, selected bool) lipgloss.Style {
-	return styleForSelected(lipgloss.NewStyle().Foreground(badgeColor(status)).Bold(true), selected)
+	return badgeStyleBg(status, selBg, selected)
 }
 
 // ciStyle colours the ci= token by category; text stays ci=<cat>.
 func ciStyleFor(cat string, selected bool) lipgloss.Style {
+	return ciStyleBg(cat, selBg, selected)
+}
+
+func ciStyleBg(cat string, bg lipgloss.TerminalColor, active bool) lipgloss.Style {
 	switch cat {
 	case "green":
-		return okStyleFor(selected)
+		return okStyleBg(bg, active)
 	case "failed":
-		return warnStyleFor(selected)
+		return warnStyleBg(bg, active)
 	case "ci_pending":
-		return badgeStyleFor("ci_pending", selected)
+		return badgeStyleBg("ci_pending", bg, active)
 	default:
-		return dimStyleFor(selected)
+		return dimStyleBg(bg, active)
 	}
 }
 
@@ -487,6 +512,10 @@ func ageTier(d time.Duration) string {
 
 // ageStyleFor colours PR age green (fresh) -> amber -> orange -> red (stale).
 func ageStyleFor(created, now time.Time, selected bool) lipgloss.Style {
+	return ageStyleBg(created, now, selBg, selected)
+}
+
+func ageStyleBg(created, now time.Time, bg lipgloss.TerminalColor, active bool) lipgloss.Style {
 	d := now.Sub(created)
 	if d < 0 {
 		d = 0
@@ -502,7 +531,7 @@ func ageStyleFor(created, now time.Time, selected bool) lipgloss.Style {
 	default:
 		c = lipgloss.AdaptiveColor{Light: "160", Dark: "203"}
 	}
-	return styleForSelected(lipgloss.NewStyle().Foreground(c).Bold(true), selected)
+	return styleWithBg(lipgloss.NewStyle().Foreground(c).Bold(true), bg, active)
 }
 
 func formatAge(now, t time.Time) string {
@@ -626,7 +655,7 @@ func dimStyleFor(selected bool) lipgloss.Style {
 	return styleForSelected(lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "242", Dark: "245"}), selected)
 }
 func warnStyleFor(selected bool) lipgloss.Style {
-	return styleForSelected(lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "160", Dark: "203"}).Bold(true), selected)
+	return warnStyleBg(selBg, selected)
 }
 func okStyleFor(selected bool) lipgloss.Style {
 	return styleForSelected(lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "28", Dark: "42"}).Bold(true), selected)
@@ -679,6 +708,9 @@ func okStyleBg(bg lipgloss.TerminalColor, active bool) lipgloss.Style {
 func badgeStyleBg(status string, bg lipgloss.TerminalColor, active bool) lipgloss.Style {
 	return styleWithBg(lipgloss.NewStyle().Foreground(badgeColor(status)).Bold(true), bg, active)
 }
+func warnStyleBg(bg lipgloss.TerminalColor, active bool) lipgloss.Style {
+	return styleWithBg(lipgloss.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "160", Dark: "203"}).Bold(true), bg, active)
+}
 
 func (m Model) arrow(indent string, open bool) string {
 	if open {
@@ -726,7 +758,10 @@ func (m Model) repoLine(r row, width int, selected bool) string {
 }
 
 func (m Model) repoLineMode(r row, width int, selected, group bool) string {
-	bg, active := bgFor(selected, group)
+	bg, active := rowBg(r, selected)
+	if !active {
+		bg, active = bgFor(selected, group)
+	}
 	plain := func(s string) string { return plainWithBg(active, bg, s) }
 	re := r.repoEntry
 	open := !m.collapsed[collapseKey{feature: r.feature, repo: r.repo, repoLevel: true}]
@@ -746,6 +781,8 @@ func (m Model) repoLineMode(r row, width int, selected, group bool) string {
 }
 
 func (m Model) prLine(r row, width int, now time.Time, selected bool) string {
+	bg, active := rowBg(r, selected)
+	plain := func(s string) string { return plainWithBg(active, bg, s) }
 	pr := r.pr
 	prefix := fmt.Sprintf("    #%d ", pr.Number)
 	badge := "[" + statusBadge(pr.Status) + "]"
@@ -770,23 +807,23 @@ func (m Model) prLine(r row, width int, now time.Time, selected bool) string {
 		return seg{p, st.Render(p)}
 	}
 	ciText := fmt.Sprintf("ci=%s", pr.CICategory)
-	segs := []seg{mk(badge, badgeStyleFor(pr.Status, selected), 17)}
-	segs = append(segs, mk(ciText, ciStyleFor(pr.CICategory, selected), 13))
+	segs := []seg{mk(badge, badgeStyleBg(pr.Status, bg, active), 17)}
+	segs = append(segs, mk(ciText, ciStyleBg(pr.CICategory, bg, active), 13))
 	if pr.UnresolvedCount > 0 {
 		t := fmt.Sprintf("⚠%d threads", pr.UnresolvedCount)
-		segs = append(segs, mk(t, warnStyleFor(selected), 12))
+		segs = append(segs, mk(t, warnStyleBg(bg, active), 12))
 	}
 	stack := "stack —"
 	if pr.Stack > 0 {
 		stack = fmt.Sprintf("stack %d/%d", pr.Stack, pr.StackTotal)
 	}
-	segs = append(segs, mk(stack, styleForSelected(lipgloss.NewStyle(), selected), 12))
+	segs = append(segs, mk(stack, styleWithBg(lipgloss.NewStyle(), bg, active), 12))
 	if pr.BlockedBy > 0 {
 		t := fmt.Sprintf("blocked-by #%d", pr.BlockedBy)
-		segs = append(segs, mk(t, warnStyleFor(selected), 0))
+		segs = append(segs, mk(t, warnStyleBg(bg, active), 0))
 	}
 	essential := len(segs)
-	plainSeg := func(t string) seg { return seg{t, renderPlain(selected, t)} }
+	plainSeg := func(t string) seg { return seg{t, plain(t)} }
 	if pr.Snoozed && pr.SnoozedUntil != nil {
 		// Row shows the indicator; the exact until-timestamp is
 		// in the detail pane (rows stay scannable at 80 cols).
@@ -802,7 +839,7 @@ func (m Model) prLine(r row, width int, now time.Time, selected bool) string {
 		segs = append(segs, plainSeg("waiting "+formatAge(now, *pr.WaitingSince)))
 	}
 	if !pr.SnapshotPresent {
-		segs = append(segs, mk("no-snapshot", warnStyleFor(selected), 0))
+		segs = append(segs, mk("no-snapshot", warnStyleBg(bg, active), 0))
 	}
 
 	// The title budget reserves room for the essential segments
@@ -842,11 +879,11 @@ func (m Model) prLine(r row, width int, now time.Time, selected bool) string {
 	}
 
 	var b strings.Builder
-	b.WriteString(renderPlain(selected, prefix))
-	b.WriteString(renderPlain(selected, title))
-	b.WriteString(renderPlain(selected, gap))
+	b.WriteString(plain(prefix))
+	b.WriteString(plain(title))
+	b.WriteString(plain(gap))
 	for _, s := range segs {
-		b.WriteString(renderPlain(selected, " "))
+		b.WriteString(plain(" "))
 		b.WriteString(s.styled)
 	}
 	return fitWidth(b.String(), width)
@@ -926,13 +963,13 @@ func (m Model) renderTree(width, height int) string {
 		if selected {
 			gutter = "› "
 		}
-		// Colored feature row (issue #17): gutter and trailing pad
-		// take the row background too, so the tint spans the whole
-		// pane width with no uncoloured seam.
+		// Colored feature block (issue #17): gutter and trailing
+		// pad take the parent feature's preset too (any row kind),
+		// so the tint spans the whole pane width with no seam.
 		var featBg lipgloss.TerminalColor
 		featBgActive := false
-		if !selected && r.kind == rowFeature {
-			featBg, featBgActive = featureRowBg(r.featureEntry, false, false)
+		if !selected {
+			featBg, featBgActive = featurePresetBg(r.featureEntry)
 		}
 		if featBgActive {
 			line = plainWithBg(true, featBg, gutter) + line
@@ -1080,6 +1117,13 @@ func (m Model) tableHeadingLine(cols []tableCol) string {
 // tableRuleLine draws the ─ separator; plain=true drops the ┼
 // junctions so no column ticks touch a merged group cell.
 func tableRuleLine(cols []tableCol, plain bool) string {
+	return tableRuleLineBg(cols, plain, nil, false)
+}
+
+// tableRuleLineBg is tableRuleLine with an optional background:
+// a rule under a feature-block row takes that feature's preset
+// background, so border lines carry the block colour too.
+func tableRuleLineBg(cols []tableCol, plain bool, bg lipgloss.TerminalColor, active bool) string {
 	total := 0
 	bound := map[int]bool{}
 	for i, c := range cols {
@@ -1097,7 +1141,7 @@ func tableRuleLine(cols []tableCol, plain bool) string {
 			runes[i] = '─'
 		}
 	}
-	return lipgloss.NewStyle().Foreground(accentColor).Render(string(runes))
+	return styleWithBg(lipgloss.NewStyle().Foreground(accentColor), bg, active).Render(string(runes))
 }
 
 func (m Model) groupTableLine(r row, avail int, selected bool) string {
@@ -1121,7 +1165,10 @@ func (m Model) groupTableLine(r row, avail int, selected bool) string {
 	if r.kind == rowFeature {
 		bg, active = featureRowBg(r.featureEntry, selected, !selected)
 	} else {
-		bg, active = bgFor(selected, !selected)
+		bg, active = rowBg(r, selected)
+		if !active {
+			bg, active = bgFor(selected, !selected)
+		}
 	}
 	if pad := avail - textWidth(line); pad > 0 {
 		line += plainWithBg(active, bg, strings.Repeat(" ", pad))
@@ -1302,8 +1349,9 @@ func capReviewerName(s string) string {
 }
 
 func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool) string {
+	bg, active := rowBg(r, selected)
 	pr := r.pr
-	sep := styleWithBg(lipgloss.NewStyle().Foreground(accentColor), selBg, selected).Render("│")
+	sep := styleWithBg(lipgloss.NewStyle().Foreground(accentColor), bg, active).Render("│")
 	marker := " "
 	if selected {
 		marker = "›"
@@ -1324,15 +1372,15 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 		}
 		return ""
 	}
-	plainSt := styleForSelected(lipgloss.NewStyle(), selected)
+	plainSt := styleWithBg(lipgloss.NewStyle(), bg, active)
 	// STATE cell: PR age first (when known), then CI circle, then
 	// flag icons (legend in help): ☾ snoozed · ✓ self-reviewed ·
 	// → team-asked · ◷ waiting · ? no-snapshot.
 	state := ""
 	if pr.CreatedAt != nil && !pr.CreatedAt.IsZero() {
-		state = ageStyleFor(*pr.CreatedAt, now, selected).Render(formatPRAge(now, *pr.CreatedAt)) + plainSt.Render(" ")
+		state = ageStyleBg(*pr.CreatedAt, now, bg, active).Render(formatPRAge(now, *pr.CreatedAt)) + plainSt.Render(" ")
 	}
-	state += ciStyleFor(pr.CICategory, selected).Render("●")
+	state += ciStyleBg(pr.CICategory, bg, active).Render("●")
 	addIcon := func(s string, st lipgloss.Style) {
 		state += plainSt.Render(" ") + st.Render(s)
 	}
@@ -1349,7 +1397,7 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 		addIcon("◷", plainSt)
 	}
 	if !pr.SnapshotPresent {
-		addIcon("?", warnStyleFor(selected))
+		addIcon("?", warnStyleBg(bg, active))
 	}
 	parts := make([]string, 0, len(cols))
 	for _, c := range cols {
@@ -1357,14 +1405,14 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 		case "num":
 			parts = append(parts, cell("num", fmt.Sprintf("%s #%d", marker, pr.Number), plainSt))
 		case "title":
-			titleSt := styleWithBg(lipgloss.NewStyle().Foreground(titleFg).Bold(true), selBg, selected)
+			titleSt := styleWithBg(lipgloss.NewStyle().Foreground(titleFg).Bold(true), bg, active)
 			if selected && m.marqueeFor == pr.Number {
 				parts = append(parts, scrollCell(displayTitle(pr.Title, pr.SnapshotPresent), c.width, m.marqueeOffset, titleSt))
 			} else {
 				parts = append(parts, cell("title", displayTitle(pr.Title, pr.SnapshotPresent), titleSt))
 			}
 		case "status":
-			parts = append(parts, cell("status", statusBadge(pr.Status), badgeStyleFor(pr.Status, selected)))
+			parts = append(parts, cell("status", statusBadge(pr.Status), badgeStyleBg(pr.Status, bg, active)))
 		case "state":
 			s := state
 			if tw := textWidth(s); tw < c.width {
@@ -1372,7 +1420,7 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 			}
 			parts = append(parts, s)
 		case "threads":
-			parts = append(parts, cell("threads", threads, warnStyleFor(selected)))
+			parts = append(parts, cell("threads", threads, warnStyleBg(bg, active)))
 		case "stack":
 			stackText := "—"
 			if pr.Stack > 0 {
@@ -1380,7 +1428,7 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 			}
 			parts = append(parts, cell("stack", stackText, plainSt))
 		case "blocked":
-			parts = append(parts, cell("blocked", blocked, warnStyleFor(selected)))
+			parts = append(parts, cell("blocked", blocked, warnStyleBg(bg, active)))
 		case "reviewers":
 			if selected && m.marqueeFor == pr.Number {
 				parts = append(parts, scrollCell(reviewersCellText(pr), c.width, m.marqueeOffset, plainSt))
@@ -1436,7 +1484,6 @@ func (m Model) renderTreeTableContent(width, height int) string {
 	}
 	now := m.now()
 	rule := fitWidth(tableRuleLine(cols, false), avail)
-	plainRule := fitWidth(tableRuleLine(cols, true), avail)
 	lines := []string{fitWidth(m.tableHeadingLine(cols), avail), rule}
 	for i := start; i < end; i++ {
 		r := m.rows[i]
@@ -1451,11 +1498,13 @@ func (m Model) renderTreeTableContent(width, height int) string {
 		lines = append(lines, line)
 		if i+1 < end {
 			// No ┼ junctions on rules touching a merged group cell.
-			// No trailing rule after the last rendered row.
-			rowRule := rule
-			if r.kind != rowPR || m.rows[i+1].kind != rowPR {
-				rowRule = plainRule
-			}
+			// No trailing rule after the last rendered row. The
+			// rule takes the row above's feature-block background
+			// (even when that row is selected: the border belongs
+			// to the block, selection stays on the row itself).
+			ruleBg, ruleActive := featurePresetBg(r.featureEntry)
+			plain := r.kind != rowPR || m.rows[i+1].kind != rowPR
+			rowRule := fitWidth(tableRuleLineBg(cols, plain, ruleBg, ruleActive), avail)
 			lines = append(lines, rowRule)
 		}
 	}
@@ -1463,10 +1512,8 @@ func (m Model) renderTreeTableContent(width, height int) string {
 	// The trailing rule fills it so no blank line sits inside the
 	// pane; short windows (few rows) keep the clean bare last row.
 	if len(lines) == height-1 && end-start == rowsVis && end > start {
-		filler := rule
-		if m.rows[end-1].kind != rowPR {
-			filler = plainRule
-		}
+		fillerBg, fillerActive := featurePresetBg(m.rows[end-1].featureEntry)
+		filler := fitWidth(tableRuleLineBg(cols, m.rows[end-1].kind != rowPR, fillerBg, fillerActive), avail)
 		lines = append(lines, filler)
 	}
 	return strings.Join(lines, "\n")

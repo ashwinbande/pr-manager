@@ -4,6 +4,7 @@ package tui
 // feature-move keys (persisted, edge no-op, j/k unchanged).
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -79,6 +80,202 @@ func TestFeatureLineShowsIconAndRowColor(t *testing.T) {
 	tabSel := m.groupTableLine(r, 90, true)
 	if !strings.Contains(tabSel, "48;5;236") || strings.Contains(tabSel, "48;5;52") {
 		t.Fatalf("selected table group line = %q, want sel bg 236 only", tabSel)
+	}
+}
+
+// Feature colour tints the whole block: repo rows, PR rows
+// (cells and separators), plain-tree PR rows, and the table
+// rule lines under them. Rows come from rebuildRows (the real
+// plumbing), plus a full-table render for rule ownership.
+// Selection still wins on the row itself; undecorated features
+// keep the old defaults.
+func TestFeatureColorTintsWholeBlock(t *testing.T) {
+	forceRenderer(t, true) // dark: red preset bg = 52, selection bg = 236, group bg = 238
+	m, _ := featureRowModel(t, "🚀", "red")
+	for k := range m.collapsed {
+		delete(m.collapsed, k)
+	}
+	m.rebuildRows()
+	// Child rows must carry the decorated feature's entry via
+	// rebuildRows plumbing; hand-built rows would not catch a
+	// regression that drops featureEntry there.
+	var repoRow, prRow row
+	haveRepo, havePR := false, false
+	for _, r := range m.rows {
+		if r.featureEntry == nil || r.featureEntry.Color != "red" {
+			continue
+		}
+		if r.kind == rowRepo && !haveRepo {
+			repoRow, haveRepo = r, true
+		}
+		if r.kind == rowPR && !havePR {
+			prRow, havePR = r, true
+		}
+	}
+	if !haveRepo || !havePR {
+		t.Fatalf("rebuildRows child rows missing for decorated feature: repo=%v pr=%v rows=%d", haveRepo, havePR, len(m.rows))
+	}
+	now := m.now()
+	cols := tableCols(160)
+
+	repo := m.groupTableLine(repoRow, 90, false)
+	if !strings.Contains(repo, "48;5;52") {
+		t.Fatalf("repo table line missing red bg 52: %q", repo)
+	}
+	repoSel := m.groupTableLine(repoRow, 90, true)
+	if !strings.Contains(repoSel, "48;5;236") || strings.Contains(repoSel, "48;5;52") {
+		t.Fatalf("selected repo line = %q, want sel bg 236 only", repoSel)
+	}
+
+	tbl := m.prTableLine(prRow, cols, now, false)
+	if strings.Count(tbl, "48;5;52") < 2 {
+		t.Fatalf("pr table line missing tinted cells/separators (want >=2 x 48;5;52): %q", tbl)
+	}
+	tblSel := m.prTableLine(prRow, cols, now, true)
+	if !strings.Contains(tblSel, "48;5;236") || strings.Contains(tblSel, "48;5;52") {
+		t.Fatalf("selected pr table line = %q, want sel bg 236 only", tblSel)
+	}
+
+	plain := m.prLine(prRow, 140, now, false)
+	if !strings.Contains(plain, "48;5;52") {
+		t.Fatalf("plain pr line missing red bg 52: %q", plain)
+	}
+
+	bg, active := featurePresetBg(prRow.featureEntry)
+	rule := tableRuleLineBg(cols, true, bg, active)
+	if !active || !strings.Contains(rule, "48;5;52") {
+		t.Fatalf("rule line missing red bg 52 (active=%v): %q", active, rule)
+	}
+
+	// Undecorated: clear the colour, rebuild, pull real rows.
+	// PR row carries no preset bg; repo row keeps groupBg.
+	m.view.Features[0].Color = ""
+	m.rebuildRows()
+	haveRepo, havePR = false, false
+	for _, r := range m.rows {
+		if r.kind == rowRepo && !haveRepo {
+			repoRow, haveRepo = r, true
+		}
+		if r.kind == rowPR && !havePR {
+			prRow, havePR = r, true
+		}
+	}
+	if !haveRepo || !havePR {
+		t.Fatalf("undecorated rebuildRows rows missing: repo=%v pr=%v", haveRepo, havePR)
+	}
+	if plain2 := m.prTableLine(prRow, cols, now, false); strings.Contains(plain2, "48;5;52") {
+		t.Fatalf("undecorated pr table line leaked preset bg: %q", plain2)
+	}
+	if repo2 := m.groupTableLine(repoRow, 90, false); !strings.Contains(repo2, "48;5;238") {
+		t.Fatalf("undecorated repo line = %q, want group bg 238 fallback", repo2)
+	}
+
+	// Full-table render: rule ownership end-to-end. Decorated
+	// feature 0 (red) followed by undecorated feature 1.
+	m.view.Features[0].Color = "red"
+	m.rebuildRows()
+	canonIdx, firstPRIdx := -1, -1
+	for i, r := range m.rows {
+		if r.kind == rowPR && firstPRIdx < 0 {
+			firstPRIdx = i
+		}
+		if r.kind == rowFeature && canonIdx < 0 && r.feature != m.view.Features[0].Name {
+			canonIdx = i
+		}
+	}
+	if canonIdx < 0 || firstPRIdx < 0 {
+		t.Fatalf("fixture rows missing second feature/pr: canon=%d pr=%d", canonIdx, firstPRIdx)
+	}
+	findIn := func(ls []string, substr string) int {
+		for i, l := range ls {
+			if strings.Contains(stripANSI([]byte(l)), substr) {
+				return i
+			}
+		}
+		return -1
+	}
+	isRuleLine := func(ls []string, i int) bool {
+		return i >= 0 && i < len(ls) && strings.HasPrefix(strings.TrimSpace(stripANSI([]byte(ls[i]))), "─")
+	}
+	isPRLine := func(ls []string, i int) bool {
+		return i >= 0 && i < len(ls) && strings.HasPrefix(strings.TrimSpace(stripANSI([]byte(ls[i]))), "#")
+	}
+
+	m.cursor = canonIdx // keep the decorated block unselected
+	lines := strings.Split(m.renderTreeTableContent(180, 40), "\n")
+	if len(lines) < 3 || !isRuleLine(lines, 1) {
+		t.Fatalf("heading rule missing at lines[1] (lines=%d)", len(lines))
+	}
+	if strings.Contains(lines[1], "48;5;52") {
+		t.Fatalf("heading rule must stay default, got preset bg: %q", lines[1])
+	}
+	entLn := findIn(lines, m.view.Features[0].Name)
+	repoLn := findIn(lines, repoRow.repo)
+	prLn := findIn(lines, fmt.Sprintf("#%d", prRow.pr.Number))
+	canonLn := findIn(lines, m.rows[canonIdx].feature)
+	if entLn < 0 || repoLn < 0 || prLn < 0 || canonLn < 0 {
+		t.Fatalf("rendered lines missing: header=%d repo=%d pr=%d canon=%d", entLn, repoLn, prLn, canonLn)
+	}
+	for _, tc := range []struct {
+		name string
+		idx  int
+	}{{"feature header", entLn}, {"repo row", repoLn}, {"pr row", prLn}} {
+		if !strings.Contains(lines[tc.idx], "48;5;52") {
+			t.Fatalf("%s line missing red bg 52: %q", tc.name, lines[tc.idx])
+		}
+	}
+	if strings.Contains(lines[canonLn], "48;5;52") {
+		t.Fatalf("undecorated feature header leaked red bg: %q", lines[canonLn])
+	}
+	// Junction rule between consecutive PR rows: ┼ + preset bg.
+	junction := false
+	for i := 0; i+2 < len(lines); i++ {
+		if isPRLine(lines, i) && isPRLine(lines, i+2) {
+			if !isRuleLine(lines, i+1) || !strings.Contains(lines[i+1], "┼") || !strings.Contains(lines[i+1], "48;5;52") {
+				t.Fatalf("junction rule wrong: %q", lines[i+1])
+			}
+			junction = true
+			break
+		}
+	}
+	if !junction {
+		t.Fatal("no consecutive PR rows in full-table render")
+	}
+	// Block-boundary rule above the second feature: plain (no
+	// ┼), preset of the row above (decorated block).
+	if canonLn == 0 || !isRuleLine(lines, canonLn-1) {
+		t.Fatal("no rule line above second feature header")
+	}
+	if strings.Contains(lines[canonLn-1], "┼") || !strings.Contains(lines[canonLn-1], "48;5;52") {
+		t.Fatalf("block-boundary rule = %q, want plain rule with red bg", lines[canonLn-1])
+	}
+	// Exact-fill filler, when the window fills: last line is a
+	// rule carrying the last rendered row's feature preset.
+	rowsVis := tableContentRowsVisible(40)
+	start := m.treeWindowStart(rowsVis)
+	if len(lines) == 40 && start+rowsVis <= len(m.rows) {
+		last := m.rows[start+rowsVis-1]
+		lastLn := lines[len(lines)-1]
+		if !isRuleLine(lines, len(lines)-1) {
+			t.Fatalf("expected filler rule as last line: %q", lastLn)
+		}
+		if got, want := strings.Contains(lastLn, "48;5;52"), last.feature == m.view.Features[0].Name; got != want {
+			t.Fatalf("filler rule bg wrong for last row feature %q: %q", last.feature, lastLn)
+		}
+		if last.kind != rowPR && strings.Contains(lastLn, "┼") {
+			t.Fatalf("filler rule touching group row must be plain: %q", lastLn)
+		}
+	}
+	// Rule under a selected row keeps the preset (selection
+	// stays on the row itself only).
+	m.cursor = firstPRIdx
+	lines2 := strings.Split(m.renderTreeTableContent(180, 40), "\n")
+	selLn := findIn(lines2, fmt.Sprintf("#%d", prRow.pr.Number))
+	if selLn < 0 || !strings.Contains(lines2[selLn], "48;5;236") || strings.Contains(lines2[selLn], "48;5;52") {
+		t.Fatalf("selected pr line wrong (idx=%d)", selLn)
+	}
+	if !isRuleLine(lines2, selLn+1) || !strings.Contains(lines2[selLn+1], "48;5;52") || strings.Contains(lines2[selLn+1], "48;5;236") {
+		t.Fatalf("rule under selected row must keep preset bg, no sel bg: %q", lines2[selLn+1])
 	}
 }
 

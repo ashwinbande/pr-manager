@@ -191,8 +191,9 @@ expected behaviour, not data loss on GitHub.
 Each feature may carry `icon:` (a single emoji grapheme, any emoji)
 and `color:` (a preset row background: `red`, `orange`, `yellow`,
 `green`, `cyan`, `blue`, `magenta`, `gray` — preset names only, no
-hex). Both show in the TUI feature row (icon before the name, colour
-tinting the whole row; selection still wins on a selected row).
+hex). The icon shows before the name on the TUI feature row; the
+colour tints the whole feature block (header, repo rows, PR rows,
+separator/rule lines; selection still wins on a selected row).
 Set them at creation with `feature create --icon "🚀" --color red`;
 invalid values exit 2 (the colour error lists the presets). There is
 no CLI update command and no TUI editor: change them by hand-editing
