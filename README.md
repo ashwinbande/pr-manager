@@ -292,7 +292,8 @@ deletes its already-merged PRs on the next poll.
 
 A feature can carry an emoji `icon:` (one grapheme, shown before its
 name in the TUI) and a preset `color:` block tint (whole feature
-block: header, repo rows, PR rows, separator/rule lines; `red`, `orange`,
+block: header, repo rows, PR rows, separator/rule lines (`▁`
+hairline at feature boundaries); `red`, `orange`,
 `yellow`, `green`, `cyan`, `blue`, `magenta`, `gray`; no hex), set at
 creation with `feature create --icon "🚀" --color red` and changed by
 hand-editing `tracking.yaml`. Feature order is the `features:` list

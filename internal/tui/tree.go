@@ -1124,6 +1124,14 @@ func tableRuleLine(cols []tableCol, plain bool) string {
 // a rule under a feature-block row takes that feature's preset
 // background, so border lines carry the block colour too.
 func tableRuleLineBg(cols []tableCol, plain bool, bg lipgloss.TerminalColor, active bool) string {
+	return tableRuleLineGlyph(cols, plain, bg, active, '─')
+}
+
+// tableRuleLineGlyph is tableRuleLineBg with a custom rule glyph
+// (junctions still ┼ when !plain). Feature-boundary rules use
+// '▁' (lower one-eighth block): a hairline hugging the bottom
+// of its row — the outgoing block's bottom edge.
+func tableRuleLineGlyph(cols []tableCol, plain bool, bg lipgloss.TerminalColor, active bool, glyph rune) string {
 	total := 0
 	bound := map[int]bool{}
 	for i, c := range cols {
@@ -1138,7 +1146,7 @@ func tableRuleLineBg(cols []tableCol, plain bool, bg lipgloss.TerminalColor, act
 		if bound[i] && !plain {
 			runes[i] = '┼'
 		} else {
-			runes[i] = '─'
+			runes[i] = glyph
 		}
 	}
 	return styleWithBg(lipgloss.NewStyle().Foreground(accentColor), bg, active).Render(string(runes))
@@ -1502,9 +1510,15 @@ func (m Model) renderTreeTableContent(width, height int) string {
 			// rule takes the row above's feature-block background
 			// (even when that row is selected: the border belongs
 			// to the block, selection stays on the row itself).
+			// At a feature boundary the glyph is ▁ (bottom
+			// hairline) instead of ─, still in the outgoing
+			// feature's colour.
 			ruleBg, ruleActive := featurePresetBg(r.featureEntry)
 			plain := r.kind != rowPR || m.rows[i+1].kind != rowPR
 			rowRule := fitWidth(tableRuleLineBg(cols, plain, ruleBg, ruleActive), avail)
+			if m.rows[i+1].kind == rowFeature {
+				rowRule = fitWidth(tableRuleLineGlyph(cols, true, ruleBg, ruleActive, '▁'), avail)
+			}
 			lines = append(lines, rowRule)
 		}
 	}

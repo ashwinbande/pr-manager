@@ -241,13 +241,18 @@ func TestFeatureColorTintsWholeBlock(t *testing.T) {
 	if !junction {
 		t.Fatal("no consecutive PR rows in full-table render")
 	}
-	// Block-boundary rule above the second feature: plain (no
-	// ┼), preset of the row above (decorated block).
-	if canonLn == 0 || !isRuleLine(lines, canonLn-1) {
-		t.Fatal("no rule line above second feature header")
+	// Feature-boundary rule above the second feature: ▁ hairline
+	// (no ┼, no ─), preset of the row above (decorated block).
+	// Intra-block rules stay ─ (rule under the feature header).
+	if canonLn == 0 || !strings.HasPrefix(strings.TrimSpace(stripANSI([]byte(lines[canonLn-1]))), "▁") {
+		t.Fatal("no ▁ boundary hairline above second feature header")
 	}
-	if strings.Contains(lines[canonLn-1], "┼") || !strings.Contains(lines[canonLn-1], "48;5;52") {
-		t.Fatalf("block-boundary rule = %q, want plain rule with red bg", lines[canonLn-1])
+	boundary := stripANSI([]byte(lines[canonLn-1]))
+	if strings.Contains(boundary, "┼") || strings.Contains(boundary, "─") || !strings.Contains(lines[canonLn-1], "48;5;52") {
+		t.Fatalf("boundary hairline = %q, want ▁ only with red bg", lines[canonLn-1])
+	}
+	if entLn+1 >= len(lines) || !isRuleLine(lines, entLn+1) {
+		t.Fatal("intra-block rule under feature header must stay ─")
 	}
 	// Exact-fill filler, when the window fills: last line is a
 	// rule carrying the last rendered row's feature preset.
