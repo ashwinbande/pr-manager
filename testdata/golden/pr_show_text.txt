@@ -43,7 +43,6 @@ derivation:
   persisted_cr_reviewers: alice
   ready: false
   conflicting: false
-  review_request_count: 2
   stack_blocked: false
   blocked_by: -
   blocking_prs: -

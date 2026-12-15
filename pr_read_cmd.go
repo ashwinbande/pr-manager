@@ -405,7 +405,6 @@ func (c *cli) renderPRShowText(v core.PRShowView) []string {
 	lines = append(lines, fmt.Sprintf("  persisted_cr_reviewers: %s", joinOrDash(d.PersistedCRReviewers)))
 	lines = append(lines, fmt.Sprintf("  ready: %v", d.Ready))
 	lines = append(lines, fmt.Sprintf("  conflicting: %v", d.Conflicting))
-	lines = append(lines, fmt.Sprintf("  review_request_count: %d", d.ReviewRequestCount))
 	lines = append(lines, fmt.Sprintf("  stack_blocked: %v", d.StackBlocked))
 	if d.BlockedBy > 0 {
 		lines = append(lines, fmt.Sprintf("  blocked_by: #%d", d.BlockedBy))

@@ -17,7 +17,9 @@ import (
 // Read views for `pr list` / `pr show` (SPEC sections 5, 7.1, 7.4,
 // 9.1, 9.3, 10.2, 10.5; Task 7). These types are the schema_version 1
 // JSON contract, locked by golden-file tests in the CLI package.
-// Field names are snake_case and additive-only within version 1.
+// Field names are snake_case and additive-only within version 1
+// (sole exception: derivation.review_request_count removed
+// 2026-12-15, SPEC top amendment + section 19).
 //
 // Reads never touch GitHub: they join tracking.yaml entries with the
 // daemon-written state.yaml snapshots and run the pure engine
@@ -248,7 +250,6 @@ type DerivationView struct {
 	PersistedCRReviewers      []string `json:"persisted_cr_reviewers"`
 	Ready                     bool     `json:"ready"`
 	Conflicting               bool     `json:"conflicting"`
-	ReviewRequestCount        int      `json:"review_request_count"`
 	StackBlocked              bool     `json:"stack_blocked"`
 	BlockedBy                 int      `json:"blocked_by,omitempty"`
 	BlockingPRs               []int    `json:"blocking_prs"`
@@ -844,7 +845,6 @@ func (s *Service) ShowPR(ref PRRef) (PRShowView, error) {
 		}
 		der.Ready = d.Ready
 		der.Conflicting = d.Conflicting
-		der.ReviewRequestCount = d.ReviewRequestCount
 		der.StackBlocked = d.StackBlocked
 		der.BlockedBy = d.BlockedBy
 		if len(d.BlockingPRs) > 0 {

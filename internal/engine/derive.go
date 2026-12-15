@@ -206,7 +206,6 @@ type Derived struct {
 	CRReviewers               []string // effective CR set: current latest-CR union maintained persisted set, sorted
 	UpdatedCRReviewers        []string // persisted set after SPEC section 5 maintenance, sorted (Task 5 persists this)
 	Ready                     bool     // the section 7.1 row-8 condition, evaluated independently of precedence
-	ReviewRequestCount        int
 	Conflicting               bool
 	UnresolvedCount           int
 	FailingChecks             []string // sorted names of failed checks
@@ -262,7 +261,6 @@ func Derive(in Input, now time.Time) Derived {
 		ChangesRequestedBypassed:  cr.bypassed,
 		CRReviewers:               cr.set,
 		UpdatedCRReviewers:        cr.updated,
-		ReviewRequestCount:        len(pr.ReviewRequests),
 		Conflicting:               pr.Mergeable == "CONFLICTING",
 		UnresolvedCount:           pr.UnresolvedThreadCount,
 		FailingChecks:             failingCheckNames(pr.Checks),

@@ -458,7 +458,7 @@ func TestShowPRDetailAndNeighbors(t *testing.T) {
 	}
 	der := view.Derivation
 	if !der.EffectiveChangesRequested || der.ChangesRequestedBypassed || len(der.CRReviewers) != 1 || der.CRReviewers[0] != "alice" ||
-		len(der.PersistedCRReviewers) != 1 || der.RequireCI == false || der.ReviewRequestCount != 2 {
+		len(der.PersistedCRReviewers) != 1 || der.RequireCI == false {
 		t.Fatalf("7002 derivation = %+v", der)
 	}
 	if view.StackNeighbors.Lower != nil || view.StackNeighbors.Higher == nil || view.StackNeighbors.Higher.Number != 7003 {
