@@ -4,9 +4,12 @@ package core
 // and MoveFeature persisted relative ordering.
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
+
+	"pr-manager/internal/store"
 )
 
 func TestIconColorCreate(t *testing.T) {
@@ -82,13 +85,26 @@ func TestIconColorCreate(t *testing.T) {
 	}
 }
 
+// Issue #28 changed the create default: a NEW feature created
+// with no --icon/--color now gets a random pool icon and a preset
+// color. A pre-existing/hand-written feature with no decoration
+// keeps it unset (no active keys, empty view) across later saves.
 func TestIconColorUnsetOmittedInFile(t *testing.T) {
 	svc, s, _ := newTestService(t, baseTime)
-	mustCreate(t, svc, "Plain", backend7002)
+	content := "tracking_version: 1\nfeatures:\n  - name: Plain\n    prs: []\n"
+	if err := os.WriteFile(s.TrackingPath(), []byte(content), 0o644); err != nil {
+		t.Fatalf("write plain tracking: %v", err)
+	}
+	// A later create rewrites the file (completer included); the
+	// hand-written unset entry must stay unset.
+	if _, err := svc.CreateFeature("Queued", nil); err != nil {
+		t.Fatalf("create Queued: %v", err)
+	}
 	got := readFile(t, s.TrackingPath())
+	plain := got[:strings.Index(got, "name: Queued")]
 	// Commented template lines (# icon:) are fine; active keys are not.
-	if strings.Contains(got, "\n    icon:") || strings.Contains(got, "\n    color:") {
-		t.Fatalf("unset icon/color must not appear as active keys:\n%s", got)
+	if strings.Contains(plain, "\n    icon:") || strings.Contains(plain, "\n    color:") {
+		t.Fatalf("unset icon/color must not appear as active keys:\n%s", plain)
 	}
 	view, err := svc.ShowFeature("Plain")
 	if err != nil {
@@ -96,6 +112,68 @@ func TestIconColorUnsetOmittedInFile(t *testing.T) {
 	}
 	if view.Icon != "" || view.Color != "" {
 		t.Fatalf("unset view icon/color = %q/%q, want empty", view.Icon, view.Color)
+	}
+}
+
+// Issue #28: create with no flags assigns a valid random icon and
+// a valid preset color; the color never matches the first two
+// non-archived features (seeded deterministically, top two stay
+// top two because new features append at the end).
+func TestRandomIconColorOnCreate(t *testing.T) {
+	svc, s, _ := newTestService(t, baseTime)
+	content := "tracking_version: 1\nfeatures:\n" +
+		"  - name: Top\n    color: red\n    prs: []\n" +
+		"  - name: Second\n    color: blue\n    prs: []\n" +
+		"  - name: Third\n    color: green\n    prs: []\n"
+	if err := os.WriteFile(s.TrackingPath(), []byte(content), 0o644); err != nil {
+		t.Fatalf("write seeded tracking: %v", err)
+	}
+	inPool := map[string]bool{}
+	for _, icon := range store.FeatureIconPool {
+		inPool[icon] = true
+	}
+	for i := 0; i < 20; i++ {
+		name := fmt.Sprintf("New%d", i)
+		res, err := svc.CreateFeatureWithOptions(name, nil, CreateFeatureOptions{})
+		if err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+		if res.Feature.Icon == "" || !inPool[res.Feature.Icon] {
+			t.Fatalf("create %s icon = %q, want a pool icon", name, res.Feature.Icon)
+		}
+		if res.Feature.Color == "red" || res.Feature.Color == "blue" {
+			t.Fatalf("create %s color = %q, must exclude top-two colors red/blue", name, res.Feature.Color)
+		}
+		if res.Feature.Color == "" || !store.ValidColor(res.Feature.Color) {
+			t.Fatalf("create %s color = %q, want a preset color", name, res.Feature.Color)
+		}
+	}
+	// Upsert without flags changes no icon/color and is a noop.
+	before := readFile(t, s.TrackingPath())
+	view, err := svc.ShowFeature("New0")
+	if err != nil {
+		t.Fatalf("ShowFeature New0: %v", err)
+	}
+	res, err := svc.CreateFeatureWithOptions("New0", nil, CreateFeatureOptions{})
+	if err != nil || !res.Noop {
+		t.Fatalf("upsert New0 no flags = %+v err=%v, want noop", res, err)
+	}
+	if res.Feature.Icon != view.Icon || res.Feature.Color != view.Color {
+		t.Fatalf("upsert changed decoration: %q/%q -> %q/%q", view.Icon, view.Color, res.Feature.Icon, res.Feature.Color)
+	}
+	if got := readFile(t, s.TrackingPath()); got != before {
+		t.Fatalf("tracking.yaml changed on flagless upsert:\n%s", got)
+	}
+	// Partial flags: explicit color wins, icon still randomized.
+	res, err = svc.CreateFeatureWithOptions("Partial", nil, CreateFeatureOptions{Color: "red"})
+	if err != nil {
+		t.Fatalf("create Partial: %v", err)
+	}
+	if res.Feature.Color != "red" {
+		t.Fatalf("explicit color = %q, want red (explicit wins over exclusion)", res.Feature.Color)
+	}
+	if !inPool[res.Feature.Icon] {
+		t.Fatalf("Partial icon = %q, want a pool icon", res.Feature.Icon)
 	}
 }
 

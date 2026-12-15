@@ -199,7 +199,12 @@ separator/rule lines, with a `▁` hairline at feature boundaries;
 selection still wins on a selected row — bold text with a rose
 `▌` marker).
 Set them at creation with `feature create --icon "🚀" --color red`;
-invalid values exit 2 (the colour error lists the presets). There is
+invalid values exit 2 (the colour error lists the presets). Omit a
+flag on a new feature and it is randomized: `icon:` gets a random
+emoji from a small built-in pool, `color:` gets a random preset
+that excludes the colors of the first two non-archived features.
+Explicit flags win, and upserts of an existing feature never
+re-randomize (a differing flag still exits 2). There is
 no CLI update command and no TUI editor: change them by hand-editing
 `tracking.yaml` (bad hand edits are hard `config validate` errors and
 render as unset until fixed).
