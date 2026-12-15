@@ -114,18 +114,19 @@ func (m Model) notificationsLines(width, height int) []string {
 		lines = append(lines, fmt.Sprintf("(no notifications in the last %d days)", days))
 		return lines
 	}
-	// One physical line per entry (date + title columns only):
-	// body/URL stay in the CLI/JSON (issue #29 follow-up). Truncation
-	// keeps logical lines == screen lines, so the scroll window and
-	// the renderOverlay height cap agree.
+	// One physical line per entry: DATE column, then TITLE — BODY in
+	// the text column, truncated to the pane width (URL stays out;
+	// Enter opens it). Truncation keeps logical lines == screen
+	// lines, so the scroll window and the renderOverlay height cap
+	// agree.
 	rows := make([]string, len(m.notifEntries))
 	for i, n := range m.notifEntries {
 		cursor := "  "
 		if i == m.notifCursor {
 			cursor = "› "
 		}
-		row := fmt.Sprintf("%s%-12s  %s", cursor,
-			n.Timestamp.Local().Format(notificationTimeLayout), n.Title)
+		row := fmt.Sprintf("%s%-12s  %s — %s", cursor,
+			n.Timestamp.Local().Format(notificationTimeLayout), n.Title, n.Body)
 		if width > 0 {
 			row = truncateLine(row, width)
 		}

@@ -18,6 +18,7 @@ func TestNotificationsLinesTableShape(t *testing.T) {
 		notifEntries: []core.Notification{
 			{Timestamp: time.Date(2026, 12, 12, 12, 44, 0, 0, time.Local), Title: "TitleOne", Body: "BodyOne", PRURL: "https://github.com/o/r/pull/1"},
 			{Timestamp: time.Date(2026, 12, 5, 9, 5, 0, 0, time.Local), Title: "TitleTwo", Body: "BodyTwo", Feature: "F"},
+			{Timestamp: time.Date(2026, 12, 4, 8, 0, 0, 0, time.Local), Title: "Long", Body: strings.Repeat("longbody ", 20)},
 		},
 	}
 	lines := m.notificationsLines(40, 24)
@@ -28,8 +29,8 @@ func TestNotificationsLinesTableShape(t *testing.T) {
 	if !strings.Contains(joined, "12 Dec 12:44") || !strings.Contains(joined, "05 Dec 09:05") {
 		t.Fatalf("no human times: %q", joined)
 	}
-	if !strings.Contains(joined, "TitleOne") || strings.Contains(joined, "BodyOne") || strings.Contains(joined, "pull/1") {
-		t.Fatalf("row must be date+title only: %q", joined)
+	if !strings.Contains(joined, "TitleOne — BodyOne") || strings.Contains(joined, "pull/1") {
+		t.Fatalf("row must be date + title — body, no URL: %q", joined)
 	}
 	if !strings.Contains(joined, strings.Repeat("─", 40)) {
 		t.Fatalf("no separator row: %q", joined)
@@ -37,9 +38,15 @@ func TestNotificationsLinesTableShape(t *testing.T) {
 	if strings.Contains(joined, "2026-12") {
 		t.Fatalf("RFC3339 leaked: %q", joined)
 	}
-	// two header lines + row + separator + row = 5 lines, no wrapping
-	if len(lines) != 5 {
-		t.Fatalf("lines = %d (%q), want 5", len(lines), joined)
+	// two header lines + 3 rows + 2 separators = 7 lines, no wrapping
+	// (the long-body row truncates to the pane width, one line).
+	if len(lines) != 7 {
+		t.Fatalf("lines = %d (%q), want 7", len(lines), joined)
+	}
+	for _, l := range lines {
+		if textWidth(l) > 40 {
+			t.Fatalf("line exceeds pane width (would wrap): %q", l)
+		}
 	}
 }
 
