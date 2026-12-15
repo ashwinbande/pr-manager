@@ -131,6 +131,39 @@ func TestNotificationsScrollWindowKeepsCursorVisible(t *testing.T) {
 	}
 }
 
+func TestNotificationsMarqueeAdvancesAndWindowShifts(t *testing.T) {
+	text := "Ti — " + strings.Repeat("0123456789", 10)
+	m := Model{
+		overlay: overlayNotifications, width: 60, height: 24, notifDays: 3,
+		notifEntries: []core.Notification{{Title: "Ti", Body: strings.Repeat("0123456789", 10)}},
+	}
+	if m.notifMarqueeOverflow() <= 0 {
+		t.Fatalf("overflow = %d, want > 0", m.notifMarqueeOverflow())
+	}
+	for i := 0; i < marqueeDwellTicks+5; i++ {
+		if !m.stepNotifMarquee() {
+			t.Fatalf("step %d: chain stopped early", i)
+		}
+	}
+	if m.notifMarqueeOffset <= 0 {
+		t.Fatalf("offset = %d after dwell+steps, want > 0", m.notifMarqueeOffset)
+	}
+	avail := m.notifInnerWidth() - notifPrefixWidth
+	want := marqueeWindow(text, avail, m.notifMarqueeOffset)
+	joined := strings.Join(m.notificationsLines(m.notifInnerWidth(), 24), "\n")
+	if !strings.Contains(joined, want) {
+		t.Fatalf("cursor row window %q not in lines:\n%s", want, joined)
+	}
+	// Cursor change resets the marquee.
+	m.moveNotifCursor(0)
+	off := m.notifMarqueeOffset
+	m.notifEntries = append(m.notifEntries, core.Notification{Title: "Next", Body: strings.Repeat("x", 100)})
+	m.moveNotifCursor(1)
+	if m.notifMarqueeOffset != 0 && m.notifMarqueeOffset == off {
+		t.Fatal("marquee offset not reset on cursor change")
+	}
+}
+
 func TestNotificationsPaneEmptyNamesWindow(t *testing.T) {
 	fake := &fakeGitHub{}
 	svc, st := newActionFixture(t, fake, "config_version: 1\n")

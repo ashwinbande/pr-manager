@@ -268,6 +268,11 @@ type Model struct {
 	notifDays    int
 	notifErr     string
 	notifCursor  int
+	// Notification-pane marquee state (notifications.go
+	// stepNotifMarquee); notifMarqueeFor is cursor+1, 0 = none.
+	notifMarqueeOffset int
+	notifMarqueeHold   int
+	notifMarqueeFor    int
 
 	helpOffset int
 

@@ -459,6 +459,7 @@ func (m *Model) closeOverlay() {
 	m.notifDays = 0
 	m.notifErr = ""
 	m.notifCursor = 0
+	m.notifMarqueeOffset, m.notifMarqueeHold, m.notifMarqueeFor = 0, 0, 0
 }
 
 // --- Overlay key dispatch -------------------------------------------------

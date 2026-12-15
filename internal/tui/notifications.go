@@ -6,7 +6,95 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"pr-manager/internal/core"
 )
+
+// notifPrefixWidth is the fixed row prefix: 2-col cursor gutter +
+// 12-col date + 2 spaces. The text column gets the rest.
+const notifPrefixWidth = 16
+
+// notifSelectedStyle makes the highlighted row thicker (bold).
+var notifSelectedStyle = lipgloss.NewStyle().Bold(true)
+
+// notifEntryText is the text-column content: title — body.
+func notifEntryText(n core.Notification) string {
+	switch {
+	case n.Title == "":
+		return n.Body
+	case n.Body == "":
+		return n.Title
+	default:
+		return n.Title + " — " + n.Body
+	}
+}
+
+// notifInnerWidth mirrors renderOverlay's boxed inset.
+func (m Model) notifInnerWidth() int {
+	w := m.effectiveWidth()
+	if w >= 40 && m.bodyHeight() >= 6 {
+		w -= 6
+	}
+	return w
+}
+
+// notifTextAvail is the text-column width at the current pane width.
+func (m Model) notifTextAvail() int {
+	avail := m.notifInnerWidth() - notifPrefixWidth
+	if avail < 1 {
+		return 0
+	}
+	return avail
+}
+
+// notifMarqueeOverflow is how far the cursor row's text overflows
+// the text column (0 = fits, no scrolling needed).
+func (m Model) notifMarqueeOverflow() int {
+	if m.notifCursor < 0 || m.notifCursor >= len(m.notifEntries) {
+		return 0
+	}
+	avail := m.notifTextAvail()
+	if avail <= 0 {
+		return 0
+	}
+	over := textWidth(notifEntryText(m.notifEntries[m.notifCursor])) - avail
+	if over < 0 {
+		return 0
+	}
+	return over
+}
+
+// stepNotifMarquee advances the pane marquee one tick (same cycle
+// as the tree marquee: dwell, scroll, dwell, jump back) and reports
+// whether the chain should continue.
+func (m *Model) stepNotifMarquee() bool {
+	reset := func() bool {
+		m.notifMarqueeOffset, m.notifMarqueeHold, m.notifMarqueeFor = 0, 0, 0
+		return false
+	}
+	over := m.notifMarqueeOverflow()
+	if over <= 0 {
+		return reset()
+	}
+	id := m.notifCursor + 1
+	if id != m.notifMarqueeFor {
+		m.notifMarqueeFor = id
+		m.notifMarqueeOffset, m.notifMarqueeHold = 0, 0
+	}
+	switch {
+	case m.notifMarqueeOffset == 0 && m.notifMarqueeHold < marqueeDwellTicks:
+		m.notifMarqueeHold++
+	case m.notifMarqueeOffset < over:
+		m.notifMarqueeOffset++
+		m.notifMarqueeHold = 0
+	case m.notifMarqueeHold < marqueeDwellTicks:
+		m.notifMarqueeHold++
+	default:
+		m.notifMarqueeOffset, m.notifMarqueeHold = 0, 0
+	}
+	return true
+}
 
 // notificationTimeLayout is the human-readable row time (issue #29
 // follow-up): e.g. "12 Dec 12:44", local time, zero-padded day so
@@ -34,11 +122,18 @@ func (m Model) openNotifications() (tea.Model, tea.Cmd) {
 	}
 	m.notifEntries = view.Notifications
 	m.notifDays = view.HistoryDays
+	m.notifMarqueeOffset, m.notifMarqueeHold, m.notifMarqueeFor = 0, 0, 0
+	if m.notifMarqueeOverflow() > 0 {
+		m.marqueeRunning = true
+		return m, m.marqueeCmd()
+	}
 	return m, nil
 }
 
-// moveNotifCursor moves the pane cursor by delta, clamped.
+// moveNotifCursor moves the pane cursor by delta, clamped. A real
+// cursor change resets the marquee (new row starts at its beginning).
 func (m *Model) moveNotifCursor(delta int) {
+	before := m.notifCursor
 	m.notifCursor += delta
 	if m.notifCursor < 0 {
 		m.notifCursor = 0
@@ -48,6 +143,9 @@ func (m *Model) moveNotifCursor(delta int) {
 	}
 	if m.notifCursor < 0 {
 		m.notifCursor = 0
+	}
+	if m.notifCursor != before {
+		m.notifMarqueeOffset, m.notifMarqueeHold, m.notifMarqueeFor = 0, 0, 0
 	}
 }
 
@@ -125,10 +223,19 @@ func (m Model) notificationsLines(width, height int) []string {
 		if i == m.notifCursor {
 			cursor = "› "
 		}
-		row := fmt.Sprintf("%s%-12s  %s — %s", cursor,
-			n.Timestamp.Local().Format(notificationTimeLayout), n.Title, n.Body)
-		if width > 0 {
-			row = truncateLine(row, width)
+		prefix := fmt.Sprintf("%s%-12s  ", cursor, n.Timestamp.Local().Format(notificationTimeLayout))
+		text := notifEntryText(n)
+		var row string
+		if i == m.notifCursor && width > notifPrefixWidth {
+			// Highlighted row: bold, and its text marquee-scrolls
+			// left through the text column (no ellipsis).
+			row = prefix + marqueeWindow(text, width-notifPrefixWidth, m.notifMarqueeOffset)
+			row = notifSelectedStyle.Render(row)
+		} else {
+			row = prefix + text
+			if width > 0 {
+				row = truncateLine(row, width)
+			}
 		}
 		rows[i] = row
 	}
