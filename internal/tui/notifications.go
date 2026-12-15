@@ -98,6 +98,14 @@ func (m Model) notificationsLines(width, height int) []string {
 		fmt.Sprintf("notifications — last %d days (read-only) · j/k choose · enter open PR · esc close", days),
 		"  " + fmt.Sprintf("%-12s  %s", "DATE", "TITLE"),
 	}
+	// Header lines must not wrap: a wrapped header line shifts every
+	// row down one line and the cursor row falls off the render cap
+	// (cursor invisible past the fold). Truncate to the pane width.
+	if width > 0 {
+		for i := range lines {
+			lines[i] = truncateLine(lines[i], width)
+		}
+	}
 	if m.notifErr != "" {
 		lines = append(lines, warnStyle.Render("error: "+m.notifErr))
 		return lines
@@ -124,8 +132,17 @@ func (m Model) notificationsLines(width, height int) []string {
 		rows[i] = row
 	}
 	// Each entry takes a row plus a separator row (except the last
-	// visible one): size the window in entries, not lines.
-	visible := (height - len(lines) + 1) / 2
+	// visible one): size the window in entries, not lines. Count
+	// header lines as rendered (post-wrap) so the window can never
+	// overestimate the entries that fit.
+	headerLines := len(lines)
+	if width > 0 {
+		headerLines = 0
+		for _, l := range lines {
+			headerLines += len(wrapLine(l, width))
+		}
+	}
+	visible := (height - headerLines + 1) / 2
 	if visible < 1 {
 		visible = 1
 	}

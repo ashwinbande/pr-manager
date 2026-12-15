@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +98,30 @@ func TestNotificationsPaneGlobalAndEnterUntracked(t *testing.T) {
 	}
 	// Both PRs' titles were visible above (global list); closeOverlay
 	// clears entries on close, so no count assertion here.
+}
+
+// The cursor row must be on screen at every cursor position and
+// terminal size (regression: wrapped header line pushed it off).
+func TestNotificationsScrollWindowKeepsCursorVisible(t *testing.T) {
+	entries := make([]core.Notification, 60)
+	for i := range entries {
+		entries[i] = core.Notification{
+			Timestamp: time.Date(2026, 12, 15, 12, 0, 0, 0, time.Local),
+			Title:     fmt.Sprintf("Entry%02d", i),
+		}
+	}
+	for _, tc := range []struct{ w, h int }{{60, 24}, {80, 24}, {110, 32}, {180, 28}, {200, 50}} {
+		for cursor := 0; cursor < len(entries); cursor++ {
+			m := Model{overlay: overlayNotifications, notifEntries: entries, notifDays: 3, notifCursor: cursor, width: tc.w, height: tc.h}
+			view := stripANSI([]byte(m.View()))
+			if !strings.Contains(view, fmt.Sprintf("Entry%02d", cursor)) {
+				t.Errorf("w=%d h=%d cursor=%d: cursor row not in view", tc.w, tc.h, cursor)
+			}
+			if !strings.Contains(view, "›") {
+				t.Errorf("w=%d h=%d cursor=%d: no cursor marker in view", tc.w, tc.h, cursor)
+			}
+		}
+	}
 }
 
 func TestNotificationsPaneEmptyNamesWindow(t *testing.T) {
