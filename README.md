@@ -147,6 +147,28 @@ spec), `S` self-reviewed, `T` team-asked, `z` snooze, `n`/`p` new
 feature/add PR, `f` move-feature, `[/]` restack, `x` untrack, `A`
 archive feature, `D` daemon status, `.` poll daemon now, `L` action log, `?` help, `q` quit.
 
+## GUI (macOS)
+
+Native AppKit front-end (`guiapp/`, built with `swiftc` — no WebView, no
+Electron). It spawns the `pr-manager` binary as a short-lived `--json`
+subprocess; all logic stays in Go.
+
+```sh
+go build -o pr-manager .
+scripts/build-gui-app.sh ./pr-manager-gui.app
+open ./pr-manager-gui.app
+```
+
+The app finds the binary via `$PR_MANAGER_BIN`, sibling of the `.app`,
+`~/.local/bin/pr-manager`, then `PATH`. Features: feature sidebar → PR
+list (search, status pills, CI/stack flags) → detail tabs (Overview /
+Diff / Comments) with approve, re-request, mark, snooze, merge (confirm
+alert; CLI preflight blocks surface verbatim), daemon poll, and open in
+browser. Idle footprint measured at 22 MB (`footprint <pid>`; stock
+AppKit TextEdit measures 27 MB the same way). `ps` RSS reads ~104 MB for
+any AppKit app because it counts shared-cache pages in full per process —
+use `footprint`, not RSS, for the honest number.
+
 ## Daemon
 
 ```sh

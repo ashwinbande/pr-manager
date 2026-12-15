@@ -1,5 +1,6 @@
 /pr-manager
 /pr-manager-daemon
+/pr-manager-gui.app
 *.log
 config.yaml
 tracking.yaml
