@@ -47,6 +47,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshCommentsContent(false)
 		m.ensureVisible()
 		m.marqueeOffset, m.marqueeHold, m.marqueeFor = 0, 0, 0
+		m.notifMarqueeOffset, m.notifMarqueeHold, m.notifMarqueeFor = 0, 0, 0
 		return m, nil
 
 	case marqueeMsg:
@@ -109,7 +110,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// selected row overflows. Selection changes reach this
 		// within one poll interval; the chain stops itself via
 		// stepMarquee when the row stops overflowing.
-		if !m.marqueeRunning && m.selectedMarqueeOverflow() > 0 {
+		if !m.marqueeRunning && (m.selectedMarqueeOverflow() > 0 ||
+			(m.overlay == overlayNotifications && m.notifMarqueeOverflow() > 0)) {
 			m.marqueeRunning = true
 			cmds = append(cmds, m.marqueeCmd())
 		}
@@ -553,6 +555,8 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m.openLog(pr)
+	case "N":
+		return m.openNotifications()
 	case "u":
 		return m.openCustomActions()
 	case "?":

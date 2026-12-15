@@ -182,6 +182,8 @@ func (m Model) footerText() string {
 		return "p poll now · esc close"
 	case overlayLog:
 		return "j/k scroll · esc close"
+	case overlayNotifications:
+		return "j/k choose · enter open · esc close"
 	}
 	if m.commentsOpen {
 		if m.commentsTyping {

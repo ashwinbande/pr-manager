@@ -139,6 +139,7 @@ func validate(f *store.NodeFile, strict bool, trackingKeys map[string]bool) Resu
 	result.validateRepos(root)
 	result.validateMerge(root)
 	result.validateTimeouts(root)
+	result.validateNotificationsHistory(root)
 	result.validateHooks(root, trackingKeys)
 	result.validateGlobalActions(root, trackingKeys)
 	result.validateDefaults(root, trackingKeys)
@@ -347,6 +348,14 @@ func (r *Result) validateTimeouts(root *yaml.Node) {
 	}
 	if keyNode, timeout, ok := mappingEntry(defaults, "timeout_seconds"); ok {
 		r.checkPositiveInt("hook_defaults.timeout_seconds", keyNode, timeout)
+	}
+}
+
+// validateNotificationsHistory checks notifications_history_days
+// (issue #29): a positive integer when present. No silent fallback.
+func (r *Result) validateNotificationsHistory(root *yaml.Node) {
+	if keyNode, value, ok := mappingEntry(root, "notifications_history_days"); ok {
+		r.checkPositiveInt("notifications_history_days", keyNode, value)
 	}
 }
 

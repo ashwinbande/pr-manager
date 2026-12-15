@@ -1354,6 +1354,9 @@ func (m *Model) stepMarquee() bool {
 		m.marqueeOffset, m.marqueeHold, m.marqueeFor = 0, 0, 0
 		return false
 	}
+	if m.overlay == overlayNotifications {
+		return m.stepNotifMarquee()
+	}
 	if m.overlay != overlayNone {
 		return reset()
 	}

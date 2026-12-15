@@ -59,12 +59,15 @@ func TestDrainExecutesSnapshotVerbatimWithEnvVars(t *testing.T) {
 		t.Errorf("queue not drained: %v", entries)
 	}
 	logEntries, err := hooks.ReadTail(hooks.LogPath(s.Dir), "", 10)
-	if err != nil || len(logEntries) != 1 {
-		t.Fatalf("log = %+v err=%v, want 1", logEntries, err)
+	if err != nil || len(logEntries) != 2 {
+		t.Fatalf("log = %+v err=%v, want 2 (run + completion record, issue #29)", logEntries, err)
 	}
 	le := logEntries[0]
 	if le.Via != "action" || le.Action != "envform" || le.Scope != "pr" || le.ExitCode != 0 {
 		t.Errorf("log entry = %+v", le)
+	}
+	if c := logEntries[1]; c.Source != "completion" || c.Kind != "notify" {
+		t.Errorf("completion entry = %+v", c)
 	}
 	if len(notified) != 1 {
 		t.Errorf("completion notifications = %v, want 1 (command success)", notified)

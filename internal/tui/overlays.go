@@ -27,6 +27,11 @@ func (m Model) renderOverlay(width, height int) string {
 	innerW, innerH := width, height
 	if boxed {
 		innerW, innerH = width-6, height-4
+		if m.overlay == overlayNotifications {
+			// No top padding: the header sits directly under the
+			// top border (one line up), so inner height gains it back.
+			innerH = height - 3
+		}
 		if innerH < 1 || innerW < 1 {
 			boxed = false
 			innerW, innerH = width, height
@@ -60,6 +65,8 @@ func (m Model) renderOverlay(width, height int) string {
 		lines = m.daemonLines(innerW)
 	case overlayLog:
 		lines = m.logLines(innerW, innerH)
+	case overlayNotifications:
+		lines = m.notificationsLines(innerW, innerH)
 	default:
 		lines = []string{""}
 	}
@@ -79,6 +86,9 @@ func (m Model) renderOverlay(width, height int) string {
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(accentColor).
 			Padding(1, 2)
+		if m.overlay == overlayNotifications {
+			box = box.PaddingTop(0)
+		}
 		rendered := box.Render(strings.Join(out, "\n"))
 		return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, rendered)
 	}
@@ -321,6 +331,8 @@ func helpStaticLines() []string {
 		".              queue an immediate daemon poll (SIGUSR1; async) —",
 		"               or press p inside the D menu for the same",
 		"L              action-log pane: tail of actions.log for the selected PR",
+		"N              notification history pane: fired notifications (all PRs),",
+		"               Enter opens the entry's PR; read-only",
 		"u              custom actions menu for the selected row: pick a named",
 		"               action (pr run-action / feature run-action); confirm:true",
 		"               actions show the rendered command first. Daemon runs them.",

@@ -30,6 +30,7 @@ Commands:
   feature     Manage features: create, list, show, archive, unarchive, set-on-merged, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules, add-action, remove-action, list-actions, run-action, apply-defaults
   pr          Track PRs: list, show, add, apply-defaults, untrack, move-feature, stack, mark, snooze, unsnooze, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules, add-action, remove-action, list-actions, run-action, open, diff, re-request, approve, comment, comments, reply, merge
   hooks       Inspect hooks: list, test, log
+  notifications Notification history: list
   daemon      Background poll loop: run, install, uninstall, restart, status, poll
   completion  Print shell completion: bash, zsh, fish
   commands    Print the machine-readable command catalog (see --json)
@@ -85,6 +86,8 @@ func runWithClock(args []string, stdout, stderr io.Writer, nowFn func() time.Tim
 		return c.cmdPR(rest[1:])
 	case "hooks":
 		return c.cmdHooks(rest[1:])
+	case "notifications":
+		return c.cmdNotifications(rest[1:])
 	case "daemon":
 		return c.cmdDaemon(rest[1:])
 	case "completion":

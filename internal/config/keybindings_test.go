@@ -59,7 +59,7 @@ func TestNormalizeKeybindingInvalid(t *testing.T) {
 func TestNormalizedKeybindingsReservedAndCollisions(t *testing.T) {
 	reserved := []string{
 		"j", "k", "h", "l", "q", "?", "o", "v", "d", "r", "a", "c", "m",
-		"S", "T", "z", "n", "p", "f", "x", "A", "[", "]", "D", "L", ".",
+		"S", "T", "z", "n", "p", "f", "x", "A", "[", "]", "D", "L", ".", "N",
 		"up", "down", "left", "right", "enter", "space", "esc",
 		"ctrl+s", "ctrl+c", "CTRL+S", "Ctrl+C", " ",
 	}
