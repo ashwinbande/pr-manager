@@ -84,6 +84,21 @@ type LogEntry struct {
 	// (issue #26, SPEC 8.8): via="action" records only. Empty on
 	// every daemon/test/keybinding record (byte-identical there).
 	Action string `json:"action,omitempty"`
+	// Source marks provenance beyond the run itself (issue #29):
+	// "completion" on the daemon completion-notification record
+	// (SPEC 8.8) so history can tell it from the action's own
+	// notify record. Empty on every pre-existing record kind.
+	Source string `json:"source,omitempty"`
+}
+
+// IsFiredNotification reports whether e is a successfully fired
+// notification for history (issue #29): a notify-kind executed record
+// whose notifier exited 0. Excludes command-kind records, failed or
+// timed-out notifier attempts, every non-executed outcome, and
+// hooks-test fires (owner saw those in the foreground).
+func IsFiredNotification(e LogEntry) bool {
+	return normalizeKind(e) == "notify" && e.Outcome == "" &&
+		e.ExitCode == 0 && !e.TimedOut && e.Via != ViaHooksTest
 }
 
 // LogWriter appends LogEntries to one actions.log file under its
@@ -248,6 +263,8 @@ type LogFilter struct {
 	PRURL   string
 	Scope   string // normalized scope: global|feature|pr|keybinding|none
 	Feature string
+	Kind    string    // normalized kind: command|notify (empty = any)
+	Since   time.Time // entries with Ts before Since are excluded (zero = any)
 }
 
 // ReadTail returns the last n log entries matching prURL (all entries
@@ -268,8 +285,9 @@ func ReadTail(path, prURL string, n int) ([]LogEntry, error) {
 // so a legacy line with no scope field reads back as its effective
 // scope. The scan still stops after n matching entries, newest
 // first internally, chronological on return.
+// n < 0 means all matching entries; n == 0 is an error.
 func ReadTailFiltered(path string, filter LogFilter, n int) ([]LogEntry, error) {
-	if n <= 0 {
+	if n == 0 {
 		return nil, fmt.Errorf("hooks log: tail count must be positive, got %d", n)
 	}
 	f, err := os.Open(path)
@@ -301,7 +319,7 @@ func ReadTailFiltered(path string, filter LogFilter, n int) ([]LogEntry, error) 
 	var pending []byte    // head fragment of the read suffix, completed by earlier chunks
 	pos := size
 	first := true
-	for pos > 0 && len(found) < n {
+	for pos > 0 && (n < 0 || len(found) < n) {
 		readSize := int64(readChunkSize)
 		if readSize > pos {
 			readSize = pos
@@ -332,7 +350,7 @@ func ReadTailFiltered(path string, filter LogFilter, n int) ([]LogEntry, error) 
 				complete = complete[:len(complete)-1]
 			}
 		}
-		for i := len(complete) - 1; i >= 0 && len(found) < n; i-- {
+		for i := len(complete) - 1; i >= 0 && (n < 0 || len(found) < n); i-- {
 			line := bytes.TrimSpace(complete[i])
 			if len(line) == 0 {
 				continue
@@ -350,6 +368,12 @@ func ReadTailFiltered(path string, filter LogFilter, n int) ([]LogEntry, error) 
 				continue
 			}
 			if filter.Feature != "" && entry.Feature != filter.Feature {
+				continue
+			}
+			if filter.Kind != "" && entry.Kind != filter.Kind {
+				continue
+			}
+			if !filter.Since.IsZero() && entry.Ts.Before(filter.Since) {
 				continue
 			}
 			found = append(found, entry)

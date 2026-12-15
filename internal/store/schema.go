@@ -222,8 +222,9 @@ var reminderSchema = schemaForTrackingFields(TrackingReminderFields)
 
 // ConfigSchema is the known-key schema for config.yaml (SPEC section 4.1).
 var ConfigSchema = fieldsSchema(map[string]*Schema{
-	"config_version":        leafSchema(),
-	"poll_interval_seconds": leafSchema(),
+	"config_version":             leafSchema(),
+	"poll_interval_seconds":      leafSchema(),
+	"notifications_history_days": leafSchema(),
 	"repos": {
 		Elem: fieldsSchema(map[string]*Schema{
 			"name":       leafSchema(),

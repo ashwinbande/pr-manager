@@ -54,6 +54,8 @@ type Reader interface {
 	PrepareActionRunForPR(core.PRRef, string) (core.PreparedActionRun, error)
 	PrepareActionRunForFeature(string, string) (core.PreparedActionRun, error)
 	RunPreparedAction(core.PreparedActionRun, bool) (core.ActionRunReceipt, error)
+	NotificationHistory() (core.NotificationHistoryView, error)
+	OpenPRByURL(context.Context, string) (core.OpenResult, error)
 }
 
 // Options carries model construction knobs (tests override the
@@ -261,6 +263,11 @@ type Model struct {
 	logURL     string
 	logErr     string
 	logOffset  int
+
+	notifEntries []core.Notification
+	notifDays    int
+	notifErr     string
+	notifCursor  int
 
 	helpOffset int
 

@@ -437,6 +437,10 @@ func TestValidateConfigMissingAndInvalid(t *testing.T) {
 	if err := ValidateConfig(st); !errors.Is(err, ErrInvalidConfig) {
 		t.Errorf("quoted-placeholder config err=%v, want ErrInvalidConfig", err)
 	}
+	writeTestFile(t, st.ConfigPath(), "config_version: 1\nnotifications_history_days: 0\n")
+	if err := ValidateConfig(st); !errors.Is(err, ErrInvalidConfig) {
+		t.Errorf("notifications_history_days=0 err=%v, want ErrInvalidConfig (daemon startup refusal, issue #29)", err)
+	}
 	writeTestFile(t, st.ConfigPath(), "config_version: 1\npoll_interval_seconds: 90\n")
 	if err := ValidateConfig(st); err != nil {
 		t.Errorf("valid config err=%v, want nil", err)

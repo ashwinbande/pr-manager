@@ -39,7 +39,7 @@ func withGlobals(extra ...string) []string {
 }
 
 var completionSpec = []completionNode{
-	{path: "", words: []string{"feature", "pr", "daemon", "config", "hooks", "doctor", "completion", "commands", "skills", "agent", "version", "help"},
+	{path: "", words: []string{"feature", "pr", "daemon", "config", "hooks", "notifications", "doctor", "completion", "commands", "skills", "agent", "version", "help"},
 		flags: []string{"--help", "--version", "--config-dir", "--json", "--yes"},
 		desc:  "No subcommand launches the TUI; with a subcommand, dispatch it", args: "", effect: "local-action"},
 	{path: "feature", words: []string{"create", "list", "show", "archive", "unarchive", "set-on-merged", "set-var", "unset-var", "list-vars", "add-hook", "remove-hook", "list-hooks", "add-schedule", "add-schedule-action", "remove-schedule-action", "remove-schedule", "list-schedules", "add-action", "remove-action", "list-actions", "run-action", "apply-defaults"}, flags: withGlobals(),
@@ -232,6 +232,10 @@ var completionSpec = []completionNode{
 		desc: "Render an event's hook commands, or one schedule's command via 'schedule <name>' (--pr PR event/schedule or --feature pure feature context; --scope filters event form, rejected for schedule form; --execute runs them, requires owner ask)", args: "<event>|schedule <name>", effect: "local-action"},
 	{path: "hooks log", flags: withGlobals("--pr", "--repo", "--scope", "--feature", "--tail"),
 		desc: "Print the last N actions.log entries (live file only, default tail 20; --scope/--feature filter)", effect: "read"},
+	{path: "notifications", words: []string{"list"}, flags: withGlobals(),
+		desc: "Notification history", effect: "group"},
+	{path: "notifications list", flags: withGlobals(),
+		desc: "List successfully fired notifications in the retention window (newest first, live actions.log only)", effect: "read"},
 	{path: "doctor", flags: withGlobals(),
 		desc: "Check gh presence/auth, config validity, and the launchd plist PATH", effect: "read"},
 	{path: "completion", words: []string{"bash", "zsh", "fish"}, flags: []string{"--help"},

@@ -59,6 +59,7 @@ const (
 	overlayHelp                      // ? help overlay
 	overlayDaemon                    // D daemon menu (display + hints only)
 	overlayLog                       // L action-log pane
+	overlayNotifications             // N notification-history pane (issue #29)
 	overlayCustomActions             // u custom-actions menu (issue #26)
 )
 
@@ -454,6 +455,10 @@ func (m *Model) closeOverlay() {
 	m.mergeErr = ""
 	m.mergeLoading = false
 	m.mergeStage = 0
+	m.notifEntries = nil
+	m.notifDays = 0
+	m.notifErr = ""
+	m.notifCursor = 0
 }
 
 // --- Overlay key dispatch -------------------------------------------------
@@ -511,6 +516,8 @@ func (m Model) updateOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case overlayLog:
 		return m.logKey(msg)
+	case overlayNotifications:
+		return m.notificationsKey(msg)
 	}
 	m.closeOverlay()
 	return m, nil

@@ -60,6 +60,8 @@ func (m Model) renderOverlay(width, height int) string {
 		lines = m.daemonLines(innerW)
 	case overlayLog:
 		lines = m.logLines(innerW, innerH)
+	case overlayNotifications:
+		lines = m.notificationsLines(innerW, innerH)
 	default:
 		lines = []string{""}
 	}
@@ -321,6 +323,8 @@ func helpStaticLines() []string {
 		".              queue an immediate daemon poll (SIGUSR1; async) —",
 		"               or press p inside the D menu for the same",
 		"L              action-log pane: tail of actions.log for the selected PR",
+		"N              notification history pane: fired notifications (all PRs),",
+		"               Enter opens the entry's PR; read-only",
 		"u              custom actions menu for the selected row: pick a named",
 		"               action (pr run-action / feature run-action); confirm:true",
 		"               actions show the rendered command first. Daemon runs them.",

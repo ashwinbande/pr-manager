@@ -256,7 +256,7 @@ func DrainActionQueue(ctx context.Context, st *store.Store, runner *hooks.Runner
 				// when logged loudly — daemon.log carries the gap.
 				logf(fmt.Sprintf("action queue: WARNING %q executed but its actions.log append failed (%s); entry consumed, not re-run", q.Action, result.Error))
 			}
-			notifyActionCompletion(ctx, runner, q, result, logf)
+			notifyActionCompletion(ctx, runner, writer, q, result, logf)
 			remove()
 		}
 	}
@@ -279,9 +279,12 @@ func executeQueued(ctx context.Context, runner *hooks.Runner, q QueuedAction) ho
 }
 
 // notifyActionCompletion sends the daemon completion notification
-// (SPEC 8.8): command-kind always (completion and failure);
-// notify-kind only on failure. No actions.log record of its own.
-func notifyActionCompletion(ctx context.Context, runner *hooks.Runner, q QueuedAction, result hooks.CommandResult, logf func(string)) {
+// (SPEC 8.8, issue #29): command-kind always (completion and
+// failure); notify-kind only on failure. A successfully fired
+// completion notification appends one actions.log record
+// (source=completion) before the queue entry is removed; a failed
+// fire gets only a daemon-log line.
+func notifyActionCompletion(ctx context.Context, runner *hooks.Runner, writer *hooks.LogWriter, q QueuedAction, result hooks.CommandResult, logf func(string)) {
 	// A log-append-only error after a successful run is not a
 	// run failure (no spurious failure notification).
 	failed := result.TimedOut || result.ExitCode != 0 ||
@@ -296,9 +299,31 @@ func notifyActionCompletion(ctx context.Context, runner *hooks.Runner, q QueuedA
 		detail = "failed: " + result.Error
 	}
 	body := fmt.Sprintf("action %q finished (%s)", q.Action, detail)
-	if _, errText := runner.Notify(ctx, q.Context, q.VarMap(), q.Level,
-		"pr-manager action "+q.Action, body); errText != "" {
+	title := "pr-manager action " + q.Action
+	start := time.Now()
+	code, errText := runner.Notify(ctx, q.Context, q.VarMap(), q.Level, title, body)
+	if errText != "" {
 		logf(fmt.Sprintf("action queue: completion notification for %q failed: %s", q.Action, errText))
+		return
+	}
+	if code != 0 {
+		logf(fmt.Sprintf("action queue: completion notification for %q failed: exit %d", q.Action, code))
+		return
+	}
+	if writer == nil {
+		return
+	}
+	entry := hooks.LogEntry{
+		Ts:    time.Now().UTC(), // real fire time, not the fixed drain now
+		Event: string(engine.EventAction), PRURL: q.PRURL,
+		Kind: "notify", Source: "completion",
+		NotifyTitle: title, NotifyBody: body,
+		RenderedNotifyTitle: title, RenderedCommand: body,
+		ExitCode: 0, DurationMs: time.Since(start).Milliseconds(),
+		Via: hooks.ViaAction, Scope: q.Level, Feature: q.Feature, Action: q.Action,
+	}
+	if err := writer.Append(entry); err != nil {
+		logf(fmt.Sprintf("action queue: WARNING completion notification for %q fired but its actions.log append failed (%v); entry consumed, not re-run", q.Action, err))
 	}
 }
 

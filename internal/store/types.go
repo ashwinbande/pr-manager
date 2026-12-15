@@ -15,14 +15,18 @@ import (
 
 // Config is the read view of config.yaml (SPEC section 4.1).
 type Config struct {
-	ConfigVersion       int                     `yaml:"config_version,omitempty"`
-	PollIntervalSeconds int                     `yaml:"poll_interval_seconds,omitempty"`
-	Repos               []RepoConfig            `yaml:"repos,omitempty"`
-	Reminder            ReminderConfig          `yaml:"reminder,omitempty"`
-	Merge               MergeConfig             `yaml:"merge,omitempty"`
-	HookDefaults        HookDefaultsConfig      `yaml:"hook_defaults,omitempty"`
-	Vars                VarMap                  `yaml:"vars,omitempty"`
-	Hooks               map[string][]HookConfig `yaml:"hooks,omitempty"`
+	ConfigVersion       int `yaml:"config_version,omitempty"`
+	PollIntervalSeconds int `yaml:"poll_interval_seconds,omitempty"`
+	// NotificationsHistoryDays is the retention window (days) for the
+	// notification history reader (issue #29). Pointer so explicit 0 is
+	// distinguishable from absent; nil means the default (3).
+	NotificationsHistoryDays *int                    `yaml:"notifications_history_days,omitempty"`
+	Repos                    []RepoConfig            `yaml:"repos,omitempty"`
+	Reminder                 ReminderConfig          `yaml:"reminder,omitempty"`
+	Merge                    MergeConfig             `yaml:"merge,omitempty"`
+	HookDefaults             HookDefaultsConfig      `yaml:"hook_defaults,omitempty"`
+	Vars                     VarMap                  `yaml:"vars,omitempty"`
+	Hooks                    map[string][]HookConfig `yaml:"hooks,omitempty"`
 	// Actions is the global named custom-actions list (issue #26):
 	// owner-defined commands fired by hand from the TUI/CLI and
 	// executed by the daemon from an enqueue-time snapshot.

@@ -264,6 +264,25 @@ func (s *Service) liveFetchOne(ctx context.Context, repo string, number int) (gi
 // OpenPR opens the PR in the browser: `gh pr view <n> --repo <r>
 // --web` (SPEC section 11). Read-only from GitHub's perspective: no
 // daemon signal is sent (SPEC section 3 signals writes only).
+// OpenPRByURL opens a PR by raw URL without tracking resolution
+// (issue #29): history entries may name PRs since untracked.
+func (s *Service) OpenPRByURL(ctx context.Context, raw string) (OpenResult, error) {
+	if err := s.requireStore(); err != nil {
+		return OpenResult{}, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	repo, number, canonical, err := ParsePRURL(raw)
+	if err != nil {
+		return OpenResult{}, usageError("invalid_pr_url", err.Error(), "want https://github.com/<owner>/<repo>/pull/<number>")
+	}
+	if err := s.githubOps().OpenPR(ctx, repo, number); err != nil {
+		return OpenResult{}, ghFailure(err)
+	}
+	return OpenResult{PR: PR{URL: canonical, Repo: repo, Number: number}, URL: canonical}, nil
+}
+
 func (s *Service) OpenPR(ctx context.Context, ref PRRef) (OpenResult, error) {
 	if err := s.requireStore(); err != nil {
 		return OpenResult{}, err
