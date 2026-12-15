@@ -27,6 +27,11 @@ func (m Model) renderOverlay(width, height int) string {
 	innerW, innerH := width, height
 	if boxed {
 		innerW, innerH = width-6, height-4
+		if m.overlay == overlayNotifications {
+			// No top padding: the header sits directly under the
+			// top border (one line up), so inner height gains it back.
+			innerH = height - 3
+		}
 		if innerH < 1 || innerW < 1 {
 			boxed = false
 			innerW, innerH = width, height
@@ -81,6 +86,9 @@ func (m Model) renderOverlay(width, height int) string {
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(accentColor).
 			Padding(1, 2)
+		if m.overlay == overlayNotifications {
+			box = box.PaddingTop(0)
+		}
 		rendered := box.Render(strings.Join(out, "\n"))
 		return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, rendered)
 	}

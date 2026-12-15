@@ -177,6 +177,23 @@ func TestNotificationsMarqueeAdvancesAndWindowShifts(t *testing.T) {
 	}
 }
 
+func TestNotificationsHeaderDirectlyUnderTopBorder(t *testing.T) {
+	m := Model{
+		overlay: overlayNotifications, width: 80, height: 24, notifDays: 3,
+		notifEntries: []core.Notification{{Title: "T", Body: "B", Timestamp: time.Date(2026, 12, 15, 12, 0, 0, 0, time.Local)}},
+	}
+	lines := strings.Split(stripANSI([]byte(m.View())), "\n")
+	for i, l := range lines {
+		if strings.Contains(l, "╭") {
+			if i+1 >= len(lines) || !strings.Contains(lines[i+1], "notifications — last 3 days") {
+				t.Fatalf("line after top border = %q, want header (no blank padding line)", lines[i+1])
+			}
+			return
+		}
+	}
+	t.Fatalf("no top border line in view:\n%s", strings.Join(lines, "\n"))
+}
+
 func TestNotificationsPaneEmptyNamesWindow(t *testing.T) {
 	fake := &fakeGitHub{}
 	svc, st := newActionFixture(t, fake, "config_version: 1\n")
