@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"pr-manager/internal/core"
 	"pr-manager/internal/hooks"
 )
@@ -13,23 +15,51 @@ func TestNotificationsLinesTableShape(t *testing.T) {
 	m := Model{
 		notifDays: 3,
 		notifEntries: []core.Notification{
-			{Timestamp: time.Date(2026, 12, 12, 12, 44, 0, 0, time.Local), Title: "T1", Body: "B1", PRURL: "https://github.com/o/r/pull/1"},
-			{Timestamp: time.Date(2026, 12, 5, 9, 5, 0, 0, time.Local), Title: "T2", Body: "B2", Feature: "F"},
+			{Timestamp: time.Date(2026, 12, 12, 12, 44, 0, 0, time.Local), Title: "TitleOne", Body: "BodyOne", PRURL: "https://github.com/o/r/pull/1"},
+			{Timestamp: time.Date(2026, 12, 5, 9, 5, 0, 0, time.Local), Title: "TitleTwo", Body: "BodyTwo", Feature: "F"},
 		},
 	}
 	lines := m.notificationsLines(40, 24)
 	joined := strings.Join(lines, "\n")
-	if !strings.Contains(joined, "TIME") || !strings.Contains(joined, "TEXT") {
-		t.Fatalf("no column header: %q", joined)
+	if !strings.Contains(joined, "DATE") || !strings.Contains(joined, "TITLE") || strings.Contains(joined, "TEXT") {
+		t.Fatalf("column header = %q, want DATE/TITLE only", joined)
 	}
 	if !strings.Contains(joined, "12 Dec 12:44") || !strings.Contains(joined, "05 Dec 09:05") {
 		t.Fatalf("no human times: %q", joined)
+	}
+	if !strings.Contains(joined, "TitleOne") || strings.Contains(joined, "BodyOne") || strings.Contains(joined, "pull/1") {
+		t.Fatalf("row must be date+title only: %q", joined)
 	}
 	if !strings.Contains(joined, strings.Repeat("─", 40)) {
 		t.Fatalf("no separator row: %q", joined)
 	}
 	if strings.Contains(joined, "2026-12") {
 		t.Fatalf("RFC3339 leaked: %q", joined)
+	}
+	// two header lines + row + separator + row = 5 lines, no wrapping
+	if len(lines) != 5 {
+		t.Fatalf("lines = %d (%q), want 5", len(lines), joined)
+	}
+}
+
+func TestNotificationsPaneKeyboardAndWheelScroll(t *testing.T) {
+	entries := make([]core.Notification, 30)
+	for i := range entries {
+		entries[i] = core.Notification{Title: "T", Timestamp: time.Unix(int64(i), 0)}
+	}
+	m := Model{overlay: overlayNotifications, notifEntries: entries, notifDays: 3}
+	out, _ := m.updateMouse(tea.MouseMsg{Button: tea.MouseButtonWheelDown})
+	mm := out.(Model)
+	if mm.notifCursor != 1 {
+		t.Fatalf("wheel down cursor = %d, want 1", mm.notifCursor)
+	}
+	// Window follows the cursor: with height for ~3 entries, the
+	// last entry is rendered when the cursor is on it.
+	mm.notifCursor = 29
+	lines := mm.notificationsLines(40, 8)
+	joined := strings.Join(lines, "\n")
+	if !strings.Contains(joined, "›") {
+		t.Fatalf("cursor row not visible at end: %q", joined)
 	}
 }
 

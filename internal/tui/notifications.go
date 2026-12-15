@@ -37,20 +37,30 @@ func (m Model) openNotifications() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// moveNotifCursor moves the pane cursor by delta, clamped.
+func (m *Model) moveNotifCursor(delta int) {
+	m.notifCursor += delta
+	if m.notifCursor < 0 {
+		m.notifCursor = 0
+	}
+	if max := len(m.notifEntries) - 1; m.notifCursor > max {
+		m.notifCursor = max
+	}
+	if m.notifCursor < 0 {
+		m.notifCursor = 0
+	}
+}
+
 func (m Model) notificationsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "q":
 		m.closeOverlay()
 		return m, nil
 	case "j", "down":
-		if m.notifCursor < len(m.notifEntries)-1 {
-			m.notifCursor++
-		}
+		m.moveNotifCursor(1)
 		return m, nil
 	case "k", "up":
-		if m.notifCursor > 0 {
-			m.notifCursor--
-		}
+		m.moveNotifCursor(-1)
 		return m, nil
 	case "enter":
 		if len(m.notifEntries) == 0 {
@@ -86,7 +96,7 @@ func (m Model) notificationsLines(width, height int) []string {
 	}
 	lines := []string{
 		fmt.Sprintf("notifications — last %d days (read-only) · j/k choose · enter open PR · esc close", days),
-		"  " + fmt.Sprintf("%-12s  %s", "TIME", "TEXT"),
+		"  " + fmt.Sprintf("%-12s  %s", "DATE", "TITLE"),
 	}
 	if m.notifErr != "" {
 		lines = append(lines, warnStyle.Render("error: "+m.notifErr))
@@ -96,22 +106,22 @@ func (m Model) notificationsLines(width, height int) []string {
 		lines = append(lines, fmt.Sprintf("(no notifications in the last %d days)", days))
 		return lines
 	}
+	// One physical line per entry (date + title columns only):
+	// body/URL stay in the CLI/JSON (issue #29 follow-up). Truncation
+	// keeps logical lines == screen lines, so the scroll window and
+	// the renderOverlay height cap agree.
 	rows := make([]string, len(m.notifEntries))
 	for i, n := range m.notifEntries {
 		cursor := "  "
 		if i == m.notifCursor {
 			cursor = "› "
 		}
-		loc := n.PRURL
-		if loc == "" {
-			loc = n.Feature
+		row := fmt.Sprintf("%s%-12s  %s", cursor,
+			n.Timestamp.Local().Format(notificationTimeLayout), n.Title)
+		if width > 0 {
+			row = truncateLine(row, width)
 		}
-		suffix := ""
-		if loc != "" {
-			suffix = " " + loc
-		}
-		rows[i] = fmt.Sprintf("%s%-12s  %s — %s%s", cursor,
-			n.Timestamp.Local().Format(notificationTimeLayout), n.Title, n.Body, suffix)
+		rows[i] = row
 	}
 	// Each entry takes a row plus a separator row (except the last
 	// visible one): size the window in entries, not lines.

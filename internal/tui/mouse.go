@@ -46,6 +46,17 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	// Wheel scrolls the notification-history pane (issue #29
+	// follow-up): other overlays stay keyboard-only.
+	if m.overlay == overlayNotifications {
+		switch msg.Button {
+		case tea.MouseButtonWheelDown:
+			m.moveNotifCursor(1)
+		case tea.MouseButtonWheelUp:
+			m.moveNotifCursor(-1)
+		}
+		return m, nil
+	}
 	zone := m.mouseZoneAt(msg.X, msg.Y)
 	if zone == zoneNone {
 		return m, nil
