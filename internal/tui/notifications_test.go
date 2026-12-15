@@ -23,8 +23,11 @@ func TestNotificationsLinesTableShape(t *testing.T) {
 	}
 	lines := m.notificationsLines(40, 24)
 	joined := strings.Join(lines, "\n")
-	if !strings.Contains(joined, "DATE") || !strings.Contains(joined, "TITLE") || strings.Contains(joined, "TEXT") {
-		t.Fatalf("column header = %q, want DATE/TITLE only", joined)
+	if !strings.Contains(joined, "notifications — last 3 days (read-only)") {
+		t.Fatalf("bold header missing: %q", joined)
+	}
+	if strings.Contains(joined, "DATE") || strings.Contains(joined, "TITLE") || strings.Contains(joined, "j/k choose") {
+		t.Fatalf("column header/hints still present: %q", joined)
 	}
 	if !strings.Contains(joined, "12 Dec 12:44") || !strings.Contains(joined, "05 Dec 09:05") {
 		t.Fatalf("no human times: %q", joined)
@@ -48,10 +51,10 @@ func TestNotificationsLinesTableShape(t *testing.T) {
 	if strings.Contains(joined, "2026-12") {
 		t.Fatalf("RFC3339 leaked: %q", joined)
 	}
-	// two header lines + 3 rows + 2 separators = 7 lines, no wrapping
+	// one header line + 3 rows + 2 separators = 6 lines, no wrapping
 	// (the long-body row truncates to the pane width, one line).
-	if len(lines) != 7 {
-		t.Fatalf("lines = %d (%q), want 7", len(lines), joined)
+	if len(lines) != 6 {
+		t.Fatalf("lines = %d (%q), want 6", len(lines), joined)
 	}
 	for _, l := range lines {
 		if textWidth(l) > 40 {

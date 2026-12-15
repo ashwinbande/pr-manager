@@ -192,18 +192,15 @@ func (m Model) notificationsLines(width, height int) []string {
 	if days <= 0 {
 		days = 3
 	}
-	lines := []string{
-		fmt.Sprintf("notifications — last %d days (read-only) · j/k choose · enter open PR · esc close", days),
-		"  " + fmt.Sprintf("%-12s  %s", "DATE", "TITLE"),
-	}
-	// Header lines must not wrap: a wrapped header line shifts every
-	// row down one line and the cursor row falls off the render cap
-	// (cursor invisible past the fold). Truncate to the pane width.
+	// Single bold header line (hints live in the footer only).
+	// It must not wrap: a wrapped header line shifts every row down
+	// one line and the cursor row falls off the render cap (cursor
+	// invisible past the fold). Truncate to the pane width.
+	header := fmt.Sprintf("notifications — last %d days (read-only)", days)
 	if width > 0 {
-		for i := range lines {
-			lines[i] = truncateLine(lines[i], width)
-		}
+		header = truncateLine(header, width)
 	}
+	lines := []string{titleStyle.Render(header)}
 	if m.notifErr != "" {
 		lines = append(lines, warnStyle.Render("error: "+m.notifErr))
 		return lines
