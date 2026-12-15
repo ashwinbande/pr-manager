@@ -14,7 +14,7 @@ import (
 // "s" is not.
 var ReservedKeybindings = map[string]bool{
 	// Built-ins from section 9.2.
-	"j": true, "k": true, "h": true, "l": true, "q": true, "?": true,
+	"j": true, "k": true, "h": true, "l": true, "q": true, "?": true, "/": true,
 	"o": true, "v": true, "d": true, "r": true, "a": true, "c": true,
 	"m": true, "S": true, "T": true, "z": true, "n": true, "p": true,
 	"f": true, "x": true, "A": true, "[": true, "]": true, "D": true,

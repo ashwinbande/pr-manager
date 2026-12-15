@@ -33,6 +33,15 @@ import (
 // --- Update --------------------------------------------------------------
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.update(msg)
+	if mm, ok := next.(Model); ok {
+		mm.sanitizeSearchFocus()
+		return mm, cmd
+	}
+	return next, cmd
+}
+
+func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		if msg.Width > 0 {
@@ -127,7 +136,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.view = msg.view
 		m.loaded = true
 		m.loadErr = ""
-		m.applyDoneAutoCollapse()
+		// Under an active filter, poll reloads must not mutate
+		// the collapse map or write ui.yaml (issue #32): clearing
+		// the filter restores the pre-filter collapse state
+		// exactly. Auto-collapse re-runs on the next unfiltered load.
+		if !m.mainFilterActive() {
+			m.applyDoneAutoCollapse()
+		}
 		m.rebuildRows()
 		m.restoreSelection(identity, index)
 		m.ensureVisible()
@@ -295,7 +310,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// exactly like separate keypresses. Text overlays are the
 		// exception: there a multi-rune message is typed/pasted
 		// text and must be inserted verbatim, not folded.
-		if msg.Type == tea.KeyRunes && len(msg.Runes) > 1 && !msg.Paste && !m.overlayIsText() && !m.commentsIsTyping() {
+		if msg.Type == tea.KeyRunes && len(msg.Runes) > 1 && !msg.Paste && !m.overlayIsText() && !m.commentsIsTyping() && !m.searchFocusedAny() {
 			var cmds []tea.Cmd
 			cur := m
 			for _, r := range msg.Runes {
@@ -319,6 +334,14 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	// Any keypress dismisses the transient reload notice.
 	m.clearNotice()
+
+	// Focused search is a text-entry state: every key goes to the
+	// search box (printable/backspace/enter/esc act; ctrl+c above
+	// still quits). This precedes overlay dispatch so a focused
+	// notifications search does not open/close the pane.
+	if m.searchFocusedAny() {
+		return m.handleSearchKey(msg)
+	}
 
 	// Overlays capture every key next (SPEC 9.5): while one is open,
 	// tree/diff keys (including the global r) do not fire underneath it.
@@ -348,6 +371,11 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	switch key {
+	case "/":
+		if m.searchKind() == searchMainKind {
+			m.searchMainFocus = true
+		}
+		return m, nil
 	case "q":
 		return m.openQuitConfirm()
 	case "j", "down":
@@ -371,6 +399,7 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.detailOpen = !m.detailOpen
+		m.searchMainFocus = false
 		if m.detailOpen {
 			m.detailYOffset = 0
 			m.detailSeq++
@@ -387,6 +416,7 @@ func (m Model) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.diffOpen = true
+		m.searchMainFocus = false
 		m.diffURL = pr.URL
 		m.diffLoading = true
 		m.diffErr = ""

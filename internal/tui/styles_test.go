@@ -484,10 +484,10 @@ func TestTableEnsureVisibleUsesHalfRows(t *testing.T) {
 		pr := &core.PRListEntry{Number: 7000 + i, Title: "t", Status: "draft", CICategory: "none", SnapshotPresent: true}
 		m.rows = append(m.rows, row{kind: rowPR, pr: pr})
 	}
-	m.height = 22 // body 21 -> table rows (21-3)/2 = 9
+	m.height = 22 // body 20 (footer+search reserved) -> table rows (20-3)/2 = 8
 	m.ensureVisible()
-	if m.offset != 17 {
-		t.Fatalf("offset = %d, want 17 (cursor 25 in 9 visible rows)", m.offset)
+	if m.offset != 18 {
+		t.Fatalf("offset = %d, want 18 (cursor 25 in 8 visible rows)", m.offset)
 	}
 }
 
