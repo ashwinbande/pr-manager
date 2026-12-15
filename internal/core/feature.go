@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 	"time"
 
@@ -128,8 +129,12 @@ type CreateFeatureOptions struct {
 	// unchanged (new feature: keep default), else keep|remove.
 	// On an existing feature it sets/changes the value.
 	OnMerged string
-	// Icon/Color are the issue #17 decorations: "" = leave
-	// unchanged (new feature: unset). Icon must be one emoji
+	// Icon/Color are the issue #17 decorations; issue #28 adds
+	// random assignment on NEW-feature create only: "" on a new
+	// feature picks a random pool icon / preset color (color
+	// excluding the top two features' colors), while "" on an
+	// upsert leaves the stored values unchanged. Explicit values
+	// always win and are never randomized. Icon must be one emoji
 	// grapheme; Color a preset name from store.FeatureColorNames.
 	// Creation-time only: a value that differs from an existing
 	// feature's stored value is rejected (change by hand edit).
@@ -391,11 +396,24 @@ func (s *Service) createFeature(name string, addURLs []string, opts CreateFeatur
 		if opts.OnMerged != "" {
 			store.MappingSet(node, "on_merged", store.StringNode(opts.OnMerged))
 		}
-		if opts.Icon != "" {
-			store.MappingSet(node, "icon", store.StringNode(strings.TrimSpace(opts.Icon)))
+		// Issue #28: a NEW feature (fresh decode, inside the lock)
+		// with an omitted flag gets a random icon/color in this
+		// same transaction; an upsert never randomizes ("" = keep
+		// stored). The color pick sees the fresh feature order.
+		effectiveIcon, effectiveColor := opts.Icon, opts.Color
+		if !freshFound {
+			if effectiveIcon == "" {
+				effectiveIcon = store.RandomFeatureIcon(rand.IntN)
+			}
+			if effectiveColor == "" {
+				effectiveColor = store.RandomFeatureColor(store.TopTwoFeatureColors(fresh.Features), rand.IntN)
+			}
 		}
-		if opts.Color != "" {
-			store.MappingSet(node, "color", store.StringNode(opts.Color))
+		if effectiveIcon != "" {
+			store.MappingSet(node, "icon", store.StringNode(strings.TrimSpace(effectiveIcon)))
+		}
+		if effectiveColor != "" {
+			store.MappingSet(node, "color", store.StringNode(effectiveColor))
 		}
 		for _, a := range vars {
 			if err := setVarOnEntry(node, a, "tracking"); err != nil {

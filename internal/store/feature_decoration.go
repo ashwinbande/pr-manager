@@ -20,6 +20,57 @@ var FeatureColorNames = []string{
 	"red", "orange", "yellow", "green", "cyan", "blue", "magenta", "gray",
 }
 
+// FeatureIconPool is the curated single-grapheme emoji pool for
+// random icon assignment on new-feature create (issue #28). Every
+// entry must pass ValidIcon.
+var FeatureIconPool = []string{
+	"🚀", "🐢", "🦊", "🐙", "🦄", "🔥", "⭐", "🌈",
+	"🍀", "🎯", "💡", "🔑", "📦", "🧪", "🎈", "🏔️",
+}
+
+// RandomFeatureIcon picks one pool icon via pick(n) -> [0,n), the
+// seam that keeps the pick deterministic in tests.
+func RandomFeatureIcon(pick func(int) int) string {
+	return FeatureIconPool[pick(len(FeatureIconPool))]
+}
+
+// RandomFeatureColor picks one preset color not in excluded via
+// pick(n) -> [0,n) over the filtered pool. The filtered pool is
+// never empty for issue #28's use (8 presets, at most 2 excluded);
+// an empty pool (all excluded) returns "" so the caller can leave
+// the color unset instead of indexing an empty slice.
+func RandomFeatureColor(excluded map[string]bool, pick func(int) int) string {
+	pool := make([]string, 0, len(FeatureColorNames))
+	for _, name := range FeatureColorNames {
+		if !excluded[name] {
+			pool = append(pool, name)
+		}
+	}
+	if len(pool) == 0 {
+		return ""
+	}
+	return pool[pick(len(pool))]
+}
+
+// TopTwoFeatureColors returns the distinct colors set on the first
+// two non-archived features in tracking order (issue #28): a
+// feature with no color excludes nothing; two features sharing a
+// color exclude only that color. Archived features never count.
+func TopTwoFeatureColors(features []TrackingFeature) map[string]bool {
+	excluded := map[string]bool{}
+	seen := 0
+	for _, f := range features {
+		if f.Archived || seen >= 2 {
+			continue
+		}
+		seen++
+		if f.Color != "" {
+			excluded[f.Color] = true
+		}
+	}
+	return excluded
+}
+
 // ValidColor reports whether name is a legal feature color value
 // ("" is legal and means the default row background).
 func ValidColor(name string) bool {

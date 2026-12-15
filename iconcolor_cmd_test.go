@@ -27,6 +27,15 @@ func TestFeatureCreateIconColorCLI(t *testing.T) {
 		t.Fatalf("feature show JSON missing icon/color: %q", stdout)
 	}
 
+	// Issue #28: no flags on a new feature assigns a random icon
+	// and a preset color (Rocket/blue is the top feature, so the
+	// picked color must not be blue). JSON carries both.
+	mustRun(t, dir, "feature", "create", "Randomized")
+	stdout, _ = mustRun(t, dir, "--json", "feature", "show", "Randomized")
+	if strings.Contains(stdout, `"icon":""`) || strings.Contains(stdout, `"color":""`) || strings.Contains(stdout, `"color":"blue"`) {
+		t.Fatalf("randomized feature JSON icon/color wrong: %q", stdout)
+	}
+
 	// Bad color: exit 2, error lists presets, nothing created.
 	code, _, stderr := runCapture(argsFor(dir, "feature", "create", "Bad", "--color", "pink")...)
 	if code != 2 || !strings.Contains(stderr, "red") {

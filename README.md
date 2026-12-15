@@ -296,7 +296,11 @@ block: header, repo rows, PR rows, separator/rule lines (`▁`
 hairline at feature boundaries); `red`, `orange`,
 `yellow`, `green`, `cyan`, `blue`, `magenta`, `gray`; no hex), set at
 creation with `feature create --icon "🚀" --color red` and changed by
-hand-editing `tracking.yaml`. Feature order is the `features:` list
+hand-editing `tracking.yaml`. Omit a flag on a new feature and you
+get a random one instead: a random pool emoji for `icon:`, and a
+random preset for `color:` that never matches the first two
+(non-archived) features' colors. Explicit flags win; upserts of an
+existing feature never re-randomize. Feature order is the `features:` list
 order in `tracking.yaml`; in the TUI, `J`/`K` move the selected
 feature one row down/up and save immediately.
 

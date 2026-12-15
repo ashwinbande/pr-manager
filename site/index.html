@@ -470,7 +470,7 @@ pr-manager pr list --require-fresh --json   # exit 5 = stale; check daemon, don'
       <tr data-search="skills list search read add agent guides"><td><code>skills list|search|read|add</code></td><td>Two embedded guides: <code>pr-manager</code>, <code>stacked-pr-review</code>.</td></tr>
       <tr data-search="agent setup snippet agents.md claude"><td><code>agent setup [--file] [--dry-run]</code></td><td>Install/maintain the marked agent snippet block idempotently.</td></tr>
     </tbody></table></div>
-  <p class="note">Confirm-gated (need <code>--yes</code> non-interactively): only <code>pr merge</code>, <code>pr untrack</code>, <code>feature archive</code>. <code>pr comments</code> is a read; <code>pr reply</code> is a GitHub write (owner ask first). <code>feature create --icon/--color</code> are creation-only — change them later by hand-editing <code>tracking.yaml</code>.</p>
+  <p class="note">Confirm-gated (need <code>--yes</code> non-interactively): only <code>pr merge</code>, <code>pr untrack</code>, <code>feature archive</code>. <code>pr comments</code> is a read; <code>pr reply</code> is a GitHub write (owner ask first). <code>feature create --icon/--color</code> are creation-only (omitted on a new feature = random icon/preset color, top-two colors excluded) — change them later by hand-editing <code>tracking.yaml</code>.</p>
 </section>
 
 <!-- HOOKS -->
