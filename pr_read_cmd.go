@@ -120,6 +120,8 @@ func (c *cli) cmdPRShow(args []string) int {
 
 // --- Text rendering -----------------------------------------------------------
 
+// statusBadge returns the long CLI label. Short TUI twin:
+// internal/tui statusBadge (8-char width contract).
 func statusBadge(status string) string {
 	switch status {
 	case "merged":
@@ -142,6 +144,8 @@ func statusBadge(status string) string {
 		return "APPROVED"
 	case "awaiting_review":
 		return "AWAITING REVIEW"
+	case "pending_team_ask":
+		return "PENDING TEAM ASK"
 	case "self_review":
 		return "SELF-REVIEW"
 	case core.StatusUnknown:

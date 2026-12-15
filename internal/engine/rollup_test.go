@@ -19,6 +19,8 @@ func TestRollupWorstStatus(t *testing.T) {
 		{"ready over approved", []Status{StatusApproved, StatusReadyToMerge}, StatusReadyToMerge},
 		{"approved over awaiting", []Status{StatusAwaitingReview, StatusApproved}, StatusApproved},
 		{"awaiting over self_review", []Status{StatusSelfReview, StatusAwaitingReview}, StatusAwaitingReview},
+		{"awaiting over pending_team_ask", []Status{StatusPendingTeamAsk, StatusAwaitingReview}, StatusAwaitingReview},
+		{"pending_team_ask over self_review", []Status{StatusSelfReview, StatusPendingTeamAsk}, StatusPendingTeamAsk},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -50,7 +52,7 @@ func TestRollupCounts(t *testing.T) {
 			t.Errorf("Counts[%q] = %d, want %d", s, roll.Counts[s], n)
 		}
 	}
-	for _, s := range []Status{StatusCIFailed, StatusChangesRequested, StatusCIPending, StatusReadyToMerge, StatusApproved, StatusAwaitingReview} {
+	for _, s := range []Status{StatusCIFailed, StatusChangesRequested, StatusCIPending, StatusReadyToMerge, StatusApproved, StatusAwaitingReview, StatusPendingTeamAsk} {
 		if roll.Counts[s] != 0 {
 			t.Errorf("Counts[%q] = %d, want 0", s, roll.Counts[s])
 		}

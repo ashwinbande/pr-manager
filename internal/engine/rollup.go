@@ -10,11 +10,12 @@ type Rollup struct {
 	Counts map[Status]int
 	// Worst is the worst non-terminal status present, by section
 	// 7.1 precedence (earliest row wins: draft before conflict
-	// before ci_failed and so on down to self_review). It is ""
-	// when there are no open PRs.
+	// before ci_failed and so on down to self_review, with
+	// pending_team_ask just above it). It is "" when there are
+	// no open PRs.
 	Worst  Status
 	Total  int // all PRs in the set
-	Open   int // non-terminal PRs (statuses rows 3-11)
+	Open   int // non-terminal PRs (statuses rows 3-12)
 	Merged int
 	Closed int
 }

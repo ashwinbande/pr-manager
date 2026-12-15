@@ -452,7 +452,7 @@ func TestPRListFiltersAndValidation(t *testing.T) {
 	if code != 2 {
 		t.Fatalf("bogus status exit=%d, want 2", code)
 	}
-	for _, want := range []string{"merged", "changes_requested", "ready_to_merge", "self_review", "unknown"} {
+	for _, want := range []string{"merged", "changes_requested", "ready_to_merge", "pending_team_ask", "self_review", "unknown"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("bogus status stderr %q missing valid status %q", stderr, want)
 		}

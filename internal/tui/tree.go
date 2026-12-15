@@ -342,6 +342,9 @@ func (m Model) effectiveStale() bool {
 
 // --- Badge / age helpers (text first; colour is redundant) ----
 
+// statusBadge returns the short TUI label (max 8 chars, fits the
+// STATUS column). The CLI twin in pr_read_cmd.go keeps long labels
+// by design; do not "fix" parity between the two.
 func statusBadge(status string) string {
 	switch status {
 	case "merged":
@@ -355,19 +358,21 @@ func statusBadge(status string) string {
 	case "ci_failed":
 		return "CI FAIL"
 	case "changes_requested":
-		return "CHANGES REQ"
+		return "CHG REQ"
 	case "ci_pending":
-		return "CI PENDING"
+		return "CI PEND"
 	case "ready_to_merge":
 		return "READY"
 	case "approved":
 		return "APPROVED"
 	case "awaiting_review":
-		return "AWAITING REVIEW"
+		return "AWIT REV"
+	case "pending_team_ask":
+		return "PEND ASK"
 	case "self_review":
-		return "SELF-REVIEW"
+		return "SELF REV"
 	case core.StatusUnknown:
-		return "NO-SNAPSHOT"
+		return "NO SNAP"
 	default:
 		return strings.ToUpper(status)
 	}
@@ -445,7 +450,7 @@ func badgeColor(status string) lipgloss.TerminalColor {
 		return lipgloss.AdaptiveColor{Light: "130", Dark: "228"}
 	case "ready_to_merge", "approved", "merged":
 		return lipgloss.AdaptiveColor{Light: "28", Dark: "42"}
-	case "self_review":
+	case "self_review", "pending_team_ask":
 		return accentColor
 	default:
 		return lipgloss.AdaptiveColor{Light: "238", Dark: "240"}
@@ -837,7 +842,7 @@ func (m Model) prLine(r row, width int, now time.Time, selected bool) string {
 		return seg{p, st.Render(p)}
 	}
 	ciText := fmt.Sprintf("ci=%s", pr.CICategory)
-	segs := []seg{mk(badge, badgeStyleBg(pr.Status, bg, active), 17)}
+	segs := []seg{mk(badge, badgeStyleBg(pr.Status, bg, active), 11)}
 	segs = append(segs, mk(ciText, ciStyleBg(pr.CICategory, bg, active), 13))
 	if pr.UnresolvedCount > 0 {
 		t := fmt.Sprintf("⚠%d threads", pr.UnresolvedCount)
@@ -1063,7 +1068,7 @@ func tableCols(avail int) []tableCol {
 	cols := []tableCol{
 		{"num", "#", 7},
 		{"title", "TITLE", 40},
-		{"status", "STATUS", 16},
+		{"status", "STATUS", 10},
 		{"state", "STATE", 12},
 		{"threads", "THREADS", 8},
 		{"stack", "STACK", 7},

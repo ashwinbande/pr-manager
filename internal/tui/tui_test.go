@@ -442,7 +442,7 @@ func TestInitialRenderShowsFixtureTree(t *testing.T) {
 	svc, st, _ := newFixture(t, baseTime.Add(-time.Minute), "")
 	tm := startProgram(t, newTestModel(svc, st), 110, 28)
 
-	waitForText(t, tm, "Entity resolution", "#7002", "CHANGES REQ", "⚠3",
+	waitForText(t, tm, "Entity resolution", "#7002", "CHG REQ", "⚠3",
 		"1/3", "☾", "✓", "carol", "Done", "2/2 merged")
 
 	m := finalModel(t, tm)

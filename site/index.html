@@ -221,7 +221,7 @@ pr-manager pr show owner/my-app#7002 --json --require-fresh   # full derivation:
   <ol class="flow" aria-label="How pr-manager works, step by step">
     <li><strong>You file PRs</strong><span>Paste URLs under a feature. Repo groups derive from the URL; stack order is 1…N per feature+repo (0 = independent).</span></li>
     <li><strong>Daemon polls via <code>gh</code></strong><span>launchd agent polls on your interval (clamped 15–3600s, backoff on failure) and writes the snapshot — it is the only writer of <code>state.yaml</code>.</span></li>
-    <li><strong>Status is derived</strong><span class="mono-sm">merged › closed › draft › conflict › ci_failed › changes_requested › ci_pending › ready_to_merge › approved › awaiting_review › self_review</span></li>
+    <li><strong>Status is derived</strong><span class="mono-sm">merged › closed › draft › conflict › ci_failed › changes_requested › ci_pending › ready_to_merge › approved › awaiting_review › pending_team_ask › self_review</span></li>
     <li><strong>Events fire your actions</strong><span>28 PR events + 9 feature aggregates. Each action is <code>command:</code> (your shell) <em>or</em> <code>notify:</code> (OS notification). Ships empty — nothing runs externally until you add one.</span></li>
     <li><strong>You act in TUI or CLI</strong><span>Approve, comment, restack, merge (live preflight blocks bad merges). Writes signal the daemon for an instant re-poll.</span></li>
   </ol>

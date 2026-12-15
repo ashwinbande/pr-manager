@@ -404,7 +404,7 @@ func TestListPRsFilters(t *testing.T) {
 	if err == nil || errExit(t, err) != 2 {
 		t.Fatalf("bogus status err = %v, want exit 2", err)
 	}
-	for _, want := range []string{"merged", "changes_requested", "self_review", "unknown"} {
+	for _, want := range []string{"merged", "changes_requested", "pending_team_ask", "self_review", "unknown"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("bogus-status error %q missing valid status %q", err, want)
 		}
@@ -546,7 +546,7 @@ func TestFreshnessStaleRules(t *testing.T) {
 
 func TestValidDerivedStatusesIncludesUnknown(t *testing.T) {
 	got := ValidDerivedStatuses()
-	if len(got) != 12 || got[0] != "merged" || got[len(got)-2] != "self_review" || got[len(got)-1] != StatusUnknown {
+	if len(got) != 13 || got[0] != "merged" || got[len(got)-3] != "pending_team_ask" || got[len(got)-2] != "self_review" || got[len(got)-1] != StatusUnknown {
 		t.Fatalf("ValidDerivedStatuses = %v", got)
 	}
 }

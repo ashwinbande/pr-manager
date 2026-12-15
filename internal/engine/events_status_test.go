@@ -15,7 +15,7 @@ import (
 // stored previous observed status, with honest from/to.
 
 func TestDetectB6SelfReviewedSetResetUnsetFiresOnceEach(t *testing.T) {
-	prev := evPR() // green, no requests: status self_review throughout
+	prev := evPR() // green, no requests: self_review until flagged, then pending_team_ask
 	h := newEvHarness(&prev)
 
 	res := h.run(evNow, evPR(), baseTracked(), evStepOpts{})
@@ -25,13 +25,19 @@ func TestDetectB6SelfReviewedSetResetUnsetFiresOnceEach(t *testing.T) {
 	}
 
 	// Set between polls, snapshot identical: fires once with the
-	// flag timestamp as the value. Status stays self_review (the
-	// self-reviewed flag does not move derivation row 11), so no
-	// status_changed rides along.
+	// flag timestamp as the value. With no requests and no
+	// team-asked mark the derived status moves self_review ->
+	// pending_team_ask (row 11), so status_changed rides along.
 	tracked := baseTracked()
 	tracked.SelfReviewedAt = timePtr(mustTime("2026-12-11T12:30:00Z"))
 	res = h.run(evNow.Add(time.Hour), evPR(), tracked, evStepOpts{})
-	wantEvents(t, res, "self_reviewed")
+	wantEvents(t, res, "self_reviewed", "status_changed")
+	if got := res.Events[1].Context.FromStatus; got != StatusSelfReview {
+		t.Fatalf("status_changed from = %q, want %q", got, StatusSelfReview)
+	}
+	if got := res.Events[1].Context.ToStatus; got != StatusPendingTeamAsk {
+		t.Fatalf("status_changed to = %q, want %q", got, StatusPendingTeamAsk)
+	}
 	if got := res.Events[0].DedupKey; got != "2026-12-11T12:30:00Z" {
 		t.Fatalf("self_reviewed key = %q, want flag timestamp", got)
 	}
@@ -48,7 +54,8 @@ func TestDetectB6SelfReviewedSetResetUnsetFiresOnceEach(t *testing.T) {
 	wantEvents(t, res)
 
 	// Reset to a new timestamp (hand edit / re-mark after unset
-	// cycles): fires again with the new value.
+	// cycles): fires again with the new value. Status stays
+	// pending_team_ask, so no status_changed rides along.
 	tracked.SelfReviewedAt = timePtr(mustTime("2026-12-11T14:30:00Z"))
 	res = h.run(evNow.Add(3*time.Hour), evPR(), tracked, evStepOpts{})
 	wantEvents(t, res, "self_reviewed")
@@ -59,9 +66,17 @@ func TestDetectB6SelfReviewedSetResetUnsetFiresOnceEach(t *testing.T) {
 	// Unset (pr mark self-reviewed --unset clears the tracking
 	// timestamp): fires with value "". Any change fires, unset
 	// included (spec section 5.2: timestamp differs from last-seen).
+	// Manual unset is the one deliberate step back: status returns
+	// pending_team_ask -> self_review, so status_changed fires too.
 	tracked.SelfReviewedAt = nil
 	res = h.run(evNow.Add(4*time.Hour), evPR(), tracked, evStepOpts{})
-	wantEvents(t, res, "self_reviewed")
+	wantEvents(t, res, "self_reviewed", "status_changed")
+	if got := res.Events[1].Context.FromStatus; got != StatusPendingTeamAsk {
+		t.Fatalf("unset status_changed from = %q, want %q", got, StatusPendingTeamAsk)
+	}
+	if got := res.Events[1].Context.ToStatus; got != StatusSelfReview {
+		t.Fatalf("unset status_changed to = %q, want %q", got, StatusSelfReview)
+	}
 	if got := res.Events[0].DedupKey; got != "" {
 		t.Fatalf("unset self_reviewed key = %q, want empty", got)
 	}
@@ -75,9 +90,15 @@ func TestDetectB6SelfReviewedSetResetUnsetFiresOnceEach(t *testing.T) {
 	wantEvents(t, res)
 	tracked.SelfReviewedAt = timePtr(mustTime("2026-12-11T12:30:00Z"))
 	res = h.run(evNow.Add(6*time.Hour), evPR(), tracked, evStepOpts{})
-	wantEvents(t, res, "self_reviewed")
+	wantEvents(t, res, "self_reviewed", "status_changed")
 	if got := res.Events[0].DedupKey; got != "2026-12-11T12:30:00Z" {
 		t.Fatalf("re-set self_reviewed key = %q, want timestamp again", got)
+	}
+	if got := res.Events[1].Context.FromStatus; got != StatusSelfReview {
+		t.Fatalf("re-set status_changed from = %q, want %q", got, StatusSelfReview)
+	}
+	if got := res.Events[1].Context.ToStatus; got != StatusPendingTeamAsk {
+		t.Fatalf("re-set status_changed to = %q, want %q", got, StatusPendingTeamAsk)
 	}
 }
 
@@ -207,6 +228,39 @@ func TestDetectB6StatusChangedFlagCausedHonestFrom(t *testing.T) {
 	if got := res.Events[1].Context.ToStatus; got != StatusSelfReview {
 		t.Fatalf("unset status_changed to = %q, want self_review", got)
 	}
+}
+
+func TestDetectPendingTeamAskToAwaitingOnTeamAsked(t *testing.T) {
+	// Seeded already self-reviewed with no requests and no
+	// team-asked mark: derived status is pending_team_ask. The
+	// owner pressing T (team_asked set) is the core journey out
+	// of that status: team_asked + status_changed
+	// pending_team_ask -> awaiting_review, then silence.
+	prev := evPR()
+	h := newEvHarness(&prev)
+
+	tracked := baseTracked()
+	tracked.SelfReviewedAt = timePtr(mustTime("2026-12-11T10:00:00Z"))
+	res := h.run(evNow, evPR(), tracked, evStepOpts{})
+	wantEvents(t, res)
+	if ev := res.EventValues["status_changed"]; ev != (store.EventValue{Observed: "pending_team_ask", Fired: "pending_team_ask"}) {
+		t.Fatalf("seeded status_changed = %+v, want pending_team_ask", ev)
+	}
+
+	tracked.TeamAskedAt = timePtr(mustTime("2026-12-11T12:30:00Z"))
+	res = h.run(evNow.Add(time.Hour), evPR(), tracked, evStepOpts{})
+	wantEvents(t, res, "team_asked", "status_changed")
+	st := res.Events[1]
+	if st.Context.FromStatus != StatusPendingTeamAsk || st.Context.ToStatus != StatusAwaitingReview {
+		t.Fatalf("status_changed from/to = %q/%q, want pending_team_ask/awaiting_review", st.Context.FromStatus, st.Context.ToStatus)
+	}
+	if got := st.DedupKey; got != "awaiting_review" {
+		t.Fatalf("status_changed key = %q, want awaiting_review", got)
+	}
+
+	// Identical re-poll: neither refires.
+	res = h.run(evNow.Add(2*time.Hour), evPR(), tracked, evStepOpts{})
+	wantEvents(t, res)
 }
 
 func TestDetectB6StatusChangedStackCaused(t *testing.T) {

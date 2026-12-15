@@ -259,8 +259,8 @@ func TestTableColsShrinkTitleHideOrder(t *testing.T) {
 	}
 	cols = tableCols(62)
 	k = colKeys(cols)
-	if k["reviewers"] || k["blocked"] || k["threads"] || !k["stack"] || !k["state"] {
-		t.Fatalf("62 wide should hide reviewers+blocked+threads, got %v", k)
+	if k["reviewers"] || k["blocked"] || !k["threads"] || !k["stack"] || !k["state"] {
+		t.Fatalf("62 wide should hide reviewers+blocked, keep threads, got %v", k)
 	}
 	if colTotal(cols) != 62 {
 		t.Fatalf("62 total = %d, want 62 (%v)", colTotal(cols), cols)
@@ -272,6 +272,47 @@ func TestTableColsShrinkTitleHideOrder(t *testing.T) {
 	}
 	if colTotal(cols) > 36 {
 		t.Fatalf("36 total = %d > 36", colTotal(cols))
+	}
+}
+
+func TestStatusBadgeShortLabelsFitStatusColumn(t *testing.T) {
+	want := map[string]string{
+		"merged":            "MERGED",
+		"closed":            "CLOSED",
+		"draft":             "DRAFT",
+		"conflict":          "CONFLICT",
+		"ci_failed":         "CI FAIL",
+		"changes_requested": "CHG REQ",
+		"ci_pending":        "CI PEND",
+		"ready_to_merge":    "READY",
+		"approved":          "APPROVED",
+		"awaiting_review":   "AWIT REV",
+		"pending_team_ask":  "PEND ASK",
+		"self_review":       "SELF REV",
+		core.StatusUnknown:  "NO SNAP",
+	}
+	for status, label := range want {
+		got := statusBadge(status)
+		if got != label {
+			t.Errorf("statusBadge(%q) = %q, want %q", status, got, label)
+		}
+		if len(got) > 8 {
+			t.Errorf("statusBadge(%q) = %q exceeds 8 chars", status, got)
+		}
+	}
+	// Ball is still with the owner: pending_team_ask wears the
+	// self_review accent directly, not the awaiting_review amber
+	// (direct compare so both falling to default grey still fails).
+	if badgeColor("pending_team_ask") != accentColor {
+		t.Errorf("pending_team_ask colour = %v, want accentColor", badgeColor("pending_team_ask"))
+	}
+	if badgeColor("pending_team_ask") == badgeColor("awaiting_review") {
+		t.Errorf("pending_team_ask colour equals awaiting_review amber, want self_review accent")
+	}
+	for _, c := range tableCols(160) {
+		if c.key == "status" && c.width != 10 {
+			t.Errorf("status column width = %d, want 10", c.width)
+		}
 	}
 }
 

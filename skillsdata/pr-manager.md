@@ -143,7 +143,9 @@ Schedules: `name`, `cron`, `timezone`, `expiry`, `mode`, `scope`,
 `merged`, `closed`, `draft`, `conflict`, `ci_failed`, `changes_requested`,
 `ci_pending`, `ready_to_merge` (approved, CI green/none, no conflict, zero
 unresolved threads, not stack-blocked, not draft), `approved` (approved but
-`ready_to_merge` not met), `awaiting_review`, `self_review`. Reads add
+`ready_to_merge` not met), `awaiting_review`, `pending_team_ask`
+(self-reviewed, no requests outstanding, team not yet asked),
+`self_review`. Reads add
 `unknown` for a tracked PR with no snapshot yet (never fabricated: empty
 title, `snapshot_present: false`). Badges/fields alongside the primary
 status carry unresolved-thread count, `blocked_by`/`blocking_prs`,

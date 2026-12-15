@@ -34,16 +34,17 @@ const StatusUnknown = "unknown"
 const ciUnknown = "unknown"
 
 // ValidDerivedStatuses lists every value accepted by `pr list
-// --status`: the eleven SPEC section 7.1 statuses in precedence
+// --status`: the twelve SPEC section 7.1 statuses in precedence
 // order, plus "unknown" (no snapshot yet).
 func ValidDerivedStatuses() []string {
-	out := make([]string, 0, 12)
+	out := make([]string, 0, 13)
 	for _, s := range []engine.Status{
 		engine.StatusMerged, engine.StatusClosed, engine.StatusDraft,
 		engine.StatusConflict, engine.StatusCIFailed,
 		engine.StatusChangesRequested, engine.StatusCIPending,
 		engine.StatusReadyToMerge, engine.StatusApproved,
-		engine.StatusAwaitingReview, engine.StatusSelfReview,
+		engine.StatusAwaitingReview, engine.StatusPendingTeamAsk,
+		engine.StatusSelfReview,
 	} {
 		out = append(out, string(s))
 	}

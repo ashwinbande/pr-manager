@@ -319,11 +319,52 @@ func TestDeriveStatus(t *testing.T) {
 			wantStatus: StatusSelfReview,
 		},
 		{
-			name: "self-reviewed with no requests or team ask falls through to self_review",
+			name: "self-reviewed with no requests or team ask is pending_team_ask",
 			mutate: func(in *Input) {
 				in.Tracked.SelfReviewedAt = at("2026-12-11T09:00:00Z")
 			},
-			wantStatus: StatusSelfReview,
+			wantStatus: StatusPendingTeamAsk,
+		},
+		{
+			name: "self-reviewed with unresolved threads stays pending_team_ask",
+			mutate: func(in *Input) {
+				in.Tracked.SelfReviewedAt = at("2026-12-11T09:00:00Z")
+				in.PR.UnresolvedThreadCount = 2
+			},
+			wantStatus: StatusPendingTeamAsk,
+		},
+		{
+			name: "self-reviewed with review requests is awaiting_review",
+			mutate: func(in *Input) {
+				in.Tracked.SelfReviewedAt = at("2026-12-11T09:00:00Z")
+				in.PR.ReviewRequests = []github.ReviewRequest{userRequest("alice")}
+			},
+			wantStatus: StatusAwaitingReview,
+		},
+		{
+			name: "self-reviewed draft masks pending_team_ask",
+			mutate: func(in *Input) {
+				in.Tracked.SelfReviewedAt = at("2026-12-11T09:00:00Z")
+				in.PR.IsDraft = true
+			},
+			wantStatus: StatusDraft,
+		},
+		{
+			name: "self-reviewed ci_pending masks pending_team_ask",
+			mutate: func(in *Input) {
+				in.Tracked.SelfReviewedAt = at("2026-12-11T09:00:00Z")
+				in.PR.Checks = nil
+			},
+			wantStatus: StatusCIPending, wantCI: CIPending,
+		},
+		{
+			name: "self-reviewed approved with unresolved threads is approved",
+			mutate: func(in *Input) {
+				in.Tracked.SelfReviewedAt = at("2026-12-11T09:00:00Z")
+				in.PR.ReviewDecision = "APPROVED"
+				in.PR.UnresolvedThreadCount = 2
+			},
+			wantStatus: StatusApproved, wantApproved: true,
 		},
 		{
 			name:       "draft approved is draft and not ready",

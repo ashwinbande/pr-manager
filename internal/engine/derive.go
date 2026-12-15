@@ -24,6 +24,7 @@ const (
 	StatusReadyToMerge     Status = "ready_to_merge"
 	StatusApproved         Status = "approved"
 	StatusAwaitingReview   Status = "awaiting_review"
+	StatusPendingTeamAsk   Status = "pending_team_ask"
 	StatusSelfReview       Status = "self_review"
 )
 
@@ -39,6 +40,7 @@ var allStatuses = []Status{
 	StatusReadyToMerge,
 	StatusApproved,
 	StatusAwaitingReview,
+	StatusPendingTeamAsk,
 	StatusSelfReview,
 }
 
@@ -53,7 +55,7 @@ func (s Status) Rank() int {
 	return 0
 }
 
-// IsOpen reports whether s is a non-terminal status (rows 3-11).
+// IsOpen reports whether s is a non-terminal status (rows 3-12).
 func (s Status) IsOpen() bool {
 	return s != StatusMerged && s != StatusClosed && s.Rank() != 0
 }
@@ -294,7 +296,7 @@ func Derive(in Input, now time.Time) Derived {
 	return d
 }
 
-// deriveStatus applies SPEC section 7.1 rows 1-11, first match wins.
+// deriveStatus applies SPEC section 7.1 rows 1-12, first match wins.
 func deriveStatus(in Input, pr github.PR, ci CICategory, cr changesRequested, stack StackResult) Status {
 	switch {
 	case pr.State == "MERGED": // 1
@@ -317,11 +319,14 @@ func deriveStatus(in Input, pr github.PR, ci CICategory, cr changesRequested, st
 		return StatusApproved
 	case len(pr.ReviewRequests) > 0 || (in.Tracked.TeamAskedAt != nil && pr.ReviewDecision != "APPROVED"): // 10
 		return StatusAwaitingReview
-	default: // 11 and the residual case below
-		// Row 11 is stated for self_reviewed_at unset. The only way
-		// to reach here with it set is self-reviewed with no review
-		// requests and no team-asked mark; self_review remains the
-		// fallthrough (Derived.SelfReviewed carries the flag).
+	case in.Tracked.SelfReviewedAt != nil && len(pr.ReviewRequests) == 0 && in.Tracked.TeamAskedAt == nil: // 11
+		// Self-review done, team not yet asked. Guard restates
+		// row 10's negations so this row does not rely on order
+		// alone. Unresolved threads and reviewer comments do not
+		// move the stage here or back; Derived.SelfReviewed and
+		// the threads badge carry those signals.
+		return StatusPendingTeamAsk
+	default: // 12
 		return StatusSelfReview
 	}
 }
