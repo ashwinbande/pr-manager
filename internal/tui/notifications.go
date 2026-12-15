@@ -270,9 +270,16 @@ func (m Model) notificationsLines(width, height int) []string {
 		sepWidth = 80
 	}
 	sep := strings.Repeat("─", sepWidth)
+	doubleSep := strings.Repeat("=", sepWidth)
 	for i := start; i < end; i++ {
 		if i > start {
-			lines = append(lines, sep)
+			// Double rule (=) frames the highlighted row: the
+			// separator below it and above it.
+			if i == m.notifCursor || i-1 == m.notifCursor {
+				lines = append(lines, doubleSep)
+			} else {
+				lines = append(lines, sep)
+			}
 		}
 		lines = append(lines, rows[i])
 	}

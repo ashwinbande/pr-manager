@@ -35,6 +35,16 @@ func TestNotificationsLinesTableShape(t *testing.T) {
 	if !strings.Contains(joined, strings.Repeat("─", 40)) {
 		t.Fatalf("no separator row: %q", joined)
 	}
+	// Cursor is row 0: the separator below it is the double rule.
+	if !strings.Contains(joined, strings.Repeat("=", 40)) {
+		t.Fatalf("no double-rule separator under highlighted row: %q", joined)
+	}
+	// Cursor in the middle: separators above AND below are double.
+	m.notifCursor = 1
+	joined = strings.Join(m.notificationsLines(40, 24), "\n")
+	if n := strings.Count(joined, strings.Repeat("=", 40)); n != 2 {
+		t.Fatalf("double separators = %d, want 2 (above+below cursor):\n%s", n, joined)
+	}
 	if strings.Contains(joined, "2026-12") {
 		t.Fatalf("RFC3339 leaked: %q", joined)
 	}
