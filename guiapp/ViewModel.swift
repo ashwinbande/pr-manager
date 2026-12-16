@@ -15,7 +15,13 @@ final class ViewModel {
     var detail: ShowData?
     var detailTab: DetailTab = .overview
     var diff: DiffData?
+    var diffError: String?
     var comments: CommentsData?
+    var commentsError: String?
+    var notifications: [NotificationItem] = []
+    var notificationsDays = 3
+    var notificationsError: String?
+    var notificationsLoaded = false
     var loading = false
     var detailLoading = false
     var errorMessage: String?
@@ -67,6 +73,7 @@ final class ViewModel {
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { try client.list() }
             let daemonResult = Result { try client.daemonStatus() }
+            let notifResult = Result { try client.notifications() }
             self.main {
                 if !quiet { self.loading = false }
                 switch result {
@@ -81,6 +88,34 @@ final class ViewModel {
                     if !quiet { self.errorMessage = Self.describe(e) }
                 }
                 if case .success(let s) = daemonResult { self.daemon = s }
+                switch notifResult {
+                case .success(let d):
+                    self.notifications = d.notifications ?? []
+                    if let days = d.historyDays, days > 0 { self.notificationsDays = days }
+                    self.notificationsError = nil
+                    self.notificationsLoaded = true
+                case .failure(let e):
+                    self.notificationsError = Self.describe(e)
+                }
+                self.fire()
+            }
+        }
+    }
+
+    func loadNotifications() {
+        let client = self.client
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = Result { try client.notifications() }
+            self.main {
+                switch r {
+                case .success(let d):
+                    self.notifications = d.notifications ?? []
+                    if let days = d.historyDays, days > 0 { self.notificationsDays = days }
+                    self.notificationsError = nil
+                    self.notificationsLoaded = true
+                case .failure(let e):
+                    self.notificationsError = Self.describe(e)
+                }
                 self.fire()
             }
         }
@@ -93,6 +128,8 @@ final class ViewModel {
     func selectPR(_ pr: PRRef) {
         selectedPR = pr
         detail = nil; diff = nil; comments = nil; detailTab = .overview
+        diffError = nil; commentsError = nil
+        clearAttributedCache()
         loadDetail()
         fire()
     }
@@ -123,8 +160,8 @@ final class ViewModel {
             let r = Result { try client.diff(ref) }
             self.main {
                 switch r {
-                case .success(let d): self.diff = d
-                case .failure(let e): self.errorMessage = Self.describe(e)
+                case .success(let d): self.diff = d; self.diffError = nil
+                case .failure(let e): self.diffError = Self.describe(e); self.errorMessage = self.diffError
                 }
                 self.fire()
             }
@@ -139,8 +176,8 @@ final class ViewModel {
             let r = Result { try client.comments(ref) }
             self.main {
                 switch r {
-                case .success(let d): self.comments = d
-                case .failure(let e): self.errorMessage = Self.describe(e)
+                case .success(let d): self.comments = d; self.commentsError = nil
+                case .failure(let e): self.commentsError = Self.describe(e); self.errorMessage = self.commentsError
                 }
                 self.fire()
             }
@@ -157,6 +194,34 @@ final class ViewModel {
                 switch r {
                 case .success:
                     self.notice = "\(label) \(ref)"
+                    self.detail = nil; self.diff = nil; self.comments = nil
+                    self.reload(quiet: true)
+                    self.loadDetail()
+                case .failure(let e):
+                    self.errorMessage = Self.describe(e)
+                }
+                self.fire()
+            }
+        }
+    }
+
+    func runCustomAction(name: String, confirmed: Bool) {
+        guard let pr = selectedPR else { return }
+        let ref = pr.ref
+        let client = self.client
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = Result { try client.runAction(ref, name: name, confirmed: confirmed) }
+            self.main {
+                switch r {
+                case .success(let receipt):
+                    if let outcome = receipt.outcome, !outcome.isEmpty {
+                        var detail = outcome
+                        if let v = receipt.varName, !v.isEmpty { detail += " " + v }
+                        self.notice = "Action \(name) skipped: \(detail)"
+                    } else {
+                        let lvl = receipt.level ?? ""
+                        self.notice = lvl.isEmpty ? "Action \(name) queued for \(ref)" : "Action \(name) queued (\(lvl)) for \(ref)"
+                    }
                     self.detail = nil; self.diff = nil; self.comments = nil
                     self.reload(quiet: true)
                     self.loadDetail()

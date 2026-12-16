@@ -20,8 +20,12 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
     var detailSub: NSTextField!
     var tabSegment: NSSegmentedControl!
     var overviewStack: NSStackView!
-    var diffText: NSTextView!
-    var commentsStack: NSStackView!
+    var diffTable: NSTableView!
+    var diffStats: NSTextField!
+    var diffLines: [String] = []
+    var commentsTable: NSTableView!
+    var commentsEmptyLabel: NSTextField!
+    var commentsHeights: [String: CGFloat] = [:]
     var commentsHeader: NSTextField!
     var commentComposer: NSTextView!
     var detailScrolls: [NSView] = [] // not used; placeholder
@@ -53,6 +57,26 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
     var approveText: NSTextView!
     var lastErrorShown: String?
     var lastNoticeShown: String?
+    var bellButton: NSButton!
+    var drawerView: NSView!
+    var notifTable: NSTableView!
+    var notifHeights: [String: CGFloat] = [:]
+    var notifScroll: NSScrollView!
+    var notifHeader: NSTextField!
+    var notifStatus: NSTextField!
+    var detailHiddenByNotif: [(view: NSView, hidden: Bool)] = []
+    // Rebuild signatures: refreshUI fires on every poll (30s) and
+    // state change; without these, the current tab (and open
+    // notifications) rebuild fully each fire — regex markdown
+    // parsing for every comment/tile, full diff re-render.
+    var overviewSig = ""
+    var commentsSig = ""
+    var diffSig = ""
+    var notifSig = ""
+    var prListSig = ""
+    var notifEscMonitor: Any?
+    var customActionButtons: [NSButton] = []
+    var customKeyMonitor: Any?
 
     // MARK: - Window build
 
@@ -104,6 +128,7 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
         splitView.isVertical = true // true = side-by-side panes, vertical dividers
         splitView.dividerStyle = .thin
         splitView.delegate = self
+        NotificationCenter.default.addObserver(self, selector: #selector(splitViewDidResizeSubviews(_:)), name: NSSplitView.didResizeSubviewsNotification, object: splitView)
         splitView.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(splitView)
         splitView.addSubview(buildSidebar())
@@ -130,6 +155,7 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
         ])
 
         vm.onChange = { [weak self] in self?.refreshUI() }
+        installCustomActionKeyMonitor()
         window.makeKeyAndOrderFront(nil)
         app.activate(ignoringOtherApps: true)
         DispatchQueue.main.async { [weak self] in
@@ -147,16 +173,54 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     // MARK: - Split view sizing (sidebar | list | detail)
 
-    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: Int, ofSubviewAt dividerIndex: Int) -> Int {
-        if dividerIndex == 0 { return Int(sidebarMinWidth) }
-        // divider 1: sidebar min + list min. Hidden detail: pin at edge.
-        return detailVisible ? Int(sidebarMinWidth + listMinWidth) : Int(splitView.bounds.width)
+    // NOTE: AppKit declares these with CGFloat. Int here silently
+    // fails to match the optional delegate requirement (swiftc
+    // "nearly matches" warning), so NSSplitView never calls them
+    // during divider drags and the detail pane could be dragged
+    // far below detailMinWidth. Keep CGFloat exactly.
+    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        if dividerIndex == 0 { return sidebarMinWidth }
+        // Divider 1 minimum: current sidebar width + list minimum.
+        // Hidden detail: pin at edge.
+        guard detailVisible else { return splitView.bounds.width }
+        var sidebarW = splitView.subviews.first?.frame.width ?? 0
+        if sidebarW <= 0 { sidebarW = sidebarMinWidth }
+        sidebarW = min(max(sidebarW, sidebarMinWidth), sidebarMaxWidth)
+        return sidebarW + splitView.dividerThickness + listMinWidth
     }
 
-    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: Int, ofSubviewAt dividerIndex: Int) -> Int {
-        if dividerIndex == 0 { return Int(sidebarMaxWidth) }
-        // divider 1 max keeps the detail pane at its fixed minimum.
-        return detailVisible ? Int(splitView.bounds.width) - Int(detailMinWidth) : Int(splitView.bounds.width)
+    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        if dividerIndex == 0 { return sidebarMaxWidth }
+        // Divider 1 maximum keeps the detail pane at its fixed
+        // minimum: detail x = position + divider thickness.
+        guard detailVisible else { return splitView.bounds.width }
+        return splitView.bounds.width - splitView.dividerThickness - detailMinWidth
+    }
+
+    var enforcingSplitResize = false
+
+    /// Backstop clamp. Divider drags set subview frames directly
+    /// and post this notification; resizeSubviewsWithOldSize is
+    /// not reliably re-entered mid-drag, so re-run our sizing
+    /// here whenever a pane violates its bounds.
+    @objc func splitViewDidResizeSubviews(_ notification: Notification) {
+        guard !enforcingSplitResize, splitView != nil, splitView.subviews.count == 3 else { return }
+        let w = splitView.bounds.width
+        guard w > 0 else { return }
+        let sidebarW = splitView.subviews[0].frame.width
+        let listW = splitView.subviews[1].frame.width
+        let detailW = splitView.subviews[2].frame.width
+        var violated = sidebarW < sidebarMinWidth - 0.5 || sidebarW > sidebarMaxWidth + 0.5
+        if detailVisible && detailW < detailMinWidth - 0.5 { violated = true }
+        if detailVisible && detailW > detailMaxWidth + 0.5 { violated = true }
+        // List minimum only enforceable when the window is wide
+        // enough for all three minimums (window minSize normally
+        // guarantees this; resizeSubviews cascades otherwise).
+        if detailVisible && w >= sidebarMinWidth + listMinWidth + detailMinWidth && listW < listMinWidth - 0.5 { violated = true }
+        guard violated else { return }
+        enforcingSplitResize = true
+        splitView(splitView, resizeSubviewsWithOldSize: splitView.bounds.size)
+        enforcingSplitResize = false
     }
 
     /// Own pane sizing. Default NSSplitView adjustment redistributes
@@ -188,8 +252,17 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
                 sidebarW -= cut
                 overflow -= cut
             }
+            // Detail yields down to its minimum before the list
+            // yields: detailMinWidth is a hard floor. The list
+            // only shrinks below listMinWidth when the window is
+            // narrower than sidebar+list+detail minimums combined.
             if overflow > 0 && detailVisible {
-                detailW = max(0, detailW - overflow)
+                let cut = min(overflow, detailW - detailMinWidth)
+                detailW -= cut
+                overflow -= cut
+            }
+            if overflow > 0 {
+                listW = max(0, listW - overflow)
                 overflow = 0
             }
             listW = max(0, w - sidebarW - detailW - 2 * div)
@@ -212,6 +285,7 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
     /// tab shortcut, or by clicking a PR in the list.
     func setDetailVisible(_ visible: Bool) {
         guard splitView != nil else { detailVisible = visible; return }
+        if !visible, drawerView != nil, !drawerView.isHidden { closeNotificationsPopover() }
         if !visible, let root = detailRoot, root.frame.width >= detailMinWidth {
             detailWidth = min(max(root.frame.width, detailMinWidth), detailMaxWidth)
         }
@@ -221,6 +295,7 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
         // bounds (close click measured as noop); drive divider and
         // delegate resize explicitly.
         if visible {
+            detailWidth = min(max(detailWidth, detailMinWidth), detailMaxWidth)
             splitView.setPosition(splitView.bounds.width - detailWidth, ofDividerAt: 1)
         } else {
             splitView.setPosition(splitView.bounds.width, ofDividerAt: 1)
@@ -231,6 +306,8 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
     }
 
     func openDetailPane() {
+        // Selecting a PR or a tab returns the pane to detail content.
+        if drawerView != nil, !drawerView.isHidden { closeNotificationsPopover() }
         if !detailVisible { setDetailVisible(true) }
     }
 
@@ -289,7 +366,14 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
         detailToggleButton = NSButton(image: NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: "Toggle detail pane")!, target: self, action: #selector(toggleDetailClicked))
         detailToggleButton.bezelStyle = .rounded
         detailToggleButton.toolTip = "Hide detail pane"
-        let srow = NSStackView(views: [searchField, refresh, detailToggleButton])
+        bellButton = NSButton(image: NSImage(systemSymbolName: "bell", accessibilityDescription: "Notifications")!, target: self, action: #selector(notificationsClicked))
+        bellButton.bezelStyle = .rounded
+        bellButton.imagePosition = .imageLeading
+        bellButton.title = "…"
+        bellButton.toolTip = "Notifications"
+        bellButton.setAccessibilityLabel("Notifications")
+        bellButton.setAccessibilityHelp("Show notifications")
+        let srow = NSStackView(views: [searchField, refresh, bellButton, detailToggleButton])
         srow.orientation = .horizontal
         srow.spacing = 6
         searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 200).isActive = true
@@ -426,47 +510,60 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
         overviewScroll = scrollView(with: ovDoc)
         ovDoc.widthAnchor.constraint(equalTo: overviewScroll.contentView.widthAnchor).isActive = true
 
-        // Diff tab. No line wrap: long lines scroll horizontally
-        // instead of wrapping mid-token (wrap at pane width mangled
-        // code). Wide fixed document frame + infinite container width.
-        diffText = NSTextView()
-        diffText.isRichText = true
-        diffText.isEditable = false
-        diffText.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-        diffText.textContainerInset = NSSize(width: 10, height: 10)
-        diffText.backgroundColor = NSColor.textBackgroundColor
-        diffText.drawsBackground = true
-        diffText.isVerticallyResizable = true
-        // Proven rendering setup (measured): horizontally resizable +
-        // infinite container width stops mid-token wrapping; long
-        // lines clip at pane edge. isHorizontallyResizable=false
-        // blanked the text entirely, so keep this.
-        diffText.isHorizontallyResizable = true
-        diffText.textContainer?.widthTracksTextView = false
-        diffText.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        diffText.minSize = NSSize(width: 0, height: 0)
-        diffText.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        diffText.frame = NSRect(x: 0, y: 0, width: 4000, height: 800)
-        diffText.autoresizingMask = []
-        diffScroll = scrollView(with: diffText)
-        diffScroll.hasHorizontalScroller = true
-        diffScroll.autohidesScrollers = false
+        // Diff tab. Virtualized line table: only visible lines exist
+        // (NSTextView laid out every line: 200 KB patch cost +22 MB).
+        // Long lines clip at pane edge (no wrap, as before).
+        let diffRoot = NSView()
+        diffRoot.translatesAutoresizingMaskIntoConstraints = false
+        diffStats = label("", size: 12, color: .secondaryLabelColor, bold: true)
+        diffStats.font = .monospacedSystemFont(ofSize: 12, weight: .semibold)
+        let dt = NSTableView()
+        diffTable = dt
+        dt.headerView = nil
+        dt.selectionHighlightStyle = .none
+        dt.intercellSpacing = NSSize(width: 0, height: 0)
+        dt.rowHeight = 17
+        dt.dataSource = self
+        dt.delegate = self
+        let dcol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("diff"))
+        dcol.width = 600
+        dcol.minWidth = 200
+        dcol.resizingMask = [.autoresizingMask]
+        dt.addTableColumn(dcol)
+        diffScroll = scrollView(with: dt)
+        diffScroll.drawsBackground = true
+        diffScroll.backgroundColor = .textBackgroundColor
+        diffRoot.addSubview(diffStats)
+        diffRoot.addSubview(diffScroll)
+        NSLayoutConstraint.activate([
+            diffStats.topAnchor.constraint(equalTo: diffRoot.topAnchor),
+            diffStats.leadingAnchor.constraint(equalTo: diffRoot.leadingAnchor, constant: 10),
+            diffStats.trailingAnchor.constraint(equalTo: diffRoot.trailingAnchor, constant: -10),
+            diffStats.heightAnchor.constraint(equalToConstant: 18),
+            diffScroll.topAnchor.constraint(equalTo: diffStats.bottomAnchor, constant: 6),
+            diffScroll.leadingAnchor.constraint(equalTo: diffRoot.leadingAnchor),
+            diffScroll.trailingAnchor.constraint(equalTo: diffRoot.trailingAnchor),
+            diffScroll.bottomAnchor.constraint(equalTo: diffRoot.bottomAnchor),
+        ])
 
-        // Comments tab
+        // Comments tab. Virtualized table of comment cards: only
+        // visible cards exist (stack kept all 33 alive, ~17 MB).
         commentsHeader = label("", size: 12, color: .secondaryLabelColor, bold: true)
-        commentsStack = NSStackView()
-        commentsStack.orientation = .vertical
-        commentsStack.alignment = .leading
-        commentsStack.spacing = 10
-        commentsStack.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
-        commentsStack.translatesAutoresizingMaskIntoConstraints = false
-        let cDoc = NSView()
-        cDoc.translatesAutoresizingMaskIntoConstraints = false
-        cDoc.addSubview(commentsStack)
-        commentsStack.pinToSuperview()
-        commentsStack.widthAnchor.constraint(equalTo: cDoc.widthAnchor).isActive = true
-        commentsScroll = scrollView(with: cDoc)
-        cDoc.widthAnchor.constraint(equalTo: commentsScroll.contentView.widthAnchor).isActive = true
+        let ct = NSTableView()
+        commentsTable = ct
+        ct.headerView = nil
+        ct.selectionHighlightStyle = .none
+        ct.intercellSpacing = NSSize(width: 0, height: 0)
+        ct.dataSource = self
+        ct.delegate = self
+        let ccol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("comments"))
+        ccol.width = 600
+        ccol.minWidth = 200
+        ccol.resizingMask = [.autoresizingMask]
+        ct.addTableColumn(ccol)
+        commentsEmptyLabel = label("", size: 13, color: .secondaryLabelColor)
+        commentsEmptyLabel.isHidden = true
+        commentsScroll = scrollView(with: ct)
         commentComposer = NSTextView()
         commentComposer.isRichText = false
         commentComposer.font = .systemFont(ofSize: 13)
@@ -488,12 +585,16 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
         let commentsRoot = NSView()
         commentsRoot.addSubview(commentsHeader)
         commentsRoot.addSubview(commentsScroll)
+        commentsRoot.addSubview(commentsEmptyLabel)
         commentsRoot.addSubview(composerRow)
         composerRow.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             commentsHeader.topAnchor.constraint(equalTo: commentsRoot.topAnchor),
             commentsHeader.leadingAnchor.constraint(equalTo: commentsRoot.leadingAnchor),
             commentsHeader.trailingAnchor.constraint(equalTo: commentsRoot.trailingAnchor),
+            commentsEmptyLabel.topAnchor.constraint(equalTo: commentsHeader.bottomAnchor, constant: 8),
+            commentsEmptyLabel.leadingAnchor.constraint(equalTo: commentsRoot.leadingAnchor, constant: 8),
+            commentsEmptyLabel.trailingAnchor.constraint(equalTo: commentsRoot.trailingAnchor, constant: -8),
             commentsScroll.topAnchor.constraint(equalTo: commentsHeader.bottomAnchor, constant: 6),
             commentsScroll.leadingAnchor.constraint(equalTo: commentsRoot.leadingAnchor),
             commentsScroll.trailingAnchor.constraint(equalTo: commentsRoot.trailingAnchor),
@@ -513,7 +614,7 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
         // collapse: container 0x0, header label absorbing all height.
         tabContainer.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(tabContainer)
-        tabViews = [overviewScroll, diffScroll, commentsRoot]
+        tabViews = [overviewScroll, diffRoot, commentsRoot]
         for (i, v) in tabViews.enumerated() {
             v.isHidden = i != 0
             tabContainer.addSubview(v)
@@ -578,6 +679,9 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
         let poll = NSMenuItem(title: "Poll Daemon Now", action: #selector(pollClicked), keyEquivalent: ".")
         poll.target = self
         prMenu.addItem(poll)
+        let notifItem = NSMenuItem(title: "Notifications…", action: #selector(notificationsClicked), keyEquivalent: "n")
+        notifItem.target = self
+        prMenu.addItem(notifItem)
         let open = NSMenuItem(title: "Open in Browser", action: #selector(openClicked), keyEquivalent: "o")
         open.target = self
         prMenu.addItem(open)
@@ -644,6 +748,65 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
     }
     @objc func prDoubleClicked() { vm.openSelected() }
     @objc func openClicked() { vm.openSelected() }
+
+    // MARK: - Custom actions (TUI `u` menu analogue)
+    // Config has no per-action key binding, so buttons are the trigger.
+    // Plain `u` (no Cmd/Ctrl/Opt) focuses the custom-actions section
+    // when focus is not in a text field. Cmd combos (Cmd+1/2/3, Cmd+\)
+    // keep going to the menu untouched.
+
+    func isEditingText() -> Bool {
+        guard let fr = window?.firstResponder else { return false }
+        if fr is NSTextView || fr is NSTextField { return true }
+        // Field editor for search/text fields is an NSTextView too,
+        // but guard the known controls + any NSText delegate view.
+        if fr === searchField || fr === commentComposer { return true }
+        return false
+    }
+
+    func installCustomActionKeyMonitor() {
+        if customKeyMonitor != nil { return }
+        customKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] ev in
+            guard let self else { return ev }
+            let mods = ev.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard mods == [], ev.charactersIgnoringModifiers == "u" else { return ev }
+            guard !self.isEditingText(), self.vm.selectedPR != nil else { return ev }
+            self.focusCustomActions()
+            return nil
+        }
+    }
+
+    func focusCustomActions() {
+        if vm.detailTab != .overview { showDetailTab(.overview) }
+        guard let first = customActionButtons.first(where: { $0.isEnabled }) else {
+            vm.notice = "No custom actions for \(vm.selectedPR?.ref ?? "this PR")"
+            vm.fire()
+            return
+        }
+        // Scroll overview so the focused button is visible.
+        if let superview = first.superview {
+            overviewScroll.contentView.scrollToVisible(superview.convert(superview.bounds, to: nil))
+        }
+        window?.makeFirstResponder(first)
+    }
+
+    @objc func customActionClicked(_ sender: NSButton) {
+        guard let name = sender.identifier?.rawValue,
+              let act = vm.detail?.actions?.actions?.first(where: { $0.name == name }) else { return }
+        if act.confirm == true {
+            let alert = NSAlert()
+            alert.alertStyle = .critical
+            alert.messageText = "Run custom action \"\(name)\"?"
+            let payload = act.preview.isEmpty ? "(no command preview)" : act.preview
+            alert.informativeText = "\(payload)\n\nDaemon runs it in the background."
+            alert.addButton(withTitle: "Run action")
+            alert.addButton(withTitle: "Cancel")
+            if alert.runModal() != .alertFirstButtonReturn { return }
+            vm.runCustomAction(name: name, confirmed: true)
+        } else {
+            vm.runCustomAction(name: name, confirmed: false)
+        }
+    }
     @objc func rerequestClicked() {
         guard let pr = vm.selectedPR else { return }
         vm.perform("Re-requested") { try $0.rerequest(pr.ref) }
@@ -682,6 +845,7 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
         let idx = tabSegment.selectedSegment
         vm.detailTab = DetailTab(rawValue: idx) ?? .overview
         for (i, v) in tabViews.enumerated() { v.isHidden = i != idx }
+        clearInactiveTabContent()
         if vm.detailTab == .diff { vm.loadDiff() }
         if vm.detailTab == .comments { vm.loadComments() }
         refreshDetailTabContent()
@@ -719,6 +883,7 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
         if vm.detail == nil { vm.loadDetail() }
         tabSegment.selectedSegment = tab.rawValue
         for (i, v) in tabViews.enumerated() { v.isHidden = i != tab.rawValue }
+        clearInactiveTabContent()
         if tab == .diff { vm.loadDiff() }
         if tab == .comments { vm.loadComments() }
         refreshDetailTabContent()
@@ -800,7 +965,7 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
             for s in v.subviews { if let f = search(s) { return f } }
             return nil
         }
-        return commentsStack.subviews.compactMap { search($0) }.first
+        return commentsTable.subviews.compactMap { search($0) }.first
     }
 
     func presentApproveSheet() {
@@ -842,11 +1007,332 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
         approveSheet = nil
     }
 
+    // MARK: - Notifications drawer (TUI N pane parity: read-only history)
+
+    // Notifications replace the detail pane content in place (not an
+    // overlay): the drawer is pinned to detailRoot and detail
+    // subviews hide while it shows. Close/Esc/bell/PR-click restores
+    // the detail content in the same pane slot.
+    @objc func notificationsClicked() {
+        ensureDrawer()
+        guard drawerView != nil else { return }
+        if !drawerView.isHidden {
+            closeNotificationsPopover()
+            return
+        }
+        openDetailPane()
+        vm.loadNotifications()
+        refreshNotifContent()
+        showNotificationsPane()
+        if notifEscMonitor == nil {
+            notifEscMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] ev in
+                if ev.keyCode == 53 { self?.closeNotificationsPopover(); return nil }
+                return ev
+            }
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.notifTable != nil else { return }
+            if self.vm.notifications.indices.contains(0) {
+                self.notifTable.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+                self.notifTable.scrollRowToVisible(0)
+            }
+            self.window?.makeFirstResponder(self.notifTable)
+        }
+    }
+
+    @objc func closeDrawerClicked() { closeNotificationsPopover() }
+
+    func showNotificationsPane() {
+        guard let pane = detailRoot, let drawerView else { return }
+        // Overview cards are behind the pane now; drop them (close
+        // restores via refreshDetail rebuild).
+        clearStack(overviewStack)
+        overviewSig = ""
+        detailHiddenByNotif = pane.subviews.filter { $0 !== drawerView }.map { (view: $0, hidden: $0.isHidden) }
+        for entry in detailHiddenByNotif { entry.view.isHidden = true }
+        drawerView.isHidden = false
+    }
+
+    func closeNotificationsPopover() {
+        if let m = notifEscMonitor { NSEvent.removeMonitor(m); notifEscMonitor = nil }
+        drawerView?.isHidden = true
+        for entry in detailHiddenByNotif { entry.view.isHidden = entry.hidden }
+        detailHiddenByNotif = []
+        // Re-derive pill/tab visibility (selection may have changed
+        // via the sidebar while notifications were showing).
+        if detailTitle != nil { refreshDetail() }
+    }
+
+    func ensureDrawer() {
+        if drawerView != nil { return }
+        guard let pane = detailRoot else { return }
+        // Same shell as the detail pane (buildDetail): controlBackground
+        // root, 17pt semibold title, 12pt secondary sub, circular close
+        // button top-trailing, content in a scroll stack below. Pinned
+        // to the detail pane edges so it replaces detail content at
+        // the pane width (560-720pt) and full pane height.
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: detailMinWidth, height: 480))
+        root.translatesAutoresizingMaskIntoConstraints = false
+        // Add to pane BEFORE activating root->pane constraints:
+        // activating them with no common ancestor hangs the layout loop.
+        pane.addSubview(root)
+        drawerView = root
+        root.wantsLayer = true
+        root.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+        notifHeader = label("Notifications — last 3 days (read-only)", size: 13, bold: true)
+        notifHeader.font = .systemFont(ofSize: 17, weight: .semibold)
+        notifHeader.maximumNumberOfLines = 2
+        notifHeader.setContentHuggingPriority(.required, for: .vertical)
+        notifHeader.setContentCompressionResistancePriority(.required, for: .vertical)
+        notifStatus = label("", size: 12, color: .secondaryLabelColor)
+        notifStatus.maximumNumberOfLines = 1
+        notifStatus.lineBreakMode = .byTruncatingTail
+        // Virtualized tile table: only visible tile cells exist
+        // (~8), not all 123 claim-everything stack tiles. Cells are
+        // NSBox cards styled exactly like comment cards.
+        let t = NotifTableView()
+        t.notifHandler = self
+        notifTable = t
+        notifTable.headerView = nil
+        notifTable.selectionHighlightStyle = .none
+        notifTable.intercellSpacing = NSSize(width: 0, height: 0)
+        notifTable.dataSource = self
+        notifTable.delegate = self
+        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("notif"))
+        col.width = detailMinWidth
+        col.minWidth = 200
+        col.resizingMask = [.autoresizingMask]
+        notifTable.addTableColumn(col)
+        notifScroll = scrollView(with: notifTable)
+        let closeBtn = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close notifications")!, target: self, action: #selector(closeDrawerClicked))
+        closeBtn.bezelStyle = .circular
+        closeBtn.controlSize = .small
+        closeBtn.toolTip = "Close notifications (Esc)"
+        closeBtn.translatesAutoresizingMaskIntoConstraints = false
+        closeBtn.setAccessibilityLabel("Close notifications")
+        root.addSubview(notifHeader)
+        root.addSubview(notifStatus)
+        root.addSubview(notifScroll)
+        root.addSubview(closeBtn)
+        NSLayoutConstraint.activate([
+            closeBtn.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
+            closeBtn.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            closeBtn.widthAnchor.constraint(equalToConstant: 24),
+            closeBtn.heightAnchor.constraint(equalToConstant: 24),
+            notifHeader.topAnchor.constraint(equalTo: root.topAnchor, constant: 12),
+            notifHeader.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
+            notifHeader.trailingAnchor.constraint(equalTo: closeBtn.leadingAnchor, constant: -8),
+            notifStatus.topAnchor.constraint(equalTo: notifHeader.bottomAnchor, constant: 8),
+            notifStatus.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
+            notifStatus.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
+            notifStatus.heightAnchor.constraint(equalToConstant: 20),
+            notifScroll.topAnchor.constraint(equalTo: notifStatus.bottomAnchor, constant: 8),
+            notifScroll.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
+            notifScroll.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
+            notifScroll.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
+            root.topAnchor.constraint(equalTo: pane.topAnchor),
+            root.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
+            root.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
+            root.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
+        ])
+        root.isHidden = true
+        drawerView = root
+    }
+
+    func refreshNotifContent() {
+        guard notifTable != nil, notifHeader != nil, notifStatus != nil, notifScroll != nil else { return }
+        let notifNowSig = "\(vm.notificationsDays)|\(vm.notificationsError ?? "")|" + vm.notifications.map { "\($0.timestamp ?? "")|\($0.title ?? "")|\(($0.body ?? "").hashValue)|\($0.prURL ?? "")|\($0.feature ?? "")|\($0.event ?? "")" }.joined(separator: ";")
+        if notifNowSig == notifSig, notifTable.numberOfRows > 0 { return }
+        notifSig = notifNowSig
+        notifHeights.removeAll()
+        notifHeader.stringValue = "Notifications — last \(vm.notificationsDays) days (read-only)"
+        if let err = vm.notificationsError, vm.notifications.isEmpty {
+            notifStatus.stringValue = "error: \(err)"
+            notifScroll.isHidden = true
+            return
+        }
+        if vm.notifications.isEmpty {
+            notifStatus.stringValue = "(no notifications in the last \(vm.notificationsDays) days)"
+            notifScroll.isHidden = true
+            return
+        }
+        notifStatus.stringValue = "\(vm.notifications.count) notifications"
+        notifScroll.isHidden = false
+        notifTable.reloadData()
+    }
+
+    func notifRowHeight(_ row: Int, width: CGFloat) -> CGFloat {
+        guard vm.notifications.indices.contains(row) else { return 62 }
+        let key = "\(row)|\(Int(width))"
+        if let hit = notifHeights[key] { return hit }
+        let n = vm.notifications[row]
+        let labelW = max(100, width - 28)
+        let title = n.title ?? ""
+        let titleFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        // boundingRect height under-reads NSTextField line height;
+        // scale up or the stack clips the first/last body line.
+        let titleH = title.isEmpty ? 0 : ceil((title as NSString).boundingRect(with: NSSize(width: labelW, height: 10000), options: [.usesLineFragmentOrigin], attributes: [.font: titleFont]).height) + 4
+        let body = n.body ?? ""
+        var bodyH: CGFloat = 0
+        if !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            bodyH = richTextHeight(body, width: labelW)
+        }
+        var h = 10 + 12 + titleH + 15 + 8 + 6 // card insets + title + meta row + cell insets + slack
+        if !title.isEmpty { h += 8 }
+        if bodyH > 0 { h += 8 + bodyH }
+        if notifHeights.count > 1024 { notifHeights.removeAll(keepingCapacity: true) }
+        notifHeights[key] = h
+        return h
+    }
+
+    // One notification tile cell. Style copies commentCard() in
+    // DetailView.swift exactly: NSBox card, textBackground fill,
+    // corner 10, hairline border, insets 10/12, spacing 8. Title and
+    // body word-wrap with no line limit (dynamic row height), so
+    // the tile grows instead of truncating. Table reuses cells:
+    // only visible tiles exist in memory.
+    func makeNotifTileCell(_ id: NSUserInterfaceItemIdentifier) -> NSView {
+        let holder = NSView()
+        holder.identifier = id
+        let card = NSBox()
+        card.boxType = .custom
+        card.borderWidth = 1
+        card.borderColor = NSColor.separatorColor.withAlphaComponent(0.65)
+        card.fillColor = NSColor.textBackgroundColor
+        card.cornerRadius = 10
+        card.titlePosition = .noTitle
+        card.translatesAutoresizingMaskIntoConstraints = false
+        let title = label("", size: 13, bold: true)
+        title.tag = 1
+        title.setContentCompressionResistancePriority(.required, for: .vertical)
+        let body = richBodyLabel("")
+        body.tag = 2
+        body.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        let meta = label("", size: 11, color: .secondaryLabelColor)
+        meta.tag = 3
+        meta.maximumNumberOfLines = 1
+        meta.lineBreakMode = .byTruncatingTail
+        meta.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let age = label("", size: 11, color: .secondaryLabelColor)
+        age.tag = 4
+        age.setContentHuggingPriority(.required, for: .horizontal)
+        let metaRow = hstack([meta, NSView(), age], spacing: 6)
+        (metaRow.arrangedSubviews[1] as NSView).widthAnchor.constraint(greaterThanOrEqualToConstant: 8).isActive = true
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 12, right: 12)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(title)
+        title.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
+        stack.addArrangedSubview(body)
+        body.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
+        stack.addArrangedSubview(metaRow)
+        metaRow.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
+        card.addSubview(stack)
+        stack.pinToSuperview()
+        holder.addSubview(card)
+        card.pinToSuperview(insets: NSEdgeInsets(top: 4, left: 4, bottom: 4, right: 4))
+        // Overlay button: selectable body labels swallow table
+        // mouseDowns, so the tile click goes through a button
+        // (tag set per row in configure). Same pattern as the
+        // old stack tiles.
+        let btn = NSButton(title: "", target: self, action: #selector(notifTileClicked))
+        btn.identifier = NSUserInterfaceItemIdentifier("notifTileBtn")
+        btn.isBordered = false
+        btn.translatesAutoresizingMaskIntoConstraints = false
+        btn.setAccessibilityLabel("Notification")
+        card.addSubview(btn)
+        btn.pinToSuperview()
+        return holder
+    }
+
+    @objc func notifTileClicked(sender: NSButton) {
+        openNotification(at: sender.tag)
+    }
+
+    func configureNotifTileCell(_ v: NSView, row: Int) {
+        guard vm.notifications.indices.contains(row),
+              let title = v.viewWithTag(1) as? NSTextField,
+              let body = v.viewWithTag(2) as? NSTextField,
+              let meta = v.viewWithTag(3) as? NSTextField,
+              let age = v.viewWithTag(4) as? NSTextField else { return }
+        let n = vm.notifications[row]
+        func findTileBtn(_ view: NSView) -> NSButton? {
+            if view.identifier?.rawValue == "notifTileBtn", let b = view as? NSButton { return b }
+            for s in view.subviews { if let b = findTileBtn(s) { return b } }
+            return nil
+        }
+        if let btn = findTileBtn(v) {
+            btn.tag = row
+            let ttl = (n.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            btn.setAccessibilityLabel(ttl.isEmpty ? "Notification \(row + 1)" : ttl)
+        }
+        title.stringValue = n.title ?? ""
+        let bodyText = n.body ?? ""
+        if bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body.attributedStringValue = NSAttributedString(string: "")
+        } else {
+            body.attributedStringValue = attributedCommentBodyCached(bodyText)
+        }
+        var metaParts: [String] = []
+        if let u = n.prURL, !u.isEmpty { metaParts.append(notifPRRef(u)) }
+        if let feat = n.feature, !feat.isEmpty { metaParts.append(feat) }
+        if let ev = n.event, !ev.isEmpty { metaParts.append(ev) }
+        if let sc = n.scope, !sc.isEmpty { metaParts.append(sc) }
+        meta.stringValue = metaParts.joined(separator: " · ")
+        var ageText = ""
+        if let ts = n.timestamp {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.dateFormat = "dd MMM HH:mm"
+            if let d = parseISO(ts) { ageText = f.string(from: d) }
+            let ageStr = ageString(ts)
+            ageText += ageText.isEmpty ? ageStr : " · \(ageStr)"
+        }
+        age.stringValue = ageText
+    }
+
+    func notifPRRef(_ urlString: String) -> String {
+        guard let u = URL(string: urlString) else { return urlString }
+        let comps = u.pathComponents.filter { $0 != "/" }
+        if comps.count >= 4, Int(comps[comps.count - 1]) != nil {
+            return "\(comps[1])#\(comps[comps.count - 1])"
+        }
+        return urlString
+    }
+
+    func openNotification(at row: Int) {
+        guard row >= 0, row < vm.notifications.count else { return }
+        let n = vm.notifications[row]
+        closeNotificationsPopover()
+        guard let urlString = n.prURL, !urlString.isEmpty else {
+            vm.notice = "no PR to open for this notification"
+            vm.fire()
+            return
+        }
+        if let pr = vm.features.flatMap(\.allPRs).first(where: { $0.url == urlString }) {
+            vm.selectedFeature = pr.feature.isEmpty ? nil : pr.feature
+            vm.selectPR(pr)
+            openDetailPane()
+        } else if let u = URL(string: urlString) {
+            NSWorkspace.shared.open(u)
+            vm.notice = "opened \(notifPRRef(urlString)) in browser"
+            vm.fire()
+        }
+    }
+
     // MARK: - Refresh UI
 
     func refreshUI() {
-        sidebarTable.reloadData()
-        prTable.reloadData()
+        let listSig = vm.features.map { "\($0.name)|\($0.openCount ?? -1)|\($0.prCount ?? -1)|\($0.worstStatus ?? "")" }.joined(separator: ";")
+            + "#" + vm.filteredPRs.map { "\($0.url)|\($0.title)|\($0.status)|\($0.ciCategory ?? "")|\($0.stack ?? -1)|\($0.stackBlocked == true)|\($0.blockedBy ?? -1)|\($0.unresolvedCount ?? -1)|\($0.selfReviewedAt != nil)|\($0.teamAskedAt != nil)|\($0.snoozed == true)|\($0.waitingSince ?? "")|\(($0.reviewers ?? []).joined(separator: ","))" }.joined(separator: ";")
+        if listSig != prListSig {
+            prListSig = listSig
+            sidebarTable.reloadData()
+            prTable.reloadData()
+        }
         // Restore PR selection by url after reload (no delegate fire).
         programmatic = true
         if let sel = vm.selectedPR, let idx = vm.filteredPRs.firstIndex(where: { $0.url == sel.url }) {
@@ -873,6 +1359,14 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
             bannerHeight.constant = 0
         }
 
+        if bellButton != nil {
+            let n = vm.notifications.count
+            bellButton.title = "\(n)"
+            let a11y = "Notifications (\(n) in last \(vm.notificationsDays) days)"
+            bellButton.setAccessibilityLabel(a11y)
+            bellButton.toolTip = a11y
+        }
+        if drawerView != nil, !drawerView.isHidden { refreshNotifContent() }
         footerLabel.stringValue = "\(vm.readyCount) ready · \(vm.blockedCount) blocked · polled \(ageString(vm.freshness?.generatedAt))"
         for item in prMenuActionItems { item.isEnabled = vm.selectedPR != nil }
         daemonLabel.stringValue = vm.daemon?.running == true ? "daemon ●" : "daemon ○"
@@ -912,7 +1406,25 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
     // MARK: - Table data source
 
     func numberOfRows(in tableView: NSTableView) -> Int {
-        tableView === sidebarTable ? vm.features.count + 1 : vm.filteredPRs.count
+        if tableView === notifTable { return vm.notifications.count }
+        if tableView === diffTable { return diffLines.count }
+        if tableView === commentsTable { return vm.selectedPR == nil ? 0 : (vm.comments?.items?.count ?? 0) }
+        return tableView === sidebarTable ? vm.features.count + 1 : vm.filteredPRs.count
+    }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        if tableView === notifTable {
+            // Column width, not bounds: bounds can be pre-layout
+            // window width, which under-estimates wrap height and
+            // clips titles in short rows.
+            let cw = tableView.tableColumns.first?.width ?? 0
+            return notifRowHeight(row, width: cw > 0 ? cw : tableView.bounds.width)
+        }
+        if tableView === commentsTable {
+            let cw = tableView.tableColumns.first?.width ?? 0
+            return commentsRowHeight(row, width: cw > 0 ? cw : tableView.bounds.width)
+        }
+        return tableView.rowHeight
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -922,6 +1434,49 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
             if v == nil { v = makeSidebarCell(id) }
             guard let v else { return nil }
             configureSidebarCell(v, row: row)
+            return v
+        }
+        if tableView === diffTable {
+            let id = NSUserInterfaceItemIdentifier("diffCell")
+            var v = tableView.makeView(withIdentifier: id, owner: self) as? NSView
+            if v == nil {
+                let holder = NSView()
+                holder.identifier = id
+                let l = label("", size: 12)
+                l.tag = 1
+                l.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+                l.maximumNumberOfLines = 1
+                l.lineBreakMode = .byTruncatingTail
+                l.drawsBackground = true
+                holder.addSubview(l)
+                l.pinToSuperview(insets: NSEdgeInsets(top: 1, left: 10, bottom: 1, right: 0))
+                v = holder
+            }
+            guard let cell = v else { return nil }
+            configureDiffCell(cell, row: row)
+            return cell
+        }
+        if tableView === commentsTable {
+            guard let items = vm.comments?.items, items.indices.contains(row) else { return nil }
+            let id = NSUserInterfaceItemIdentifier("commentCell")
+            var v = tableView.makeView(withIdentifier: id, owner: self) as? NSView
+            if v == nil {
+                v = NSView()
+                v?.identifier = id
+            }
+            guard let holder = v else { return nil }
+            for s in holder.subviews { s.removeFromSuperview() }
+            let card = commentCard(items[row])
+            holder.addSubview(card)
+            card.pinToSuperview(insets: NSEdgeInsets(top: 5, left: 8, bottom: 5, right: 8))
+            return holder
+        }
+        if tableView === notifTable {
+            let id = NSUserInterfaceItemIdentifier("notifTile")
+            var v = tableView.makeView(withIdentifier: id, owner: self) as? NSView
+            if v == nil { v = makeNotifTileCell(id) }
+            guard let v else { return nil }
+            configureNotifTileCell(v, row: row)
             return v
         }
         let id = NSUserInterfaceItemIdentifier("pr")
@@ -1032,6 +1587,7 @@ final class MainController: NSObject, NSTableViewDataSource, NSTableViewDelegate
     func tableViewSelectionDidChange(_ notification: Notification) {
         if programmatic { return }
         guard let tv = notification.object as? NSTableView else { return }
+        if tv === notifTable || tv === commentsTable || tv === diffTable { return } // notif mouseDown opens; comments/diff selection inert
         if tv === sidebarTable {
             let row = tv.selectedRow
             if row == 0 {
@@ -1077,6 +1633,33 @@ final class PRTableView: NSTableView {
         }
         handler.openDetailPane()
         return handler.prContextMenu(row: row)
+    }
+}
+
+// Notification tile table: single click opens (mouseDown), Enter
+// opens the keyboard-selected row, Esc closes (local monitor in
+// notificationsClicked). Arrow keys move selection natively.
+final class NotifTableView: NSTableView {
+    weak var notifHandler: MainController?
+
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        guard let handler = notifHandler else { return }
+        let pt = convert(event.locationInWindow, from: nil)
+        let row = row(at: pt)
+        if row >= 0 { handler.openNotification(at: row) }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 {
+            notifHandler?.closeNotificationsPopover()
+            return
+        }
+        if event.keyCode == 36 || event.keyCode == 76 {
+            let row = selectedRow
+            if row >= 0 { notifHandler?.openNotification(at: row); return }
+        }
+        super.keyDown(with: event)
     }
 }
 

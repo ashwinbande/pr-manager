@@ -15,10 +15,12 @@ extension MainController {
             detailPill.stringValue = ""
             detailPill.isHidden = true
             detailSub.stringValue = "Choose a PR from the list to see detail."
+            customActionButtons = []
             clearStack(overviewStack)
             overviewStack.addArrangedSubview(label("No PR selected.", size: 13, color: .secondaryLabelColor))
-            diffText.string = ""
-            clearStack(commentsStack)
+            diffLines = []
+            if diffTable != nil { diffStats.stringValue = ""; diffTable.reloadData() }
+            if commentsTable != nil { commentsTable.reloadData() }
             commentsHeader.stringValue = ""
             return
         }
@@ -29,6 +31,21 @@ extension MainController {
         for (i, v) in tabViews.enumerated() { v.isHidden = i != vm.detailTab.rawValue }
         tabSegment.selectedSegment = vm.detailTab.rawValue
         refreshDetailTabContent()
+    }
+
+    // Drop hidden tab contents so only the visible tab's views live
+    // (overview section cards are layer-backed surfaces; diff lines
+    // are retained strings). Data stays in vm; returning rebuilds.
+    func clearInactiveTabContent() {
+        if vm.detailTab != .overview {
+            clearStack(overviewStack)
+            overviewSig = ""
+        }
+        if vm.detailTab != .diff {
+            diffLines = []
+            diffSig = ""
+            if diffTable != nil { diffTable.reloadData() }
+        }
     }
 
     func refreshDetailTabContent() {
@@ -106,11 +123,38 @@ extension MainController {
     }
 
     func rebuildOverview() {
+        // Skip rebuild when the rendered data is unchanged (poll
+        // fires every 30s; rebuilding cards churns CPU + malloc).
+        if let d = vm.detail, let pr = vm.selectedPR {
+            var p = [pr.ref, d.status, "\(d.snapshotPresent == true)", "\(d.stack ?? -1)/\(d.stackTotal ?? -1)"]
+            if let sn = d.snapshot {
+                p += [sn.state ?? "", "\(sn.isDraft == true)", sn.mergeable ?? "", "\(sn.additions ?? -1)/\(sn.deletions ?? -1)/\(sn.changedFiles ?? -1)", sn.headRefName ?? "", sn.baseRefName ?? "", sn.updatedAt ?? "", "\(sn.unresolvedCount ?? -1)"]
+                p.append((sn.checks ?? []).map { "\($0.name ?? "")|\($0.conclusion ?? $0.status ?? "")|\($0.category ?? "")" }.joined(separator: ";"))
+                p.append((sn.latestReviews ?? []).map { "\($0.authorLogin ?? "")|\($0.state ?? "")|\($0.submittedAt ?? "")|\($0.changesRequested == true)" }.joined(separator: ";"))
+                p.append((sn.reviewRequests ?? []).map(\.label).joined(separator: ";"))
+            }
+            if let v = d.derivation {
+                p += [v.ciCategory ?? "", "\(v.requireCI == true)", v.reviewDecision ?? "", "\(v.approved == true)", "\(v.ready == true)", "\(v.effectiveChangesRequested == true)", "\(v.changesRequestedBypassed == true)", "\(v.conflicting == true)", "\(v.stackBlocked == true)"]
+                p.append((v.crReviewers ?? []).joined(separator: ";"))
+                p.append((v.blockingPRs ?? []).map(String.init).joined(separator: ";"))
+                p.append((v.failingChecks ?? []).joined(separator: ";"))
+            }
+            p.append((d.actions?.actions ?? []).map { "\($0.name ?? "")|\($0.level ?? "")|\($0.confirm == true)|\($0.kind ?? "")|\($0.preview)" }.joined(separator: ";"))
+            p += [d.selfReviewedAt ?? "", d.teamAskedAt ?? "", d.snoozedUntil ?? "", "\(d.snoozed == true)", d.waitingSince ?? ""]
+            if let n = d.stackNeighbors {
+                p.append("\(n.lower?.number ?? -1)|\(n.lower?.title ?? "")|\(n.lower?.stack ?? -1)|\(n.lower?.status ?? "")")
+                p.append("\(n.higher?.number ?? -1)|\(n.higher?.title ?? "")|\(n.higher?.stack ?? -1)|\(n.higher?.status ?? "")")
+            }
+            let sig = p.joined(separator: "\u{1f}")
+            if sig == overviewSig, !overviewStack.arrangedSubviews.isEmpty { return }
+            overviewSig = sig
+        }
         let capturedMaxY = max(0, (overviewScroll.documentView?.frame.height ?? 0) - overviewScroll.contentView.bounds.height)
         var fromTop = capturedMaxY - overviewScroll.contentView.bounds.origin.y
         let ref = vm.selectedPR?.ref
         if ref != overviewScrollRef { overviewScrollRef = ref; fromTop = 0 }
         clearStack(overviewStack)
+        customActionButtons = []
         func add(_ v: NSView) {
             overviewStack.addArrangedSubview(v)
             v.widthAnchor.constraint(equalTo: overviewStack.widthAnchor).isActive = true
@@ -137,6 +181,41 @@ extension MainController {
                 s.addArrangedSubview(kvRow("Diff size", "+\(sn.additions ?? 0) −\(sn.deletions ?? 0) (\(sn.changedFiles ?? 0) files)"))
                 s.addArrangedSubview(kvRow("Branch", "\(sn.headRefName ?? "—") → \(sn.baseRefName ?? "—")"))
                 s.addArrangedSubview(kvRow("Updated", "\(fmtDate(sn.updatedAt)) (\(ageString(sn.updatedAt)))"))
+            }
+            add(s)
+        }
+
+        // Custom actions for this PR (effective set from pr show).
+        // Buttons carry the config name; tooltip shows level/command.
+        do {
+            customActionButtons = []
+            let s = sectionStack(title: "Custom actions")
+            let acts = d.actions?.actions ?? []
+            if acts.isEmpty {
+                s.addArrangedSubview(label("No custom actions for this PR.", size: 13, color: .secondaryLabelColor))
+            } else {
+                for act in acts {
+                    guard let name = act.name, !name.isEmpty else { continue }
+                    let btn = actionButton(name, #selector(customActionClicked))
+                    btn.target = self
+                    btn.identifier = NSUserInterfaceItemIdentifier(name)
+                    btn.isEnabled = vm.selectedPR != nil
+                    btn.setAccessibilityLabel(name)
+                    var tipParts: [String] = []
+                    if let lvl = act.level, !lvl.isEmpty { tipParts.append("level: \(lvl)") }
+                    if act.confirm == true { tipParts.append("confirm: yes") }
+                    if !act.preview.isEmpty { tipParts.append(act.preview) }
+                    btn.toolTip = tipParts.joined(separator: "\n")
+                    customActionButtons.append(btn)
+                    var meta = act.level ?? ""
+                    if act.confirm == true { meta += meta.isEmpty ? "confirm" : " · confirm" }
+                    if act.kind == "notify" { meta += meta.isEmpty ? "notify" : " · notify" }
+                    let metaLabel = label(meta, size: 11, color: .secondaryLabelColor)
+                    s.addArrangedSubview(hstack([btn, metaLabel], spacing: 8))
+                }
+                if customActionButtons.isEmpty {
+                    s.addArrangedSubview(label("No custom actions for this PR.", size: 13, color: .secondaryLabelColor))
+                }
             }
             add(s)
         }
@@ -235,99 +314,129 @@ extension MainController {
     // MARK: Diff
 
     func refreshDiff() {
-        // Wide/tall document frame: viewport anchors to bottom after
-        // text replacement (same semantics as Overview scroll).
-        // Capture distance-from-top, restore after layout at x=0.
-        let capturedMaxY = max(0, diffText.frame.height - diffScroll.contentView.bounds.height)
-        let fromTop = capturedMaxY - diffScroll.contentView.bounds.origin.y
-        func scheduleRestore() {
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.diffScroll.layoutSubtreeIfNeeded()
-                let maxY = max(0, self.diffText.frame.height - self.diffScroll.contentView.bounds.height)
-                let y = max(0, maxY - fromTop)
-                self.diffScroll.contentView.setBoundsOrigin(NSPoint(x: 0, y: y))
-                self.diffScroll.reflectScrolledClipView(self.diffScroll.contentView)
-            }
-        }
+        guard diffTable != nil else { return }
+        let diffNowSig = vm.diff.map { "\(vm.selectedPR?.ref ?? "")|\($0.patch?.hashValue ?? 0)|\($0.additions ?? -1)|\($0.deletions ?? -1)|\($0.files ?? -1)" } ?? "loading:\(vm.selectedPR?.ref ?? "")|\(vm.diffError ?? "")"
+        if diffNowSig == diffSig, diffTable.numberOfRows == diffLines.count { return }
+        diffSig = diffNowSig
         guard let d = vm.diff else {
             if vm.selectedPR != nil {
-                diffText.string = "Loading diff… (runs gh pr diff)\n"
-                scheduleRestore()
+                diffLines = [vm.diffError.map { "Error: \($0)" } ?? "Loading diff… (runs gh pr diff)"]
+                diffStats.stringValue = ""
+                diffTable.reloadData()
             }
             return
         }
-        let patch = d.patch ?? ""
-        let attr = NSMutableAttributedString()
-        let mono = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-        let monoBold = NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold)
         if let adds = d.additions, let dels = d.deletions {
             let files = d.files.map { " · \($0) file\($0 == 1 ? "" : "s")" } ?? ""
-            let head = NSAttributedString(
-                string: "+\(adds) −\(dels)\(files)\n\n",
-                attributes: [.font: monoBold, .foregroundColor: NSColor.secondaryLabelColor])
-            attr.append(head)
+            diffStats.stringValue = "+\(adds) −\(dels)\(files)"
+        } else {
+            diffStats.stringValue = ""
         }
-        if patch.isEmpty {
-            attr.append(NSAttributedString(string: "No diff (empty patch).", attributes: [.font: mono, .foregroundColor: NSColor.secondaryLabelColor]))
-            diffText.textStorage?.setAttributedString(attr)
-            scheduleRestore()
-            return
-        }
-        for line in patch.components(separatedBy: "\n") {
-            var attrs: [NSAttributedString.Key: Any] = [.font: mono]
-            if line.hasPrefix("@@") {
-                attrs[.font] = monoBold
-                attrs[.foregroundColor] = NSColor.systemBlue
-                attrs[.backgroundColor] = NSColor.systemBlue.withAlphaComponent(0.10)
-            } else if line.hasPrefix("+++") || line.hasPrefix("---") {
-                attrs[.font] = monoBold
-                attrs[.foregroundColor] = NSColor.labelColor
-            } else if line.hasPrefix("+") {
-                attrs[.foregroundColor] = NSColor.systemGreen
-                attrs[.backgroundColor] = NSColor.systemGreen.withAlphaComponent(0.12)
-            } else if line.hasPrefix("-") {
-                attrs[.foregroundColor] = NSColor.systemRed
-                attrs[.backgroundColor] = NSColor.systemRed.withAlphaComponent(0.12)
-            } else if line.hasPrefix("diff --git") || line.hasPrefix("index ") {
-                attrs[.foregroundColor] = NSColor.secondaryLabelColor
-            } else {
-                attrs[.foregroundColor] = NSColor.labelColor.withAlphaComponent(0.85)
+        let patch = d.patch ?? ""
+        diffLines = patch.isEmpty ? ["No diff (empty patch)."] : patch.components(separatedBy: "\n")
+        diffTable.reloadData()
+        if !diffLines.isEmpty {
+            DispatchQueue.main.async { [weak self] in
+                self?.diffTable.scrollRowToVisible(0)
             }
-            attr.append(NSAttributedString(string: line + "\n", attributes: attrs))
         }
-        diffText.textStorage?.setAttributedString(attr)
-        scheduleRestore()
+    }
+
+    func configureDiffCell(_ v: NSView, row: Int) {
+        guard diffLines.indices.contains(row), let l = v.viewWithTag(1) as? NSTextField else { return }
+        let line = diffLines[row]
+        l.stringValue = line.isEmpty ? " " : line
+        let mono = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let monoBold = NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold)
+        if line.hasPrefix("@@") {
+            l.font = monoBold; l.textColor = .systemBlue; l.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.10)
+        } else if line.hasPrefix("+++") || line.hasPrefix("---") {
+            l.font = monoBold; l.textColor = .labelColor; l.backgroundColor = .textBackgroundColor
+        } else if line.hasPrefix("+") {
+            l.font = mono; l.textColor = .systemGreen; l.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.12)
+        } else if line.hasPrefix("-") {
+            l.font = mono; l.textColor = .systemRed; l.backgroundColor = NSColor.systemRed.withAlphaComponent(0.12)
+        } else if line.hasPrefix("diff --git") || line.hasPrefix("index ") {
+            l.font = mono; l.textColor = .secondaryLabelColor; l.backgroundColor = .textBackgroundColor
+        } else {
+            l.font = mono; l.textColor = NSColor.labelColor.withAlphaComponent(0.85); l.backgroundColor = .textBackgroundColor
+        }
     }
 
     // MARK: Comments
 
     func refreshComments() {
-        let capturedMaxY = max(0, (commentsScroll.documentView?.frame.height ?? 0) - commentsScroll.contentView.bounds.height)
-        var fromTop = capturedMaxY - commentsScroll.contentView.bounds.origin.y
+        guard commentsTable != nil else { return }
         let ref = vm.selectedPR?.ref
-        if ref != commentsScrollRef { commentsScrollRef = ref; fromTop = 0 }
-        clearStack(commentsStack)
-        guard let pr = vm.selectedPR else { return }
-        _ = pr
+        let refChanged = ref != commentsScrollRef
+        commentsScrollRef = ref
+        let commentsNowSig = "\(ref ?? "")|\(vm.commentsError ?? "")|\(vm.comments?.items?.count ?? -1)|\(vm.comments?.unresolvedThreads ?? -1)|\(replyThreadId ?? "")|" + (vm.comments?.items ?? []).map { "\($0.threadId ?? "")|\($0.kind ?? "")|\($0.state ?? "")|\($0.resolvedThread)|\($0.path ?? "")|\(($0.body ?? "").hashValue)|\(($0.replies ?? []).map { "\($0.author ?? "")|\(($0.body ?? "").hashValue)" }.joined(separator: ","))" }.joined(separator: ";")
+        let itemCount = vm.comments?.items?.count ?? 0
+        if commentsNowSig == commentsSig, commentsTable.numberOfRows == itemCount, !refChanged { return }
+        commentsSig = commentsNowSig
+        commentsHeights.removeAll(keepingCapacity: true)
+        guard vm.selectedPR != nil else {
+            commentsHeader.stringValue = ""
+            commentsEmptyLabel.isHidden = true
+            commentsTable.reloadData()
+            return
+        }
         guard let c = vm.comments, let items = c.items else {
-            commentsHeader.stringValue = "Loading comments… (live gh)"
-            commentsStack.addArrangedSubview(label("Loading…", size: 13, color: .secondaryLabelColor))
-            restoreScrollOrigin(commentsScroll, fromTop: fromTop)
+            if let err = vm.commentsError {
+                commentsHeader.stringValue = "Comments unavailable"
+                commentsEmptyLabel.stringValue = "Error: \(err)"
+            } else {
+                commentsHeader.stringValue = "Loading comments… (live gh)"
+                commentsEmptyLabel.stringValue = "Loading…"
+            }
+            commentsEmptyLabel.isHidden = false
+            commentsTable.reloadData()
             return
         }
         commentsHeader.stringValue = "\(items.count) items · \(c.unresolvedThreads ?? 0) unresolved threads"
         if items.isEmpty {
-            commentsStack.addArrangedSubview(label("No comments yet.", size: 13, color: .secondaryLabelColor))
-            restoreScrollOrigin(commentsScroll, fromTop: fromTop)
+            commentsEmptyLabel.stringValue = "No comments yet."
+            commentsEmptyLabel.isHidden = false
+            commentsTable.reloadData()
             return
         }
-        for item in items {
-            let card = commentCard(item)
-            commentsStack.addArrangedSubview(card)
-            card.widthAnchor.constraint(equalTo: commentsStack.widthAnchor, constant: -16).isActive = true
+        commentsEmptyLabel.isHidden = true
+        commentsTable.reloadData()
+        if refChanged, !items.isEmpty {
+            DispatchQueue.main.async { [weak self] in
+                self?.commentsTable.scrollRowToVisible(0)
+            }
         }
-        restoreScrollOrigin(commentsScroll, fromTop: fromTop)
+    }
+
+    func commentsRowHeight(_ row: Int, width: CGFloat) -> CGFloat {
+        guard let items = vm.comments?.items, items.indices.contains(row) else { return 60 }
+        let key = "\(row)|\(Int(width))|\(commentsSig.hashValue)"
+        if let hit = commentsHeights[key] { return hit }
+        let item = items[row]
+        let labelW = max(100, width - 36)
+        var h: CGFloat = 10 + 12 + 17 // card insets + header row
+        if let body = item.body, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            h += 8 + richTextHeight(body, width: labelW)
+        }
+        if let replies = item.replies, !replies.isEmpty {
+            var container: CGFloat = 16 + 8 * CGFloat(replies.count - 1)
+            for r in replies {
+                container += 15
+                if let b = r.body, !b.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    container += 2 + richTextHeight(b, width: max(80, labelW - 56))
+                }
+            }
+            h += 8 + container
+        }
+        if item.kind == "thread", item.threadId != nil {
+            h += 8 + (replyThreadId == item.threadId ? 58 : 24)
+        }
+        h += 10 + 6 // cell insets + slack
+        let total = ceil(h)
+        if commentsHeights.count > 1024 { commentsHeights.removeAll(keepingCapacity: true) }
+        commentsHeights[key] = total
+        return total
     }
 
     func commentCard(_ item: CommentItem) -> NSView {
@@ -366,8 +475,7 @@ extension MainController {
         header.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
 
         if let body = item.body, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let b = label(body, size: 13)
-            b.isSelectable = true
+            let b = richBodyLabel(body)
             b.alphaValue = dimmed ? 0.55 : 1.0
             stack.addArrangedSubview(b)
             b.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20).isActive = true
@@ -395,10 +503,10 @@ extension MainController {
                     label(ageString(r.createdAt), size: 11, color: .secondaryLabelColor),
                 ], spacing: 6))
                 if let b = r.body, !b.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    let bl = label(b, size: 13)
-                    bl.isSelectable = true
+                    let bl = richBodyLabel(b)
                     bl.alphaValue = dimmed ? 0.55 : 1.0
                     rl.addArrangedSubview(bl)
+                    bl.widthAnchor.constraint(equalTo: rl.widthAnchor).isActive = true
                 }
                 rs.addArrangedSubview(rl)
                 rl.widthAnchor.constraint(equalTo: rs.widthAnchor).isActive = true

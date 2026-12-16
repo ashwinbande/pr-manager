@@ -60,21 +60,52 @@ struct Client: Sendable {
         let p = Process()
         p.executableURL = binary
         p.arguments = argv
-        p.environment = ProcessInfo.processInfo.environment
+        // GUI apps launched from Finder inherit a minimal PATH
+        // (/usr/bin:/bin:...) without Homebrew, so `gh` (which the
+        // CLI execs for comments/diff) is not found. Append the
+        // standard locations to the child PATH.
+        var environ = ProcessInfo.processInfo.environment
+        let pathNow = environ["PATH"] ?? ""
+        let extraDirs = "/opt/homebrew/bin:/usr/local/bin"
+        if !pathNow.split(separator: ":").contains("/opt/homebrew/bin") {
+            environ["PATH"] = pathNow.isEmpty ? extraDirs + ":/usr/bin:/bin" : pathNow + ":" + extraDirs
+        }
+        p.environment = environ
         let outPipe = Pipe()
         let errPipe = Pipe()
         p.standardOutput = outPipe
         p.standardError = errPipe
         try p.run()
-        let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        if data.isEmpty {
-            let e = String(data: errData, encoding: .utf8) ?? ""
-            throw ClientError.processFailed("pr-manager \(args.joined(separator: " ")) produced no output (exit \(p.terminationStatus)).\n\(e)")
+        // Read both pipes concurrently: sequential reads deadlock
+        // if the child fills the stderr pipe while we block on
+        // stdout (and vice versa).
+        let outData = NSMutableData()
+        let errData = NSMutableData()
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global().async {
+            outData.append(outPipe.fileHandleForReading.readDataToEndOfFile())
+            group.leave()
         }
+        group.enter()
+        DispatchQueue.global().async {
+            errData.append(errPipe.fileHandleForReading.readDataToEndOfFile())
+            group.leave()
+        }
+        group.wait()
+        p.waitUntilExit()
+        let data = Data(outData)
+        let errBytes = Data(errData)
         let dec = JSONDecoder()
-        guard let env = try? dec.decode(Envelope<T>.self, from: data) else {
+        // On failure the CLI prints its JSON envelope to stderr
+        // with empty stdout (exit 3). Decode from whichever pipe
+        // carried the envelope so alerts show the clean message.
+        let payload = data.isEmpty ? errBytes : data
+        guard let env = try? dec.decode(Envelope<T>.self, from: payload) else {
+            if data.isEmpty {
+                let e = String(data: errBytes, encoding: .utf8) ?? ""
+                throw ClientError.processFailed("pr-manager \(args.joined(separator: " ")) produced no output (exit \(p.terminationStatus)).\(e.isEmpty ? "" : "\n" + e)")
+            }
             let s = String(data: data, encoding: .utf8) ?? ""
             throw ClientError.processFailed("Could not decode pr-manager output.\n\(String(s.prefix(800)))")
         }
@@ -113,6 +144,7 @@ struct Client: Sendable {
     func diff(_ ref: String) throws -> DiffData { try run(DiffData.self, args: ["pr", "diff", ref]) }
     func comments(_ ref: String) throws -> CommentsData { try run(CommentsData.self, args: ["pr", "comments", ref]) }
     func daemonStatus() throws -> DaemonStatusMini { try run(DaemonStatusMini.self, args: ["daemon", "status"]) }
+    func notifications() throws -> NotificationsData { try run(NotificationsData.self, args: ["notifications", "list"]) }
 
     func openPR(_ ref: String) throws { try runAny(args: ["pr", "open", ref]) }
     func markSelfReviewed(_ ref: String, unset: Bool) throws {
@@ -130,6 +162,15 @@ struct Client: Sendable {
         try runAny(args: a)
     }
     func merge(_ ref: String) throws { try runAny(args: ["pr", "merge", ref, "--yes"]) }
+    /// Queue a named custom action for a PR row. Daemon runs it in the
+    /// background; daemon-down refuses (exit via envelope error).
+    /// confirm:true actions need --yes or CLI exits 4 confirmation_required
+    /// with the rendered command in the hint — GUI confirms first.
+    func runAction(_ ref: String, name: String, confirmed: Bool) throws -> ActionRunReceipt {
+        var a = ["pr", "run-action", ref, name]
+        if confirmed { a += ["--yes"] }
+        return try run(ActionRunReceipt.self, args: a)
+    }
     func comment(_ ref: String, body: String) throws {
         try runAny(args: ["pr", "comment", ref, "--body-file", try writeTempBody(body)])
     }

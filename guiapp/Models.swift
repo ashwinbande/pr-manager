@@ -240,6 +240,7 @@ struct ShowData: Decodable {
     let derivation: Derivation?
     let stackNeighbors: StackNeighbors?
     let freshness: Freshness?
+    let actions: ActionsViewData?
     var ref: String { "\(repo)#\(number)" }
     enum CodingKeys: String, CodingKey {
         case url, number, title, repo, feature, status, snapshot, derivation, freshness
@@ -251,6 +252,60 @@ struct ShowData: Decodable {
         case snoozedUntil = "snoozed_until"
         case waitingSince = "waiting_since"
         case stackNeighbors = "stack_neighbors"
+        case actions
+    }
+}
+
+// MARK: - custom actions (pr show data.actions; internal/core ActionListEntry)
+// No per-action key binding exists in config (ActionConfig has no key
+// field); TUI `u` opens a picker menu, then j/k + Enter runs one.
+
+struct CustomAction: Decodable, Identifiable {
+    let name: String?
+    let level: String?
+    let on: String?
+    let confirm: Bool?
+    let kind: String?
+    let command: String?
+    let notifyTitle: String?
+    let notifyBody: String?
+    let timeoutSeconds: Int?
+    var id: String { name ?? "" }
+    var preview: String {
+        if kind == "notify" {
+            return [notifyTitle, notifyBody].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+        }
+        return command ?? ""
+    }
+    enum CodingKeys: String, CodingKey {
+        case name, level, on, confirm, kind, command
+        case notifyTitle = "notify_title"
+        case notifyBody = "notify_body"
+        case timeoutSeconds = "timeout_seconds"
+    }
+}
+
+struct ActionsViewData: Decodable {
+    let scope: String?
+    let feature: String?
+    let url: String?
+    let actions: [CustomAction]?
+}
+
+// MARK: - pr run-action receipt (internal/core ActionRunReceipt)
+
+struct ActionRunReceipt: Decodable {
+    let action: String?
+    let level: String?
+    let prURL: String?
+    let feature: String?
+    let queued: Bool?
+    let outcome: String?
+    let varName: String?
+    enum CodingKeys: String, CodingKey {
+        case action, level, feature, queued, outcome
+        case prURL = "pr_url"
+        case varName = "var"
     }
 }
 
@@ -303,6 +358,35 @@ struct CommentsData: Decodable {
     enum CodingKeys: String, CodingKey {
         case items
         case unresolvedThreads = "unresolved_threads"
+    }
+}
+
+// MARK: - notifications list (issue #29 data; mirrors internal/core Notification)
+
+struct NotificationItem: Decodable {
+    let timestamp: String?
+    let title: String?
+    let body: String?
+    let prURL: String?
+    let feature: String?
+    let source: String?
+    let action: String?
+    let event: String?
+    let scope: String?
+    let schedule: String?
+    let via: String?
+    enum CodingKeys: String, CodingKey {
+        case timestamp, title, body, feature, source, action, event, scope, schedule, via
+        case prURL = "pr_url"
+    }
+}
+
+struct NotificationsData: Decodable {
+    let notifications: [NotificationItem]?
+    let historyDays: Int?
+    enum CodingKeys: String, CodingKey {
+        case notifications
+        case historyDays = "history_days"
     }
 }
 
