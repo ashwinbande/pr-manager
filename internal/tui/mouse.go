@@ -34,6 +34,33 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if msg.Action == tea.MouseActionMotion {
 		return m, nil
 	}
+	// Search line (issue #32): click box focuses, click (x)
+	// clears + unfocuses. Any other left click unfocuses first,
+	// then the existing action below runs. Wheel never unfocuses.
+	if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
+		if m.searchLineVisible() && msg.Y == m.searchLineY() && msg.X >= 0 && msg.X < m.effectiveWidth() {
+			if cs, ce := m.searchClearSpanAt(m.effectiveWidth()); cs >= 0 && msg.X >= cs && msg.X < ce {
+				if m.searchKind() == searchNotifKind {
+					m.clearNotifSearch()
+				} else {
+					m.clearMainSearch()
+				}
+				return m, nil
+			}
+			if m.searchKind() == searchNotifKind {
+				m.searchNotifFocus = true
+				m.searchMainFocus = false
+			} else {
+				m.searchMainFocus = true
+				m.searchNotifFocus = false
+			}
+			return m, nil
+		}
+		if m.searchFocusedAny() {
+			m.searchMainFocus = false
+			m.searchNotifFocus = false
+		}
+	}
 	// Footer hints are the last terminal line. Phase 1 covers
 	// the tree/detail footers only (overlay/diff/comments got
 	// no footer clicks): a hint click routes through updateKey
@@ -43,6 +70,17 @@ func (m Model) updateMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		m.overlay == overlayNone && !m.diffOpen && !m.commentsOpen {
 		if key, ok := m.footerKeyAt(msg.X); ok {
 			return m.updateKey(key)
+		}
+		return m, nil
+	}
+	// Footer '/ search' click focuses the notifications search
+	// (issue #32); other overlay footers stay keyboard-only.
+	if m.overlay == overlayNotifications && msg.Action == tea.MouseActionPress &&
+		msg.Button == tea.MouseButtonLeft && msg.Y == m.effectiveHeight()-1 &&
+		msg.X >= 0 && msg.X < m.effectiveWidth() {
+		if key, ok := m.footerKeyAt(msg.X); ok && key.String() == "/" {
+			m.searchNotifFocus = true
+			return m, nil
 		}
 		return m, nil
 	}
@@ -199,6 +237,11 @@ func (m Model) mouseClick(msg tea.MouseMsg, zone mouseZone) (tea.Model, tea.Cmd)
 	}
 	idx, ok := m.rowAtY(msg.Y)
 	if !ok {
+		return m, nil
+	}
+	// Under an active filter, ancestor clicks are ignored
+	// entirely: no toggle, no cursor move (issue #32 review m1).
+	if m.mainFilterActive() && m.rows[idx].kind != rowPR {
 		return m, nil
 	}
 	m.clearNotice()

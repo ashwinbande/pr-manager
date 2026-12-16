@@ -1145,7 +1145,7 @@ func TestComposerTextPreservedAcrossTrackingReload(t *testing.T) {
 func TestHelpOverlay(t *testing.T) {
 	fake := &fakeGitHub{}
 	svc, st := newActionFixture(t, fake, "")
-	tm := startProgram(t, newTestModel(svc, st), 110, 40)
+	tm := startProgram(t, newTestModel(svc, st), 110, 46)
 	waitForText(t, tm, "Entity resolution")
 	sendKey(tm, "?")
 	waitForText(t, tm, "keymap (SPEC 9.2)", "refreshes the diff", "Shift+S", "daemon menu", "move feature down/up")

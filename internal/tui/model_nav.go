@@ -45,6 +45,19 @@ func (m Model) move(delta int) (tea.Model, tea.Cmd) {
 	if len(m.rows) == 0 {
 		return m, nil
 	}
+	if m.cursor < 0 {
+		for i, r := range m.rows {
+			if r.kind == rowPR {
+				m.cursor = i
+				break
+			}
+		}
+		if m.cursor < 0 {
+			m.cursor = 0
+		}
+		m.ensureVisible()
+		return m, nil
+	}
 	m.cursor += delta
 	if m.cursor < 0 {
 		m.cursor = 0
@@ -88,6 +101,9 @@ func (m Model) move(delta int) (tea.Model, tea.Cmd) {
 // setCollapsed collapses (expand=false, the h key) or expands
 // (expand=true, the l key) the selected feature/repo row.
 func (m Model) setCollapsed(expand bool) (tea.Model, tea.Cmd) {
+	if m.mainFilterActive() {
+		return m, nil
+	}
 	k := m.selectedCollapsible()
 	if k == nil {
 		return m, nil
@@ -107,6 +123,9 @@ func (m Model) setCollapsed(expand bool) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) toggleCollapse(k collapseKey) (tea.Model, tea.Cmd) {
+	if m.mainFilterActive() {
+		return m, nil
+	}
 	if m.collapsed[k] {
 		delete(m.collapsed, k)
 	} else {

@@ -29,6 +29,7 @@ func (m Model) commentsIsTyping() bool {
 // (selection lands on the latest message once loaded; c focuses the
 // box, Enter on a thread focuses it for a reply).
 func (m *Model) openCommentsDrawer(url string) tea.Cmd {
+	m.searchMainFocus = false
 	m.commentsOpen = true
 	m.diffOpen = false
 	m.detailOpen = false

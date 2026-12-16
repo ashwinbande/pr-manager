@@ -268,6 +268,15 @@ type Model struct {
 	notifDays    int
 	notifErr     string
 	notifCursor  int
+	// Search state (issue #32): one sticky query per view, session
+	// only. Focus is a text-entry state like a composer; leaving
+	// the view's scope turns focus off but keeps the query.
+	searchMain       string
+	searchMainFocus  bool
+	searchNotif      string
+	searchNotifFocus bool
+	notifSavedID     notifIdentity
+	notifSavedHas    bool
 	// Notification-pane marquee state (notifications.go
 	// stepNotifMarquee); notifMarqueeFor is cursor+1, 0 = none.
 	notifMarqueeOffset int

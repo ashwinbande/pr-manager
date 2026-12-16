@@ -95,7 +95,56 @@ func (m Model) selectedIdentity() (rowIdentity, bool) {
 // identity when it still exists (and is visible), else clamps
 // the previous index into range.
 func (m *Model) restoreSelection(id rowIdentity, index int) {
-	if id.kind == rowPR || id.feature != "" {
+	m.restoreSelectionWithIndex(id, id.feature != "" || id.kind == rowPR, index)
+}
+
+func (m *Model) restoreSelectionWithIndex(id rowIdentity, has bool, index int) {
+	if len(m.rows) == 0 {
+		if m.mainFilterActive() {
+			m.cursor = -1
+		} else {
+			m.cursor = 0
+		}
+		return
+	}
+	if m.mainFilterActive() {
+		// Filtered rule (issue #32): stay on same PR if it still
+		// matches; else first PR under the old ancestor if kept;
+		// else first PR row overall. Never an ancestor row.
+		if has && id.kind == rowPR {
+			for i, r := range m.rows {
+				if r.kind == rowPR && r.pr != nil && r.identity() == id {
+					m.cursor = i
+					return
+				}
+			}
+		}
+		if has && id.kind == rowFeature {
+			for i, r := range m.rows {
+				if r.kind == rowPR && r.feature == id.feature {
+					m.cursor = i
+					return
+				}
+			}
+		}
+		if has && id.kind == rowRepo {
+			for i, r := range m.rows {
+				if r.kind == rowPR && r.feature == id.feature && r.repo == id.repo {
+					m.cursor = i
+					return
+				}
+			}
+		}
+		for i, r := range m.rows {
+			if r.kind == rowPR {
+				m.cursor = i
+				return
+			}
+		}
+		m.cursor = 0
+		return
+	}
+	if has && (id.kind == rowPR || id.feature != "") {
 		for i, r := range m.rows {
 			if r.identity() == id {
 				m.cursor = i
@@ -105,7 +154,15 @@ func (m *Model) restoreSelection(id rowIdentity, index int) {
 	}
 	m.cursor = index
 	if m.cursor < 0 {
+		// No prior selection (e.g. cleared from zero matches):
+		// land on the first PR row when one is visible.
 		m.cursor = 0
+		for i, r := range m.rows {
+			if r.kind == rowPR {
+				m.cursor = i
+				break
+			}
+		}
 	}
 	if m.cursor >= len(m.rows) {
 		m.cursor = len(m.rows) - 1
@@ -120,9 +177,36 @@ func (m *Model) restoreSelection(id rowIdentity, index int) {
 // default excludes them), so they are hidden here too.
 func (m *Model) rebuildRows() {
 	m.rows = nil
+	tokens := m.mainSearchTokens()
+	filtered := len(tokens) > 0
 	for i := range m.view.Features {
 		f := m.view.Features[i]
 		fe := f
+		if filtered {
+			// Only ancestors with >=1 matching PR; force-expanded.
+			featStart := len(m.rows)
+			m.rows = append(m.rows, row{kind: rowFeature, feature: f.Name, featureEntry: &fe})
+			for j := range f.Repos {
+				re := f.Repos[j]
+				rp := re
+				repoStart := len(m.rows)
+				m.rows = append(m.rows, row{kind: rowRepo, feature: f.Name, repo: re.Repo, featureEntry: &fe, repoEntry: &rp})
+				for k := range re.PRs {
+					pr := re.PRs[k]
+					if !prMatchesTokens(&pr, tokens) {
+						continue
+					}
+					m.rows = append(m.rows, row{kind: rowPR, feature: f.Name, repo: re.Repo, featureEntry: &fe, pr: &pr})
+				}
+				if len(m.rows) == repoStart+1 {
+					m.rows = m.rows[:repoStart]
+				}
+			}
+			if len(m.rows) == featStart+1 {
+				m.rows = m.rows[:featStart]
+			}
+			continue
+		}
 		m.rows = append(m.rows, row{kind: rowFeature, feature: f.Name, featureEntry: &fe})
 		if m.collapsed[collapseKey{feature: f.Name}] {
 			continue
@@ -140,6 +224,14 @@ func (m *Model) rebuildRows() {
 			}
 		}
 	}
+	if len(m.rows) == 0 {
+		if filtered {
+			m.cursor = -1
+		} else {
+			m.cursor = 0
+		}
+		return
+	}
 	if m.cursor >= len(m.rows) {
 		m.cursor = len(m.rows) - 1
 	}
@@ -151,6 +243,10 @@ func (m *Model) rebuildRows() {
 // ensureVisible scrolls the tree offset so the cursor row is in
 // the rendered window for the current body height.
 func (m *Model) ensureVisible() {
+	if m.cursor < 0 {
+		m.offset = 0
+		return
+	}
 	treeH := m.treeVisibleRows()
 	if m.cursor < m.offset {
 		m.offset = m.cursor
@@ -317,7 +413,7 @@ func (m Model) noticeLineCount() int {
 }
 
 func (m Model) bodyHeight() int {
-	h := m.effectiveHeight() - m.headerLineCount() - m.noticeLineCount() - 1 // footer
+	h := m.effectiveHeight() - m.headerLineCount() - m.noticeLineCount() - m.searchLineCount() - 1 // footer
 	if h < 1 {
 		return 1
 	}
@@ -685,6 +781,13 @@ func styleWithBg(s lipgloss.Style, bg lipgloss.TerminalColor, active bool) lipgl
 	return s
 }
 
+func plainStForRow(bg lipgloss.TerminalColor, active, selected bool) lipgloss.Style {
+	if selected {
+		return lipgloss.NewStyle().Background(bg).Bold(true)
+	}
+	return styleWithBg(lipgloss.NewStyle(), bg, active)
+}
+
 func plainWithBg(active bool, bg lipgloss.TerminalColor, s string) string {
 	if !active {
 		return s
@@ -754,7 +857,7 @@ func (m Model) featureLineMode(r row, width int, selected, group bool) string {
 		}
 		return plainWithBg(active, bg, s)
 	}
-	open := !m.collapsed[collapseKey{feature: r.feature}]
+	open := !m.collapsed[collapseKey{feature: r.feature}] || m.mainFilterActive()
 	var b strings.Builder
 	b.WriteString(plain(m.arrow("", open)))
 	if icon := strings.TrimSpace(f.Icon); icon != "" && store.ValidIcon(icon) {
@@ -794,7 +897,7 @@ func (m Model) repoLineMode(r row, width int, selected, group bool) string {
 		return plainWithBg(active, bg, s)
 	}
 	re := r.repoEntry
-	open := !m.collapsed[collapseKey{feature: r.feature, repo: r.repo, repoLevel: true}]
+	open := !m.collapsed[collapseKey{feature: r.feature, repo: r.repo, repoLevel: true}] || m.mainFilterActive()
 	var b strings.Builder
 	b.WriteString(plain(m.arrow("  ", open)))
 	b.WriteString(plain(re.Repo))
@@ -914,8 +1017,18 @@ func (m Model) prLine(r row, width int, now time.Time, selected bool) string {
 	}
 
 	var b strings.Builder
-	b.WriteString(plain(prefix))
-	b.WriteString(plain(title))
+	hlBase := plainStForRow(bg, active, selected)
+	if toks := m.mainSearchTokens(); len(toks) > 0 {
+		b.WriteString(renderHighlighted(prefix, toks, hlBase))
+		titleToks := toks
+		if !pr.SnapshotPresent || pr.Title == "" {
+			titleToks = nil
+		}
+		b.WriteString(renderHighlighted(title, titleToks, hlBase))
+	} else {
+		b.WriteString(plain(prefix))
+		b.WriteString(plain(title))
+	}
 	b.WriteString(plain(gap))
 	for _, s := range segs {
 		b.WriteString(plain(" "))
@@ -949,6 +1062,13 @@ func (m Model) renderTree(width, height int) string {
 		return "loading…"
 	}
 	if len(m.rows) == 0 {
+		if m.mainFilterActive() {
+			cols0 := tableCols(width)
+			head0 := fitWidth(m.tableHeadingLine(cols0), width)
+			rule0 := fitWidth(tableRuleLine(cols0, false), width)
+			msg := truncateLine(fmt.Sprintf("(no PRs match \"%s\")", m.searchMain), width)
+			return head0 + "\n" + rule0 + "\n" + dimStyle.Render(msg)
+		}
 		return dimStyle.Render("(no PRs tracked)")
 	}
 	now := m.now()
@@ -1414,6 +1534,17 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 		return ""
 	}
 	plainSt := boldIf(styleWithBg(lipgloss.NewStyle(), bg, active), selected)
+	searchToks := m.mainSearchTokens()
+	hlPadCell := func(plain string, st lipgloss.Style, w int, toks []string) string {
+		return renderHighlighted(padCell(plain, w), toks, st)
+	}
+	hlScroll := func(plain string, w int, st lipgloss.Style, toks []string) string {
+		win := marqueeWindow(plain, w, m.marqueeOffset)
+		if tw := textWidth(win); tw < w {
+			win += strings.Repeat(" ", w-tw)
+		}
+		return renderHighlighted(win, toks, st)
+	}
 	// STATE cell: PR age first (when known), then CI circle, then
 	// flag icons (legend in help): ☾ snoozed · ✓ self-reviewed ·
 	// → team-asked · ◷ waiting · ? no-snapshot.
@@ -1447,16 +1578,20 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 			if selected {
 				// Rose ▌ marker takes the first cell; number
 				// segment fills the rest of the column.
-				parts = append(parts, selMarkerStyle().Render("▌")+plainSt.Render(padCell(fmt.Sprintf(" #%d", pr.Number), c.width-1)))
+				parts = append(parts, selMarkerStyle().Render("▌")+renderHighlighted(padCell(fmt.Sprintf(" #%d", pr.Number), c.width-1), searchToks, plainSt))
 			} else {
-				parts = append(parts, cell("num", fmt.Sprintf("  #%d", pr.Number), plainSt))
+				parts = append(parts, hlPadCell(fmt.Sprintf("  #%d", pr.Number), plainSt, c.width, searchToks))
 			}
 		case "title":
 			titleSt := styleWithBg(lipgloss.NewStyle().Foreground(titleFg).Bold(true), bg, active)
+			titleToks := searchToks
+			if !pr.SnapshotPresent || pr.Title == "" {
+				titleToks = nil
+			}
 			if selected && m.marqueeFor == pr.Number {
-				parts = append(parts, scrollCell(displayTitle(pr.Title, pr.SnapshotPresent), c.width, m.marqueeOffset, titleSt))
+				parts = append(parts, hlScroll(displayTitle(pr.Title, pr.SnapshotPresent), c.width, titleSt, titleToks))
 			} else {
-				parts = append(parts, cell("title", displayTitle(pr.Title, pr.SnapshotPresent), titleSt))
+				parts = append(parts, hlPadCell(displayTitle(pr.Title, pr.SnapshotPresent), titleSt, c.width, titleToks))
 			}
 		case "status":
 			parts = append(parts, cell("status", statusBadge(pr.Status), badgeStyleBg(pr.Status, bg, active)))
@@ -1477,10 +1612,14 @@ func (m Model) prTableLine(r row, cols []tableCol, now time.Time, selected bool)
 		case "blocked":
 			parts = append(parts, cell("blocked", blocked, warnStyleBg(bg, active)))
 		case "reviewers":
+			revToks := searchToks
+			if len(pr.Reviewers) == 0 {
+				revToks = nil
+			}
 			if selected && m.marqueeFor == pr.Number {
-				parts = append(parts, scrollCell(reviewersCellText(pr), c.width, m.marqueeOffset, plainSt))
+				parts = append(parts, hlScroll(reviewersCellText(pr), c.width, plainSt, revToks))
 			} else {
-				parts = append(parts, cell("reviewers", reviewersCellText(pr), plainSt))
+				parts = append(parts, hlPadCell(reviewersCellText(pr), plainSt, c.width, revToks))
 			}
 		}
 	}
@@ -1514,6 +1653,13 @@ func (m Model) renderTreeTableContent(width, height int) string {
 	}
 	if !m.loaded && m.loadErr == "" && len(m.rows) == 0 {
 		return "loading…"
+	}
+	if len(m.rows) == 0 && m.mainFilterActive() {
+		cols0 := tableCols(width)
+		rule0 := fitWidth(tableRuleLine(cols0, false), width)
+		head0 := fitWidth(m.tableHeadingLine(cols0), width)
+		msg := truncateLine(fmt.Sprintf("(no PRs match \"%s\")", m.searchMain), width)
+		return head0 + "\n" + rule0 + "\n" + dimStyle.Render(msg)
 	}
 	if len(m.rows) == 0 {
 		return dimStyle.Render("(no PRs tracked)")

@@ -51,14 +51,15 @@ func (m Model) notifTextAvail() int {
 // notifMarqueeOverflow is how far the cursor row's text overflows
 // the text column (0 = fits, no scrolling needed).
 func (m Model) notifMarqueeOverflow() int {
-	if m.notifCursor < 0 || m.notifCursor >= len(m.notifEntries) {
+	filtered := m.notifFilteredEntries()
+	if m.notifCursor < 0 || m.notifCursor >= len(filtered) {
 		return 0
 	}
 	avail := m.notifTextAvail()
 	if avail <= 0 {
 		return 0
 	}
-	over := textWidth(notifEntryText(m.notifEntries[m.notifCursor])) - avail
+	over := textWidth(notifEntryText(filtered[m.notifCursor])) - avail
 	if over < 0 {
 		return 0
 	}
@@ -107,6 +108,8 @@ const notificationTimeLayout = "02 Jan 15:04"
 
 func (m Model) openNotifications() (tea.Model, tea.Cmd) {
 	m.overlay = overlayNotifications
+	m.searchMainFocus = false
+	m.searchNotifFocus = false
 	m.notifEntries = nil
 	m.notifDays = 0
 	m.notifErr = ""
@@ -122,6 +125,7 @@ func (m Model) openNotifications() (tea.Model, tea.Cmd) {
 	}
 	m.notifEntries = view.Notifications
 	m.notifDays = view.HistoryDays
+	m.restoreNotifSelectionOnOpen()
 	m.notifMarqueeOffset, m.notifMarqueeHold, m.notifMarqueeFor = 0, 0, 0
 	if m.notifMarqueeOverflow() > 0 {
 		m.marqueeRunning = true
@@ -138,11 +142,15 @@ func (m *Model) moveNotifCursor(delta int) {
 	if m.notifCursor < 0 {
 		m.notifCursor = 0
 	}
-	if max := len(m.notifEntries) - 1; m.notifCursor > max {
+	if max := len(m.notifFilteredIndices()) - 1; m.notifCursor > max {
 		m.notifCursor = max
 	}
 	if m.notifCursor < 0 {
-		m.notifCursor = 0
+		if len(m.notifFilteredIndices()) == 0 && m.notifFilterActive() {
+			m.notifCursor = -1
+		} else {
+			m.notifCursor = 0
+		}
 	}
 	if m.notifCursor != before {
 		m.notifMarqueeOffset, m.notifMarqueeHold, m.notifMarqueeFor = 0, 0, 0
@@ -150,7 +158,13 @@ func (m *Model) moveNotifCursor(delta int) {
 }
 
 func (m Model) notificationsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.searchNotifFocus {
+		return m.handleSearchKey(msg)
+	}
 	switch msg.String() {
+	case "/":
+		m.searchNotifFocus = true
+		return m, nil
 	case "esc", "q":
 		m.closeOverlay()
 		return m, nil
@@ -161,10 +175,11 @@ func (m Model) notificationsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.moveNotifCursor(-1)
 		return m, nil
 	case "enter":
-		if len(m.notifEntries) == 0 {
+		filtered := m.notifFilteredEntries()
+		if len(filtered) == 0 || m.notifCursor < 0 || m.notifCursor >= len(filtered) {
 			return m, nil
 		}
-		entry := m.notifEntries[m.notifCursor]
+		entry := filtered[m.notifCursor]
 		if entry.PRURL == "" {
 			m.setNotice("no PR to open for this notification")
 			return m, nil
@@ -209,13 +224,23 @@ func (m Model) notificationsLines(width, height int) []string {
 		lines = append(lines, fmt.Sprintf("(no notifications in the last %d days)", days))
 		return lines
 	}
+	filtered := m.notifFilteredEntries()
+	if len(filtered) == 0 && m.notifFilterActive() {
+		msg := fmt.Sprintf("(no notifications match \"%s\")", m.searchNotif)
+		if width > 0 {
+			msg = truncateLine(msg, width)
+		}
+		lines = append(lines, msg)
+		return lines
+	}
 	// One physical line per entry: DATE column, then TITLE — BODY in
 	// the text column, truncated to the pane width (URL stays out;
 	// Enter opens it). Truncation keeps logical lines == screen
 	// lines, so the scroll window and the renderOverlay height cap
 	// agree.
-	rows := make([]string, len(m.notifEntries))
-	for i, n := range m.notifEntries {
+	rows := make([]string, len(filtered))
+	toks := m.notifSearchTokens()
+	for i, n := range filtered {
 		cursor := "  "
 		if i == m.notifCursor {
 			cursor = "› "
@@ -226,12 +251,26 @@ func (m Model) notificationsLines(width, height int) []string {
 		if i == m.notifCursor && width > notifPrefixWidth {
 			// Highlighted row: bold, and its text marquee-scrolls
 			// left through the text column (no ellipsis).
-			row = prefix + marqueeWindow(text, width-notifPrefixWidth, m.notifMarqueeOffset)
-			row = notifSelectedStyle.Render(row)
+			win := marqueeWindow(text, width-notifPrefixWidth, m.notifMarqueeOffset)
+			row = notifSelectedStyle.Render(prefix) + renderHighlighted(win, toks, notifSelectedStyle)
+		} else if width > notifPrefixWidth {
+			row = prefix + renderHighlighted(truncateRunes(text, width-notifPrefixWidth), toks, lipgloss.NewStyle())
 		} else {
-			row = prefix + text
+			// Tiny width (<= prefix): still bold the selected
+			// row; highlight applies to the visible text
+			// portion only (never the date prefix) — at
+			// width<=prefix that portion is empty, so only
+			// the width==0 path below highlights text.
+			base := lipgloss.NewStyle()
+			if i == m.notifCursor {
+				base = notifSelectedStyle
+			}
 			if width > 0 {
-				row = truncateLine(row, width)
+				plainRow := truncateLine(prefix+text, width)
+				row = base.Render(sliceByWidth(plainRow, 0, notifPrefixWidth)) +
+					renderHighlighted(sliceByWidth(plainRow, notifPrefixWidth, width), toks, base)
+			} else {
+				row = base.Render(prefix) + renderHighlighted(text, toks, base)
 			}
 		}
 		rows[i] = row

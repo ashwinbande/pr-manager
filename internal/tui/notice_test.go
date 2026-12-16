@@ -121,8 +121,11 @@ func TestNoticeLineAboveFooter(t *testing.T) {
 				t.Fatalf("last line = %q, want footer keys", plain(len(lines)-1))
 			}
 			if tc.notice != "" {
-				if got := plain(len(lines) - 2); !strings.Contains(got, tc.notice) {
-					t.Fatalf("second-to-last line = %q, want notice %q", got, tc.notice)
+				if got := plain(len(lines) - 2); !strings.HasPrefix(got, "/ ") {
+					t.Fatalf("second-to-last line = %q, want search line above footer", got)
+				}
+				if got := plain(len(lines) - 3); !strings.Contains(got, tc.notice) {
+					t.Fatalf("third-to-last line = %q, want notice %q (above search line)", got, tc.notice)
 				}
 			}
 		})
@@ -135,7 +138,7 @@ func TestStickyErrorNoticeWarnStyled(t *testing.T) {
 	m.width, m.height = 140, 30
 	m.setErrorNotice("approve failed: boom")
 	lines := strings.Split(m.View(), "\n")
-	raw := lines[len(lines)-2]
+	raw := lines[len(lines)-3]
 	if !strings.Contains(raw, "\x1b[") {
 		t.Fatalf("sticky notice line not styled: %q", raw)
 	}
@@ -145,7 +148,7 @@ func TestStickyErrorNoticeWarnStyled(t *testing.T) {
 	// Transient success notice stays plain.
 	m.setNotice("approved o/r#6005")
 	lines = strings.Split(m.View(), "\n")
-	if raw := lines[len(lines)-2]; raw != "approved o/r#6005" {
+	if raw := lines[len(lines)-3]; raw != "approved o/r#6005" {
 		t.Fatalf("transient notice line = %q, want plain text", raw)
 	}
 }
@@ -162,8 +165,11 @@ func TestViewSmallHeightWithNoticeNoOverflow(t *testing.T) {
 			t.Fatalf("h=%d: view lines = %d, want <= %d:\n%s", h, len(lines), h, m.View())
 		}
 		plain := stripANSI([]byte(m.View()))
-		if h >= 2 && !strings.Contains(plain, "already_merged") {
+		if h >= 3 && !strings.Contains(plain, "already_merged") {
 			t.Fatalf("h=%d: sticky notice truncated away:\n%s", h, plain)
+		}
+		if h == 2 && !strings.Contains(plain, "/ search") {
+			t.Fatalf("h=%d: search line truncated away (priority footer>search>notice):\n%s", h, plain)
 		}
 		if h >= 1 && !strings.Contains(plain, "j/k move") {
 			t.Fatalf("h=%d: footer truncated away:\n%s", h, plain)
@@ -174,8 +180,14 @@ func TestViewSmallHeightWithNoticeNoOverflow(t *testing.T) {
 				t.Fatalf("h=%d: last line = %q, want footer", h, last)
 			}
 			second := stripANSI([]byte(lines[len(lines)-2]))
-			if !strings.Contains(second, "already_merged") {
-				t.Fatalf("h=%d: second-to-last line = %q, want sticky notice", h, second)
+			if !strings.HasPrefix(second, "/ ") {
+				t.Fatalf("h=%d: second-to-last line = %q, want search line", h, second)
+			}
+			if h >= 3 {
+				third := stripANSI([]byte(lines[len(lines)-3]))
+				if !strings.Contains(third, "already_merged") {
+					t.Fatalf("h=%d: third-to-last line = %q, want sticky notice", h, third)
+				}
 			}
 		}
 	}

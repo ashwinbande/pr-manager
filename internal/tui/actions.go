@@ -419,6 +419,10 @@ func parseURLLines(s string) []string {
 // text/state (cancel semantics: nothing half-typed survives a cancel,
 // and nothing is submitted).
 func (m *Model) closeOverlay() {
+	if m.overlay == overlayNotifications {
+		m.saveNotifIdentity()
+		m.searchNotifFocus = false
+	}
 	m.overlay = overlayNone
 	m.composerKind = ""
 	m.composerURL = ""
@@ -468,6 +472,9 @@ func (m *Model) closeOverlay() {
 // (multi-rune KeyMsgs are typed/pasted text there, never folded into
 // sequential shortcut presses).
 func (m Model) overlayIsText() bool {
+	if m.overlay == overlayNotifications && m.searchNotifFocus {
+		return true
+	}
 	switch m.overlay {
 	case overlayComposer, overlayPrompt, overlayMulti:
 		return true

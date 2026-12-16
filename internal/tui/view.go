@@ -49,6 +49,11 @@ func (m Model) View() string {
 		}
 	}
 
+	if m.searchLineVisible() {
+		b.WriteString("\n")
+		b.WriteString(m.searchLineStyled(width))
+	}
+
 	b.WriteString("\n")
 	b.WriteString(m.footerStyled(width))
 
@@ -81,8 +86,21 @@ func (m Model) truncateLines(lines []string, height int) []string {
 		header++
 	}
 	reserve := 1 // footer
-	if m.notice != "" {
+	searchRes := m.searchLineCount()
+	if searchRes > 0 {
 		reserve++
+	}
+	// Tiny-height priority: footer > search > notice. Below
+	// height 3 the notice drops first.
+	if m.notice != "" && height >= 3 {
+		reserve++
+	}
+	if m.notice != "" && height < 3 {
+		// remove the notice line (third from end) from tail math
+		noticeIdx := len(lines) - 1 - searchRes - 1
+		if noticeIdx >= 0 && noticeIdx < len(lines) {
+			lines = append(append([]string{}, lines[:noticeIdx]...), lines[noticeIdx+1:]...)
+		}
 	}
 	tail := lines[len(lines)-reserve:]
 	if height <= reserve {
@@ -183,7 +201,7 @@ func (m Model) footerText() string {
 	case overlayLog:
 		return "j/k scroll · esc close"
 	case overlayNotifications:
-		return "j/k choose · enter open · esc close"
+		return "j/k choose · / search · enter open · esc close"
 	}
 	if m.commentsOpen {
 		if m.commentsTyping {
@@ -197,7 +215,7 @@ func (m Model) footerText() string {
 	if m.detailOpen {
 		return "j/k move · pgup/pgdn scroll detail · v close · . poll · ? help · q quit"
 	}
-	return "j/k move · J/K move feature · h/l collapse · v detail · d diff · o open · r re-request · a approve · c comments · m merge · u actions · . poll · ? help · q quit"
+	return "j/k move · / search · J/K move feature · h/l collapse · v detail · d diff · o open · r re-request · a approve · c comments · m merge · u actions · . poll · ? help · q quit"
 }
 
 // staleBanner is the persistent SPEC 9.3 banner: it carries the

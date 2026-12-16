@@ -323,7 +323,7 @@ func TestFooterSegmentsMatchRenderedText(t *testing.T) {
 	for _, s := range m.footerSegments() {
 		texts = append(texts, s.text)
 	}
-	want := []string{"j/k move", "J/K move feature", "h/l collapse", "v detail", "d diff", "o open",
+	want := []string{"j/k move", "/ search", "J/K move feature", "h/l collapse", "v detail", "d diff", "o open",
 		"r re-request", "a approve", "c comments", "m merge", "u actions", ". poll", "? help", "q quit"}
 	if strings.Join(texts, "|") != strings.Join(want, "|") {
 		t.Fatalf("footer segments = %v, want %v", texts, want)
@@ -332,7 +332,7 @@ func TestFooterSegmentsMatchRenderedText(t *testing.T) {
 	// segment model: at 160 cols the whole hint line renders
 	// before the summary. Derive positions from View() output
 	// and compare to footerSegments() starts.
-	wide := loadedMouseModel(t, 160, 24)
+	wide := loadedMouseModel(t, 220, 24)
 	lines := strings.Split(wide.View(), "\n")
 	last := stripANSI([]byte(lines[len(lines)-1]))
 	pos := 0 // byte offset into last
@@ -470,7 +470,7 @@ func TestFooterClickRAndQOpenConfirms(t *testing.T) {
 	}
 	_ = m
 	// Footer q: opens quit confirm; y quits.
-	m = loadedMouseModel(t, 160, 24)
+	m = loadedMouseModel(t, 220, 24)
 	next, _ = clickFooter(m, footerSegStart(t, m, "q"))
 	if next.overlay != overlayConfirm || next.confirmKind != "quit" {
 		t.Fatalf("footer q: overlay=%v kind=%q, want confirm/quit", next.overlay, next.confirmKind)
