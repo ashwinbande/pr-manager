@@ -1,8 +1,8 @@
 //! The Features tab (one card per feature) and the screen of one feature.
 
-use super::{Page, style::*};
+use super::{Page, home, style::*};
 use chrono::{DateTime, Utc};
-use prm_core::{Feature, Pr, Repo};
+use prm_core::{Feature, Pr, Repo, Row, RowKind};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
@@ -138,6 +138,27 @@ pub fn cards(
                 row.extend(words(repo));
             }
             page.lines.push(card.row(row, false));
+            // The repo's PRs, drawn as the Needs me tab draws an expanded row's PRs.
+            let group = Row {
+                title: String::new(),
+                prs: repo.prs.clone(),
+                feature: String::new(),
+                repo: None,
+                color: None,
+                icon: String::new(),
+                kind: RowKind::Pr,
+            };
+            let cols = pr_cols(&repo.prs, inner, now);
+            for p in 0..repo.prs.len() {
+                let e = home::Entry {
+                    section: home::WAITING,
+                    row: 0,
+                    child: Some(p),
+                };
+                let last = p + 1 == repo.prs.len();
+                let line = home::line(&group, &e, last, false, &cols, now, marquee);
+                page.lines.push(card.row(line, false));
+            }
         }
         if f.repos.is_empty() {
             page.lines
@@ -265,4 +286,18 @@ fn stack(pr: &Pr) -> String {
 
 fn age_of(pr: &Pr, now: DateTime<Utc>) -> String {
     oldest(std::iter::once(pr), now)
+}
+
+/// Widths of title, `#number`, status, age for `home::line`, as `home::columns` gives them.
+fn pr_cols(prs: &[Pr], inner: usize, now: DateTime<Utc>) -> [usize; 4] {
+    let widest = |of: &dyn Fn(&Pr) -> String| prs.iter().map(|p| of(p).width()).max().unwrap_or(0);
+    let count = widest(&|p| format!("#{}", p.number));
+    let detail = widest(&|p| pr_status(p).0.to_string());
+    let age = widest(&|p| age_of(p, now));
+    // icon 3 and dot 2 before the title; the gaps after it are 3, 2, 3.
+    let room = inner.saturating_sub(5 + count + detail + age + 8);
+    if room < 12 {
+        return [inner.saturating_sub(5), 0, 0, 0];
+    }
+    [room, count, detail, age]
 }

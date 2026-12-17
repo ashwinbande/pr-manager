@@ -103,20 +103,28 @@ impl App {
             };
             let start = page.lines.len();
             let when = vec![Span::styled(stamp(n.ts, &Local), BOLD)];
-            push(&mut page, card.top(when, vec![]), Some(i));
+            // The title sits on the top border, left of the date-time; `top` cuts it to fit.
+            let title = one_line(&n.title);
+            let title = if is_selected && !title.is_empty() {
+                marquee.cell(&title, card.title_avail(&when))
+            } else {
+                title
+            };
             let title_style = if is_selected {
                 fg(ACCENT).patch(BOLD)
             } else {
                 Style::new()
             };
-            let lines = [(one_line(&n.title), title_style), (one_line(&n.body), DIM)];
-            for (text, style) in lines.into_iter().filter(|(t, _)| !t.is_empty()) {
+            let top = card.top(vec![Span::styled(title, title_style)], when);
+            push(&mut page, top, Some(i));
+            let body = one_line(&n.body);
+            if !body.is_empty() {
                 let text = if is_selected {
-                    marquee.cell(&text, inner(width))
+                    marquee.cell(&body, inner(width))
                 } else {
-                    text
+                    body
                 };
-                let content = vec![Span::styled(text, style)];
+                let content = vec![Span::styled(text, DIM)];
                 push(&mut page, card.row(content, false), Some(i));
             }
             push(&mut page, card.bottom(), Some(i));

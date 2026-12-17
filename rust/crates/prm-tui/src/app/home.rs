@@ -166,7 +166,7 @@ fn columns(inbox: &Inbox, tab: usize, inner: usize, now: DateTime<Utc>) -> [usiz
     c
 }
 
-fn line(
+pub(super) fn line(
     row: &Row,
     e: &Entry,
     last: bool,

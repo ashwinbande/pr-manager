@@ -507,8 +507,8 @@ fn card_borders_line_up() {
             right += 1;
         }
     }
-    // 3 cards: 6 borders, plus 2 + 1 + 1 body lines.
-    assert_eq!(right, 10);
+    // 3 cards: 6 borders, plus 4 repo summary lines and 5 PR lines.
+    assert_eq!(right, 15);
 }
 
 #[test]
@@ -1143,6 +1143,27 @@ fn click_in_the_feature_tree() {
     assert_eq!(a.stack.len(), 1);
     click(&mut a, "Checkout page");
     assert!(matches!(a.stack.last(), Some(Screen::Pr(pr)) if pr.url.ends_with("/3")));
+}
+
+#[test]
+fn feature_card_lists_each_pr_under_its_repo() {
+    let (_d, mut a) = loaded("card-tree");
+    features_tab(&mut a);
+    let s = screen(&mut a, 100, 40);
+    has(&s, &["Cart schema", "#1", "Price rounding", "#2"]);
+    let line = s.lines().find(|l| l.contains("Cart schema")).unwrap();
+    assert!(line.contains("├─ "), "{line}");
+    assert!(s.contains("└─ "), "{s}");
+}
+
+#[test]
+fn click_on_a_pr_line_selects_its_feature_card() {
+    let (_d, mut a) = loaded("click-card-pr");
+    features_tab(&mut a);
+    click(&mut a, "Onboarding");
+    click(&mut a, "Price rounding");
+    click(&mut a, "Price rounding");
+    assert!(matches!(&a.stack[..], [Screen::Feature { name, .. }] if name == "Checkout revamp"));
 }
 
 #[test]
@@ -3008,6 +3029,27 @@ fn notifications_tab_lists_cards_newest_first() {
     let line = s.lines().position(|l| l.contains("Older one")).unwrap();
     let card_top = s.lines().position(|l| l.contains("╭")).unwrap();
     assert!(card_top < line);
+}
+
+#[test]
+fn notification_title_and_date_share_the_top_border() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let (_d, mut a) = action_app("notif-border", two_notifs(log));
+    notifs_tab(&mut a);
+    let s = screen(&mut a, 120, 50);
+    let when = DateTime::parse_from_rfc3339("2026-12-17T07:43:00Z").unwrap();
+    let first = super::notifications::stamp(when, &chrono::Local);
+    let top = s.lines().find(|l| l.contains("Merge window")).unwrap();
+    assert!(top.contains('╭'), "{top}");
+    assert!(top.contains(&first), "date on the title line\n{s}");
+    assert!(
+        top.find("Merge window") < top.find(&first),
+        "date right of title\n{top}"
+    );
+    assert!(
+        !s.lines()
+            .any(|l| l.contains("Merge window") && l.contains("PR is ready"))
+    );
 }
 
 #[test]
