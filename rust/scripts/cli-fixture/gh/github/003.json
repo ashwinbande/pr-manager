@@ -1,0 +1,34 @@
+{
+  "data": {
+    "repository": {
+      "p3": {
+        "number": 3,
+        "title": "Synthetic PR",
+        "url": "https://github.com/acme/api/pull/3",
+        "state": "OPEN",
+        "isDraft": false,
+        "mergeable": "MERGEABLE",
+        "reviewDecision": "APPROVED",
+        "headRefOid": "head3",
+        "baseRefOid": "base3",
+        "baseRefName": "main",
+        "headRefName": "feat/synthetic",
+        "author": {
+          "login": "alice"
+        },
+        "latestReviews": {
+          "nodes": []
+        },
+        "reviewRequests": {
+          "nodes": []
+        },
+        "reviewThreads": {
+          "nodes": []
+        },
+        "commits": {
+          "nodes": []
+        }
+      }
+    }
+  }
+}

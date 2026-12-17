@@ -1,0 +1,57 @@
+state_version: 1
+generated_at: 2026-05-20T10:00:00Z
+prs:
+  https://github.com/acme/api/pull/1:
+    snapshot: {state: MERGED, isDraft: true}
+  https://github.com/acme/api/pull/2:
+    snapshot: {state: CLOSED, mergeable: CONFLICTING}
+  https://github.com/acme/api/pull/3:
+    snapshot: {state: OPEN, isDraft: true, mergeable: CONFLICTING}
+  https://github.com/acme/api/pull/4:
+    snapshot:
+      state: OPEN
+      mergeable: CONFLICTING
+      checks: [{kind: CheckRun, status: COMPLETED, conclusion: FAILURE}]
+  https://github.com/acme/api/pull/5:
+    snapshot:
+      state: OPEN
+      reviewDecision: CHANGES_REQUESTED
+      checks: [{kind: StatusContext, state: ERROR}]
+  https://github.com/acme/api/pull/6:
+    snapshot:
+      state: OPEN
+      reviewDecision: CHANGES_REQUESTED
+      checks: [{state: SUCCESS}]
+  https://github.com/acme/api/pull/7:
+    snapshot: {state: OPEN, reviewDecision: APPROVED, checks: []}
+  https://github.com/acme/api/pull/8:
+    snapshot:
+      state: OPEN
+      reviewDecision: APPROVED
+      checks: [{kind: CheckRun, status: COMPLETED, conclusion: SUCCESS}]
+  https://github.com/acme/api/pull/9:
+    snapshot:
+      state: OPEN
+      reviewDecision: APPROVED
+      unresolvedThreadCount: 2
+      checks: [{kind: StatusContext, state: SUCCESS}]
+  https://github.com/acme/api/pull/10:
+    snapshot:
+      state: OPEN
+      checks: [{state: SUCCESS}]
+      reviewRequests: [{kind: User, login: alice}]
+  https://github.com/acme/api/pull/11:
+    snapshot:
+      state: OPEN
+      checks: [{state: SUCCESS}]
+  https://github.com/acme/api/pull/12:
+    snapshot:
+      state: OPEN
+      checks: [{state: SUCCESS}]
+  https://github.com/acme/web/pull/1:
+    snapshot: {state: OPEN}
+  https://github.com/acme/web/pull/2:
+    snapshot:
+      state: OPEN
+      reviewDecision: APPROVED
+      checks: [{state: SUCCESS}]

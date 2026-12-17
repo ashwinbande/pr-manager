@@ -1,0 +1,26 @@
+feature: auth
+repo: acme/app
+url: https://github.com/acme/app/pull/7
+require_ci: true
+tracked:
+  url: https://github.com/acme/app/pull/7
+  stack: 0
+  self_reviewed_at: "2026-03-01T08:00:00Z"
+config_reminder:
+  timeout_hours: 48
+  repeat_hours: 24
+steps:
+  - now: "2026-03-01T09:00:00Z"
+    pr: {number: 7, title: Add cache, url: "https://github.com/acme/app/pull/7", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [{name: build, kind: CheckRun, status: IN_PROGRESS, conclusion: "", startedAt: "2026-03-01T08:50:00Z"}], latestReviews: [], reviewRequests: [{kind: User, login: bob}], unresolvedThreadCount: 0}
+  - now: "2026-03-01T10:00:00Z"
+    pr: {number: 7, title: Add cache, url: "https://github.com/acme/app/pull/7", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [{name: build, kind: CheckRun, status: COMPLETED, conclusion: SUCCESS, completedAt: "2026-03-01T09:55:00Z", startedAt: "2026-03-01T08:50:00Z"}], latestReviews: [], reviewRequests: [{kind: User, login: bob}], unresolvedThreadCount: 0}
+  - now: "2026-03-01T11:00:00Z"
+    pr: {number: 7, title: Add cache, url: "https://github.com/acme/app/pull/7", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [{name: build, kind: CheckRun, status: COMPLETED, conclusion: SUCCESS, completedAt: "2026-03-01T09:55:00Z", startedAt: "2026-03-01T08:50:00Z"}], latestReviews: [], reviewRequests: [{kind: User, login: bob}], unresolvedThreadCount: 0}
+  - now: "2026-03-01T12:00:00Z"
+    pr: {number: 7, title: Add cache, url: "https://github.com/acme/app/pull/7", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [{name: build, kind: CheckRun, status: COMPLETED, conclusion: SUCCESS, completedAt: "2026-03-01T09:55:00Z", startedAt: "2026-03-01T08:50:00Z"}, {name: lint, kind: CheckRun, status: COMPLETED, conclusion: FAILURE, completedAt: "2026-03-01T11:55:00Z", startedAt: "2026-03-01T11:50:00Z"}], latestReviews: [], reviewRequests: [{kind: User, login: bob}], unresolvedThreadCount: 0}
+  - now: "2026-03-01T13:00:00Z"
+    pr: {number: 7, title: Add cache, url: "https://github.com/acme/app/pull/7", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [{name: build, kind: CheckRun, status: COMPLETED, conclusion: SUCCESS, completedAt: "2026-03-01T09:55:00Z", startedAt: "2026-03-01T08:50:00Z"}, {name: lint, kind: CheckRun, status: COMPLETED, conclusion: SUCCESS, completedAt: "2026-03-01T12:55:00Z", startedAt: "2026-03-01T12:50:00Z"}], latestReviews: [], reviewRequests: [{kind: User, login: bob}], unresolvedThreadCount: 0}
+  - now: "2026-03-01T14:00:00Z"
+    pr: {number: 7, title: Add cache, url: "https://github.com/acme/app/pull/7", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: APPROVED, headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [{name: build, kind: CheckRun, status: COMPLETED, conclusion: SUCCESS, completedAt: "2026-03-01T09:55:00Z", startedAt: "2026-03-01T08:50:00Z"}, {name: lint, kind: CheckRun, status: COMPLETED, conclusion: SUCCESS, completedAt: "2026-03-01T12:55:00Z", startedAt: "2026-03-01T12:50:00Z"}], latestReviews: [{authorLogin: alice, authorKind: User, state: APPROVED, submittedAt: "2026-03-01T13:58:00Z", commitOid: h1}], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T15:00:00Z"
+    pr: {number: 7, title: Add cache, url: "https://github.com/acme/app/pull/7", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: CHANGES_REQUESTED, headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [{name: build, kind: CheckRun, status: COMPLETED, conclusion: SUCCESS, completedAt: "2026-03-01T09:55:00Z", startedAt: "2026-03-01T08:50:00Z"}, {name: lint, kind: CheckRun, status: COMPLETED, conclusion: SUCCESS, completedAt: "2026-03-01T12:55:00Z", startedAt: "2026-03-01T12:50:00Z"}], latestReviews: [{authorLogin: alice, authorKind: User, state: APPROVED, submittedAt: "2026-03-01T13:58:00Z", commitOid: h1}, {authorLogin: carol, authorKind: User, state: CHANGES_REQUESTED, submittedAt: "2026-03-01T14:55:00Z", commitOid: h1}], reviewRequests: [], unresolvedThreadCount: 0}

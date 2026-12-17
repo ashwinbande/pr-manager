@@ -1,0 +1,33 @@
+feature: ui
+repo: acme/app
+url: https://github.com/acme/app/pull/21
+require_ci: false
+tracked:
+  url: https://github.com/acme/app/pull/21
+  stack: 0
+config_reminder:
+  timeout_hours: 48
+  repeat_hours: 24
+steps:
+  - now: "2026-03-01T09:00:00Z"
+    pr: {number: 21, title: Sidebar, url: "https://github.com/acme/app/pull/21", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T10:00:00Z"
+    pr: {number: 21, title: Sidebar, url: "https://github.com/acme/app/pull/21", state: OPEN, isDraft: true, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T11:00:00Z"
+    pr: {number: 21, title: Sidebar, url: "https://github.com/acme/app/pull/21", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T12:00:00Z"
+    pr: {number: 21, title: Sidebar v2, url: "https://github.com/acme/app/pull/21", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T13:00:00Z"
+    pr: {number: 21, title: Sidebar v2, url: "https://github.com/acme/app/pull/21", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: release, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T14:00:00Z"
+    pr: {number: 21, title: Sidebar v2, url: "https://github.com/acme/app/pull/21", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h2, baseRefOid: b1, baseRefName: release, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T15:00:00Z"
+    pr: {number: 21, title: Sidebar v2, url: "https://github.com/acme/app/pull/21", state: OPEN, isDraft: false, mergeable: CONFLICTING, reviewDecision: "", headRefOid: h2, baseRefOid: b1, baseRefName: release, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T16:00:00Z"
+    pr: {number: 21, title: Sidebar v2, url: "https://github.com/acme/app/pull/21", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h2, baseRefOid: b1, baseRefName: release, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T17:00:00Z"
+    pr: {number: 21, title: Sidebar v2, url: "https://github.com/acme/app/pull/21", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h2, baseRefOid: b1, baseRefName: release, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 2}
+  - now: "2026-03-01T18:00:00Z"
+    pr: {number: 21, title: Sidebar v2, url: "https://github.com/acme/app/pull/21", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h2, baseRefOid: b1, baseRefName: release, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T19:00:00Z"
+    pr: {number: 21, title: Sidebar v2, url: "https://github.com/acme/app/pull/21", state: MERGED, isDraft: false, mergeable: UNKNOWN, reviewDecision: "", headRefOid: h2, baseRefOid: b1, baseRefName: release, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}

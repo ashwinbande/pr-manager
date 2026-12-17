@@ -1,0 +1,31 @@
+# Offsets, fractions, archived feature, bad URL, canonical lookup, CR bypass. For rust/scripts/parity.sh.
+tracking_version: 1
+features:
+  - name: gone
+    archived: true
+    prs:
+      - url: https://github.com/acme/first-seen/pull/1
+  - name: empty
+    icon: "  🚀 "
+    color: blue
+  - name: live
+    icon:
+    reminder: {timeout_hours: 6}
+    prs:
+      - url: not-a-url
+      - url: https://github.com/acme/web/pull/9
+        self_reviewed_at: 2026-05-01T10:11:12.1200+05:30
+      - url: https://github.com/acme/api/pull/5
+        stack: 2
+        snoozed_until: 2099-06-02T00:00:00.000000001Z
+        team_asked_at: 2026-05-02T00:00:00-07:00
+      - url: https://github.com/acme/api/pull/4
+        stack: 1
+        snoozed_until: 2001-06-02T00:00:00Z
+      - url: https://github.com/acme/api/pull/6
+        stack: 3
+      - url: HTTPS://GitHub.com/acme/api/pull/7
+      - url: https://github.com/acme/first-seen/pull/2
+  - name: finished
+    prs:
+      - url: https://github.com/acme/api/pull/8

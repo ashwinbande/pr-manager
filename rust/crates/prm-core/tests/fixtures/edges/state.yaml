@@ -1,0 +1,46 @@
+state_version: 1
+generated_at: 2026-05-20T10:00:00.987+05:30
+poll_error: boom
+prs:
+  https://github.com/acme/web/pull/9:
+    waiting_since: 2026-05-03T04:05:06.5+05:30
+    snapshot:
+      state: OPEN
+      title: bad snapshot
+      checks: nope
+  https://github.com/acme/api/pull/4:
+    cr_reviewers: [Bob]
+    snapshot:
+      state: OPEN
+      title: rerequested
+      mergeable: null
+      reviewDecision: CHANGES_REQUESTED
+      createdAt: 2026-05-01T10:00:00.9+01:00
+      checks: [{kind: CheckRun, status: COMPLETED, conclusion: SUCCESS}]
+      latestReviews: [{authorLogin: alice, state: CHANGES_REQUESTED}]
+      reviewRequests: [{kind: User, login: ALICE}, {kind: User, login: bob}, {kind: Team, slug: core}]
+  https://github.com/acme/api/pull/5:
+    snapshot:
+      state: OPEN
+      title: blocked
+      reviewDecision: APPROVED
+      createdAt: 0001-01-01T00:00:00Z
+      checks: [{kind: StatusContext, state: SUCCESS}]
+      latestReviews: [{authorLogin: carol, state: APPROVED, submittedAt: 2026-05-02T00:00:00Z}]
+  https://github.com/acme/api/pull/6:
+    snapshot:
+      state: OPEN
+      isDraft: true
+      title: draft
+      unresolvedThreadCount: 3
+  https://github.com/acme/api/pull/7:
+    waiting_since: 2026-05-04T00:00:00Z
+    snapshot:
+      state: OPEN
+      title: found by canonical url
+      reviewDecision: CHANGES_REQUESTED
+      checks: [{kind: CheckRun, status: IN_PROGRESS}]
+  https://github.com/acme/api/pull/8:
+    snapshot:
+      state: MERGED
+      title: done

@@ -1,0 +1,21 @@
+feature: merge
+repo: acme/app
+url: https://github.com/acme/app/pull/77
+require_ci: false
+tracked:
+  url: https://github.com/acme/app/pull/77
+  stack: 0
+config_reminder:
+  timeout_hours: 48
+  repeat_hours: 24
+steps:
+  - now: "2026-03-01T09:00:00Z"
+    pr: {number: 77, title: Merge, url: "https://github.com/acme/app/pull/77", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T10:00:00Z"
+    pr: {number: 77, title: Merge, url: "https://github.com/acme/app/pull/77", state: OPEN, isDraft: false, mergeable: CONFLICTING, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T11:00:00Z"
+    pr: {number: 77, title: Merge, url: "https://github.com/acme/app/pull/77", state: OPEN, isDraft: false, mergeable: UNKNOWN, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T12:00:00Z"
+    pr: {number: 77, title: Merge, url: "https://github.com/acme/app/pull/77", state: OPEN, isDraft: false, mergeable: UNKNOWN, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T13:00:00Z"
+    pr: {number: 77, title: Merge, url: "https://github.com/acme/app/pull/77", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}

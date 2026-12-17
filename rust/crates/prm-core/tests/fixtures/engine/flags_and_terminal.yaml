@@ -1,0 +1,34 @@
+feature: infra
+repo: acme/app
+url: https://github.com/acme/app/pull/40
+require_ci: false
+tracked:
+  url: https://github.com/acme/app/pull/40
+  stack: 0
+config_reminder:
+  timeout_hours: 48
+  repeat_hours: 24
+steps:
+  - now: "2026-03-01T09:00:00Z"
+    pr: {number: 40, title: Queue, url: "https://github.com/acme/app/pull/40", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T10:00:00Z"
+    tracked:
+      url: https://github.com/acme/app/pull/40
+      stack: 0
+      self_reviewed_at: "2026-03-01T09:30:00Z"
+    pr: {number: 40, title: Queue, url: "https://github.com/acme/app/pull/40", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T11:00:00Z"
+    tracked:
+      url: https://github.com/acme/app/pull/40
+      stack: 0
+      self_reviewed_at: "2026-03-01T09:30:00Z"
+      team_asked_at: "2026-03-01T10:45:00Z"
+    pr: {number: 40, title: Queue, url: "https://github.com/acme/app/pull/40", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [{kind: User, login: bob}], unresolvedThreadCount: 0}
+  - now: "2026-03-01T12:00:00Z"
+    tracked:
+      url: https://github.com/acme/app/pull/40
+      stack: 0
+      team_asked_at: "2026-03-01T10:45:00Z"
+    pr: {number: 40, title: Queue, url: "https://github.com/acme/app/pull/40", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [{kind: User, login: bob}], unresolvedThreadCount: 0}
+  - now: "2026-03-01T13:00:00Z"
+    pr: {number: 40, title: Queue, url: "https://github.com/acme/app/pull/40", state: MERGED, isDraft: false, mergeable: UNKNOWN, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}

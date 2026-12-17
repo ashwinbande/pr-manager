@@ -1,0 +1,19 @@
+feature: payments
+repo: acme/app
+url: https://github.com/acme/app/pull/61
+require_ci: false
+tracked:
+  url: https://github.com/acme/app/pull/61
+  stack: 0
+config_reminder:
+  timeout_hours: 48
+  repeat_hours: 24
+steps:
+  - now: "2026-03-01T09:00:00Z"
+    pr: {number: 61, title: Refunds, url: "https://github.com/acme/app/pull/61", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: CHANGES_REQUESTED, headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [{authorLogin: alice, authorKind: User, state: CHANGES_REQUESTED, submittedAt: "2026-03-01T08:30:00Z", commitOid: h1}], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T10:00:00Z"
+    pr: {number: 61, title: Refunds, url: "https://github.com/acme/app/pull/61", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [{authorLogin: alice, authorKind: User, state: DISMISSED, submittedAt: "2026-03-01T08:30:00Z", commitOid: h1}], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T11:00:00Z"
+    pr: {number: 61, title: Refunds, url: "https://github.com/acme/app/pull/61", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [{name: build, kind: CheckRun, status: IN_PROGRESS, conclusion: "", startedAt: "2026-03-01T10:50:00Z"}], latestReviews: [{authorLogin: alice, authorKind: User, state: DISMISSED, submittedAt: "2026-03-01T08:30:00Z", commitOid: h1}], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T12:00:00Z"
+    pr: {number: 61, title: Refunds, url: "https://github.com/acme/app/pull/61", state: CLOSED, isDraft: false, mergeable: UNKNOWN, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [{name: build, kind: CheckRun, status: IN_PROGRESS, conclusion: "", startedAt: "2026-03-01T10:50:00Z"}], latestReviews: [{authorLogin: alice, authorKind: User, state: DISMISSED, submittedAt: "2026-03-01T08:30:00Z", commitOid: h1}], reviewRequests: [], unresolvedThreadCount: 0}

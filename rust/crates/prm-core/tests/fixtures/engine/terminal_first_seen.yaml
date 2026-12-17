@@ -1,0 +1,15 @@
+feature: legacy
+repo: acme/app
+url: https://github.com/acme/app/pull/50
+require_ci: true
+tracked:
+  url: https://github.com/acme/app/pull/50
+  stack: 0
+config_reminder:
+  timeout_hours: 48
+  repeat_hours: 24
+steps:
+  - now: "2026-03-01T09:00:00Z"
+    pr: {number: 50, title: Old, url: "https://github.com/acme/app/pull/50", state: MERGED, isDraft: false, mergeable: UNKNOWN, reviewDecision: APPROVED, headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [{name: build, kind: CheckRun, status: COMPLETED, conclusion: SUCCESS, completedAt: "2026-02-28T09:00:00Z"}], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T10:00:00Z"
+    pr: {number: 50, title: Old, url: "https://github.com/acme/app/pull/50", state: MERGED, isDraft: false, mergeable: UNKNOWN, reviewDecision: APPROVED, headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [{name: build, kind: CheckRun, status: COMPLETED, conclusion: SUCCESS, completedAt: "2026-02-28T09:00:00Z"}], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}

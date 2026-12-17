@@ -1,0 +1,6 @@
+config_version: 1
+poll_interval_seconds: 120
+repos:
+  - name: acme/api
+  - name: acme/web
+    require_ci: false

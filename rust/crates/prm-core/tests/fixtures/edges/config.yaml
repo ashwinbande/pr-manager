@@ -1,0 +1,8 @@
+config_version: 1
+poll_interval_seconds: 5
+reminder:
+  timeout_hours: 12
+repos:
+  - name: acme/api
+    require_ci: false
+  - name: acme/unused
