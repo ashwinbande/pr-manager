@@ -565,7 +565,7 @@ impl App {
                     let (inbox, open) = (&self.inbox, &self.expanded);
                     home::page(inbox, self.tab, open, search, selected, width, now, &mq)
                 } else {
-                    features::cards(&self.visible_features(), selected, width, now, &mq)
+                    features::cards(&self.visible_features(), selected, width, now, &mq, search)
                 };
                 let offset = self.cursors[self.tab].scroll_to(&page, visible);
                 (page, offset)

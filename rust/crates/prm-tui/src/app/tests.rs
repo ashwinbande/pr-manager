@@ -1012,6 +1012,43 @@ fn slash_filters_feature_cards() {
 }
 
 #[test]
+fn slash_hides_sibling_prs_in_feature_cards() {
+    let (_d, mut a) = loaded("search-prs");
+    features_tab(&mut a);
+    search(&mut a, "price");
+    let s = screen(&mut a, 120, 50);
+    has(&s, &["Price rounding", "matches 1 of 5 PRs"]);
+    lacks(&s, &["Cart schema", "Checkout page", "Coupon field"]);
+}
+
+#[test]
+fn highlight_marks_token_hits_ignoring_case() {
+    let parts = |query: &str, text: &str| {
+        let s = search::Search {
+            query: query.into(),
+            ..Default::default()
+        };
+        s.highlight(text, DIM)
+            .into_iter()
+            .map(|sp| (sp.content.to_string(), sp.style.fg == Some(YELLOW)))
+            .collect::<Vec<_>>()
+    };
+    let plain = |t: &str| (t.to_string(), false);
+    let hit = |t: &str| (t.to_string(), true);
+    // Overlapping tokens "abc" and "bcd" cover "AbCd" as one run.
+    assert_eq!(
+        parts("abc BCD", "xAbCdy"),
+        vec![plain("x"), hit("AbCd"), plain("y")]
+    );
+    // Multi-byte text: the cut falls on a char boundary.
+    assert_eq!(parts("ab", "é–ab"), vec![plain("é–"), hit("ab")]);
+    assert_eq!(parts("zz", "abc"), vec![plain("abc")]);
+    let off = search::Search::default().highlight("abc", DIM);
+    assert_eq!(off.len(), 1);
+    assert_eq!(off[0].style, DIM);
+}
+
+#[test]
 fn command_keys_are_text_while_editing() {
     let mut a = app(searchable());
     search(&mut a, "qjk /");

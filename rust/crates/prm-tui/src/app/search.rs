@@ -5,6 +5,7 @@ use super::style::*;
 use prm_core::Pr;
 use ratatui::{
     crossterm::event::KeyCode,
+    style::{Modifier, Style},
     text::{Line, Span},
 };
 use std::ops::Range;
@@ -61,6 +62,36 @@ impl Search {
         self.hits(&fields)
     }
 
+    /// `text` in spans. Where a query token occurs (ignoring case), the span is
+    /// `base` with yellow underline.
+    pub fn highlight(&self, text: &str, base: Style) -> Vec<Span<'static>> {
+        if !self.active() {
+            return vec![Span::styled(text.to_string(), base)];
+        }
+        let at: Vec<(usize, char)> = text.char_indices().collect();
+        let mut hit = vec![false; at.len()];
+        for token in self.query.split_whitespace() {
+            let n = token.chars().count();
+            for i in 0..at.len() {
+                if fold_starts(token, &text[at[i].0..]) {
+                    hit[i..i + n].fill(true);
+                }
+            }
+        }
+        let marked = base.patch(fg(YELLOW).add_modifier(Modifier::UNDERLINED));
+        let mut spans = Vec::new();
+        let mut start = 0;
+        for i in 1..=at.len() {
+            if i == at.len() || hit[i] != hit[start] {
+                let end = at.get(i).map_or(text.len(), |c| c.0);
+                let style = if hit[start] { marked } else { base };
+                spans.push(Span::styled(text[at[start].0..end].to_string(), style));
+                start = i;
+            }
+        }
+        spans
+    }
+
     /// The search line, and the columns of its `(x)` when there is something to clear.
     pub fn line(&self, width: usize, counts: &str) -> (Line<'static>, Option<Range<usize>>) {
         let prefix = "  / ";
@@ -100,13 +131,16 @@ impl Search {
 }
 
 fn fold_hit(token: &str, s: &str) -> bool {
+    s.char_indices().any(|(i, _)| fold_starts(token, &s[i..]))
+}
+
+/// Whether `s` begins with `token`, ignoring case.
+fn fold_starts(token: &str, s: &str) -> bool {
     let same = |a: char, b: char| {
         a == b || a.to_lowercase().eq(b.to_lowercase()) || a.to_uppercase().eq(b.to_uppercase())
     };
-    s.char_indices().any(|(i, _)| {
-        let mut rest = s[i..].chars();
-        token
-            .chars()
-            .all(|t| rest.next().is_some_and(|c| same(t, c)))
-    })
+    let mut rest = s.chars();
+    token
+        .chars()
+        .all(|t| rest.next().is_some_and(|c| same(t, c)))
 }

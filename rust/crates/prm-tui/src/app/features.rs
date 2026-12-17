@@ -1,6 +1,6 @@
 //! The Features tab (one card per feature) and the screen of one feature.
 
-use super::{Page, home, style::*};
+use super::{Page, home, search::Search, style::*};
 use chrono::{DateTime, Utc};
 use prm_core::{Feature, Pr, Repo, Row, RowKind};
 use ratatui::text::{Line, Span};
@@ -83,6 +83,7 @@ pub fn cards(
     width: usize,
     now: DateTime<Utc>,
     marquee: &Marquee,
+    search: &Search,
 ) -> Page {
     let mut page = Page::default();
     if features.is_empty() {
@@ -119,6 +120,15 @@ pub fn cards(
         };
         page.lines.push(card.top(head, right));
         for repo in &f.repos {
+            let shown: Vec<Pr> = repo
+                .prs
+                .iter()
+                .filter(|p| search.matches(p))
+                .cloned()
+                .collect();
+            if search.active() && shown.is_empty() {
+                continue;
+            }
             let mut row = vec![Span::raw(cell(short_repo(&repo.repo), name_w) + "  ")];
             let dots_used = dots_width(repo);
             row.extend(dots(repo));
@@ -141,7 +151,7 @@ pub fn cards(
             // The repo's PRs, drawn as the Needs me tab draws an expanded row's PRs.
             let group = Row {
                 title: String::new(),
-                prs: repo.prs.clone(),
+                prs: shown,
                 feature: String::new(),
                 repo: None,
                 color: None,
@@ -149,14 +159,14 @@ pub fn cards(
                 kind: RowKind::Pr,
             };
             let cols = pr_cols(&repo.prs, inner, now);
-            for p in 0..repo.prs.len() {
+            for p in 0..group.prs.len() {
                 let e = home::Entry {
                     section: home::WAITING,
                     row: 0,
                     child: Some(p),
                 };
-                let last = p + 1 == repo.prs.len();
-                let line = home::line(&group, &e, last, false, &cols, now, marquee);
+                let last = p + 1 == group.prs.len();
+                let line = home::line(&group, &e, last, false, &cols, now, marquee, search);
                 page.lines.push(card.row(line, false));
             }
         }

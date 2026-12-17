@@ -120,7 +120,16 @@ pub fn page(
                 page.focus = from..page.lines.len() + 1;
             }
             let last = entries.get(i + 1).is_none_or(|next| next.child.is_none());
-            let content = line(&all[e.row], e, last, is_selected, &cols, now, marquee);
+            let content = line(
+                &all[e.row],
+                e,
+                last,
+                is_selected,
+                &cols,
+                now,
+                marquee,
+                search,
+            );
             page.entries.resize(page.lines.len(), None);
             page.entries.push(Some(i));
             page.lines.push(card.row(content, is_selected));
@@ -166,6 +175,7 @@ fn columns(inbox: &Inbox, tab: usize, inner: usize, now: DateTime<Utc>) -> [usiz
     c
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn line(
     row: &Row,
     e: &Entry,
@@ -174,6 +184,7 @@ pub(super) fn line(
     cols: &[usize; 4],
     now: DateTime<Utc>,
     marquee: &Marquee,
+    search: &Search,
 ) -> Vec<Span<'static>> {
     let [title, count, detail, age] = cells(e.section, row, e.child, now);
     let (lead, prs) = match e.child {
@@ -197,12 +208,8 @@ pub(super) fn line(
     } else {
         cell(&title, cols[0])
     };
-    let mut spans = vec![
-        lead,
-        ci_dot(prs),
-        Span::raw(" "),
-        Span::styled(title_cell, title_style),
-    ];
+    let mut spans = vec![lead, ci_dot(prs), Span::raw(" ")];
+    spans.extend(search.highlight(&title_cell, title_style));
     if cols[1] > 0 {
         let detail_color = match e.section {
             0 if detail == "changes asked" => RED,
@@ -210,7 +217,12 @@ pub(super) fn line(
             2 => GREEN,
             _ => prs.first().map_or(GRAY, |p| pr_status(p).1),
         };
-        spans.push(Span::styled(format!("   {}  ", cell(&count, cols[1])), DIM));
+        let count = format!("   {}  ", cell(&count, cols[1]));
+        // Only a `#N` cell can match; `N PRs` is a label.
+        match prs {
+            [_] => spans.extend(search.highlight(&count, DIM)),
+            _ => spans.push(Span::styled(count, DIM)),
+        }
         spans.push(Span::styled(cell(&detail, cols[2]), fg(detail_color)));
         spans.push(Span::styled(format!("   {age:>w$}", w = cols[3]), DIM));
     }
