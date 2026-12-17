@@ -1872,6 +1872,181 @@ fn comments_with_200_items_open_at_the_latest() {
     has(&screen(&mut a, 120, 40), &["message 001"]);
 }
 
+/// The first screen line that carries the selection bar.
+fn bar_line(s: &str) -> Option<String> {
+    s.lines().find(|l| l.contains('┃')).map(str::to_string)
+}
+
+/// Opens the Comments tab of a PR with `items`, at the latest comment.
+fn comments_app(name: &str, items: Vec<TimelineItem>) -> (Dir, App) {
+    let (d, mut a) = pr_app(
+        name,
+        Fake {
+            items,
+            ..Default::default()
+        },
+    );
+    a.key(KeyCode::Tab);
+    a.key(KeyCode::Tab);
+    settle(&mut a);
+    (d, a)
+}
+
+/// Items: a 30-paragraph comment, then three short ones.
+fn tall_app(name: &str) -> (Dir, App) {
+    let body = (1..=30)
+        .map(|n| format!("para {n:02}"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    comments_app(
+        name,
+        vec![
+            item("comment", "ann", &body),
+            item("comment", "bo", "short one"),
+            item("comment", "cy", "short two"),
+            item("comment", "dee", "short three"),
+        ],
+    )
+}
+
+#[test]
+fn selection_bar_moves_with_k() {
+    let (_d, mut a) = comments_app(
+        "bar",
+        vec![
+            item("comment", "ann", "ann says hi"),
+            item("comment", "bo", "bo says hi"),
+            item("comment", "cy", "cy says hi"),
+        ],
+    );
+    assert!(bar_line(&screen(&mut a, 120, 40)).unwrap().contains("@cy"));
+    a.key(KeyCode::Char('k'));
+    let s = screen(&mut a, 120, 40);
+    assert!(bar_line(&s).unwrap().contains("@bo"), "{s}");
+    assert!(
+        !s.lines().any(|l| l.contains('┃') && l.contains("@cy")),
+        "{s}"
+    );
+}
+
+#[test]
+fn j_reaches_every_line_of_a_tall_comment() {
+    let (_d, mut a) = tall_app("tall-down");
+    screen(&mut a, 120, 30);
+    a.key(KeyCode::Char('g'));
+    let mut seen = String::new();
+    for _ in 0..80 {
+        seen += &screen(&mut a, 120, 30);
+        a.key(KeyCode::Char('j'));
+    }
+    for n in 1..=30 {
+        has(&seen, &[&format!("para {n:02}")]);
+    }
+}
+
+#[test]
+fn switch_tab_to_comments_opens_the_latest_in_view() {
+    let items: Vec<TimelineItem> = (1..=200)
+        .map(|n| item("comment", "ann", &format!("message {n:03}")))
+        .collect();
+    let (_d, mut a) = pr_app(
+        "switch-to",
+        Fake {
+            items,
+            ..Default::default()
+        },
+    );
+    a.switch_tab_to(2);
+    settle(&mut a);
+    let s = screen(&mut a, 120, 40);
+    has(&s, &["message 200"]);
+    assert!(bar_line(&s).unwrap().contains("@ann"), "{s}");
+}
+
+#[test]
+fn k_reaches_every_line_of_a_tall_comment() {
+    let (_d, mut a) = tall_app("tall-up");
+    screen(&mut a, 120, 30);
+    a.key(KeyCode::Char('G'));
+    let mut seen = String::new();
+    for _ in 0..80 {
+        seen += &screen(&mut a, 120, 30);
+        a.key(KeyCode::Up);
+    }
+    for n in 1..=30 {
+        has(&seen, &[&format!("para {n:02}")]);
+    }
+}
+
+#[test]
+fn wheel_notch_moves_the_view_three_lines() {
+    let (_d, mut a) = tall_app("wheel-notch");
+    screen(&mut a, 120, 30);
+    a.key(KeyCode::Char('g'));
+    let ev = |a: &mut App, kind| {
+        screen(a, 120, 30);
+        a.mouse(MouseEvent {
+            kind,
+            column: 5,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        });
+    };
+    let before: Vec<String> = screen(&mut a, 120, 30)
+        .lines()
+        .map(str::to_string)
+        .collect();
+    ev(&mut a, MouseEventKind::ScrollDown);
+    let after_s = screen(&mut a, 120, 30);
+    let after: Vec<String> = after_s.lines().map(str::to_string).collect();
+    // The timeline sits between the tab line and the composer's top border.
+    let first = before.iter().position(|l| l.contains("Overview")).unwrap() + 1;
+    let end = before.iter().position(|l| l.contains('╭')).unwrap();
+    // Every timeline row moves up by exactly 3.
+    for r in first..end - 3 {
+        assert_eq!(
+            after[r],
+            before[r + 3],
+            "row {r} after one notch\n{after_s}"
+        );
+    }
+    let bar = bar_line(&after_s).expect("bar still drawn");
+    assert!(!bar.contains("@bo") && !bar.contains("@dee"), "{after_s}");
+    assert!(after_s.lines().any(|l| l.contains('┃')), "{after_s}");
+}
+
+#[test]
+fn enter_after_a_far_wheel_replies_to_a_visible_comment() {
+    let items = (1..=12)
+        .map(|n| TimelineItem {
+            kind: "thread",
+            thread_id: format!("T{n}"),
+            path: "src/x.rs".into(),
+            line: n,
+            author: format!("u{n:02}"),
+            body: format!("note {n}"),
+            ..Default::default()
+        })
+        .collect();
+    let (_d, mut a) = comments_app("wheel-far", items);
+    for _ in 0..10 {
+        screen(&mut a, 120, 30);
+        a.mouse(MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 5,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        });
+    }
+    let s = screen(&mut a, 120, 30);
+    let bar = bar_line(&s).expect("bar on a visible comment");
+    let at = bar.find('@').expect("bar header has an author");
+    let who = bar[at..at + 4].to_string();
+    assert_ne!(who, "@u12", "{s}");
+    a.key(KeyCode::Enter);
+    has(&screen(&mut a, 120, 30), &[&format!("reply to {who}")]);
+}
+
 // --- Task 6: palette, dialogs, screens --------------------------------------
 
 fn action_app(name: &str, fake: Fake) -> (Dir, App) {

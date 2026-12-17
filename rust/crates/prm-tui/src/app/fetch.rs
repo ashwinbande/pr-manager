@@ -97,6 +97,7 @@ impl App {
                         pr.comments.target = None;
                         pr.comments.err = None;
                         pr.comments.selected = None;
+                        pr.comments.reveal = true;
                         (true, Some(url))
                     }
                     Err(e) => {

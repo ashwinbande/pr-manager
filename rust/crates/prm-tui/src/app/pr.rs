@@ -3,7 +3,7 @@
 //! sequence number plus the PR URL captured when the fetch (or the
 //! composer) started, so stale replies are discarded and dropped on `esc`.
 
-use super::comments::{CommentsState, composer_lines, timeline};
+use super::comments::{self, CommentsState, composer_lines};
 use super::{App, Screen, md::*, style::*};
 use chrono::{DateTime, Utc};
 use prm_core::{BodyInput, CommentsView, DiffResult, PrRef, Service, ShowView};
@@ -137,6 +137,8 @@ impl PrScreen {
                 send_seq: 0,
                 selected: None,
                 scroll: 0,
+                height: 0,
+                reveal: false,
                 cache: None,
                 draft: String::new(),
                 typing: false,
@@ -258,35 +260,7 @@ impl PrScreen {
                 format!("  comments error: {e} — r refresh"),
                 fg(RED),
             )),
-            State::Ready => {
-                let (lines, starts) = timeline(&mut self.comments, width);
-                let selected = self.comments.selected_index();
-                if let Some(sel) = selected
-                    && let Some(start) = starts.get(sel)
-                {
-                    let end = starts.get(sel + 1).copied().unwrap_or(lines.len());
-                    if *start < self.comments.scroll {
-                        self.comments.scroll = *start;
-                    } else if end > self.comments.scroll + timeline_h {
-                        self.comments.scroll = if end - start <= timeline_h {
-                            end - timeline_h
-                        } else {
-                            *start
-                        };
-                    }
-                }
-                self.comments.scroll = self
-                    .comments
-                    .scroll
-                    .min(lines.len().saturating_sub(timeline_h));
-                out.extend(
-                    lines
-                        .iter()
-                        .skip(self.comments.scroll)
-                        .take(timeline_h)
-                        .cloned(),
-                );
-            }
+            State::Ready => out.extend(comments::window(&mut self.comments, width, timeline_h)),
         }
         while out.len() < timeline_h {
             out.push(Line::raw(""));
@@ -473,6 +447,9 @@ impl App {
     fn switch_tab(&mut self, forward: bool) {
         if let Some(Screen::Pr(pr)) = self.stack.last_mut() {
             pr.tab = pr.tab.step(forward);
+            if pr.tab == PrTab::Comments {
+                pr.comments.reveal = true;
+            }
         }
         self.ensure_tab_fetch();
     }
@@ -482,31 +459,17 @@ impl App {
             return;
         };
         let c = &mut pr.comments;
-        let len = c.view().map_or(0, |v| v.items.len());
-        let page = self.visible.max(1);
         match code {
             KeyCode::Char('c') => {
                 c.target = None;
                 c.typing = true;
             }
-            KeyCode::Char('j') | KeyCode::Down | KeyCode::PageDown => {
-                let cur = c.selected_index().unwrap_or(0);
-                let step = if code == KeyCode::PageDown { page } else { 1 };
-                if len > 0 {
-                    c.selected = Some((cur + step).min(len - 1));
-                }
-            }
-            KeyCode::Char('k') | KeyCode::Up | KeyCode::PageUp => {
-                let cur = c.selected_index().unwrap_or(0);
-                let step = if code == KeyCode::PageUp { page } else { 1 };
-                c.selected = Some(cur.saturating_sub(step));
-            }
-            KeyCode::Char('g') | KeyCode::Home => c.selected = Some(0),
-            KeyCode::Char('G') | KeyCode::End => {
-                if len > 0 {
-                    c.selected = Some(len - 1);
-                }
-            }
+            KeyCode::Char('j') | KeyCode::Down => comments::down(c),
+            KeyCode::Char('k') | KeyCode::Up => comments::up(c),
+            KeyCode::PageDown => comments::page(c, true),
+            KeyCode::PageUp => comments::page(c, false),
+            KeyCode::Char('g') | KeyCode::Home => comments::top(c),
+            KeyCode::Char('G') | KeyCode::End => comments::bottom(c),
             KeyCode::Enter => {
                 let Some(sel) = c.selected_index() else {
                     return;
@@ -640,19 +603,7 @@ impl App {
                     pr.diff.scroll.saturating_sub(step)
                 }
             }
-            PrTab::Comments => {
-                let c = &mut pr.comments;
-                let len = c.view().map_or(0, |v| v.items.len());
-                if len == 0 {
-                    return;
-                }
-                let cur = c.selected_index().unwrap_or(0);
-                c.selected = Some(if down {
-                    (cur + step).min(len - 1)
-                } else {
-                    cur.saturating_sub(step)
-                });
-            }
+            PrTab::Comments => comments::wheel(&mut pr.comments, down),
         }
     }
 
@@ -741,6 +692,9 @@ impl App {
                 1 => PrTab::Diff,
                 _ => PrTab::Comments,
             };
+            if pr.tab == PrTab::Comments {
+                pr.comments.reveal = true;
+            }
         }
         self.ensure_tab_fetch();
     }
