@@ -43,7 +43,7 @@
 <!-- HERO -->
 <section class="hero" id="top">
   <div class="hero-copy">
-    <p class="eyebrow">Agent-first ★ · Hooks-first ★ · macOS · Local only · Go</p>
+    <p class="eyebrow">Agent-first ★ · Hooks-first ★ · macOS · Local only · Rust</p>
     <h1>Hooks that run your commands.<br><span class="accent">Agents that drive it all.</span></h1>
     <p class="lede">A small daemon watches your stacked PRs through your existing <code>gh</code> login — and when a review is
       approved, CI fails, a stack unblocks, or a review waits too long, it <strong>executes your hook: a shell command
@@ -58,7 +58,7 @@
     <ul class="hero-points">
       <li>✓ <strong>37 events</strong> — 28 PR + 9 feature — each can run <code>command:</code> or <code>notify:</code> actions you own</li>
       <li>✓ <strong>Agent-first:</strong> <code>commands --json</code> discovery, embedded skills, <code>agent setup</code>, honest <code>hint</code> errors</li>
-      <li>✓ No server, no database, no stored tokens · lean daemon idle ≈ 8.6 MB</li>
+      <li>✓ No server, no database, no stored tokens · lean daemon idle ≈ 9 MB</li>
     </ul>
   </div>
 
@@ -235,7 +235,7 @@ pr-manager pr show owner/my-app#7002 --json --require-fresh   # full derivation:
 <!-- INSTALL -->
 <section id="install" aria-labelledby="install-h">
   <h2 id="install-h">Install</h2>
-  <p>Requires <strong>Go</strong> (macOS 14+ assumed) and an authed <code>gh</code> at runtime. Pick a path — tabs are selectable, every block has a Copy button.</p>
+  <p>Requires a <strong>Rust toolchain</strong> (1.85+; edition 2024) and macOS 14+, plus an authed <code>gh</code> at runtime. Pick a path — tabs are selectable, every block has a Copy button.</p>
   <div class="tabs" data-tabs>
     <div class="tablist" role="tablist" aria-label="Install methods">
       <button role="tab" id="tab-build" aria-controls="panel-build" aria-selected="true">Build from source</button>
@@ -246,19 +246,18 @@ pr-manager pr show owner/my-app#7002 --json --require-fresh   # full derivation:
     <div role="tabpanel" id="panel-build" aria-labelledby="tab-build">
 <pre><code>git clone https://github.com/ashwinbande/pr-manager.git
 cd pr-manager
-go build -o pr-manager .
-go build -o pr-manager-daemon ./cmd/pr-manager-daemon
-./pr-manager --help</code></pre>
-      <p class="note">Two binaries side by side: the lean <code>pr-manager-daemon</code> (same poll loop, no TUI/markdown stack — a fraction of the idle RSS) and the main binary. <code>daemon install</code> prefers the sibling when present. <code>--version</code> shows the build revision on both.</p>
+cargo build --release --manifest-path rust/Cargo.toml
+rust/target/release/prm --help</code></pre>
+      <p class="note">Builds three binaries in <code>rust/target/release/</code>: <code>prm</code> (the CLI; bare <code>prm</code> opens the TUI), <code>prm-tui</code>, and the lean <code>prm-daemon</code> (same poll loop, no TUI stack — a fraction of the idle RSS). <code>--version</code> prints the crate version (<code>pr-manager 0.1.0</code>, <code>pr-manager-daemon 0.1.0</code>).</p>
     </div>
     <div role="tabpanel" id="panel-script" aria-labelledby="tab-script" hidden>
 <pre><code>scripts/install.sh                          # PREFIX=$HOME/.local/bin
 PREFIX=/opt/homebrew/bin scripts/install.sh</code></pre>
-      <p class="note">Builds both binaries to temp names in the prefix, renames them into place (never overwrites a running daemon binary in place — launchd can SIGKILL that), then runs <code>pr-manager daemon install</code>.</p>
+      <p class="note">Builds all three binaries plus the notify bundle into the prefix, links <code>pr-manager → prm</code> and <code>pr-manager-daemon → prm-daemon</code>, then runs <code>prm daemon install</code>. Binaries are copied to temp names and renamed into place (never overwrites a running daemon binary in place — launchd can SIGKILL that).</p>
     </div>
     <div role="tabpanel" id="panel-notify" aria-labelledby="tab-notify" hidden>
-<pre><code>scripts/build-notify-app.sh ./pr-manager-notify.app   # requires swiftc + iconutil (Xcode CLT)</code></pre>
-      <p class="note">Gives <code>notify:</code> actions your own app icon via <code>UNUserNotificationCenter</code>. Without the bundle the daemon falls back to <code>osascript</code> with a generic Script Editor icon. Keep the bundle in a stable folder (e.g. <code>~/Applications/</code>) and allow pr-manager in System Settings → Notifications on first run.</p>
+<pre><code>rust/scripts/build-notify-app.sh ./pr-manager-notify.app   # requires swiftc + iconutil (Xcode CLT)</code></pre>
+      <p class="note">Gives <code>notify:</code> actions your own app icon via <code>UNUserNotificationCenter</code>. <code>scripts/install.sh</code> builds it automatically and puts it beside the binaries, where the daemon looks for it. Without the bundle the daemon falls back to <code>osascript</code> with a generic Script Editor icon. Allow <strong>pr-manager-notify</strong> in System Settings → Notifications on first run.</p>
     </div>
     <div role="tabpanel" id="panel-completion" aria-labelledby="tab-completion" hidden>
 <pre><code># bash
@@ -553,7 +552,7 @@ pr-manager daemon uninstall   # removes the plist and unloads the agent</code></
   <div class="grid3">
     <article class="card"><h3>Poll, with backoff</h3><p>Immediate poll at start, then per <code>poll_interval_seconds</code> clamped 15–3600s, doubling on <code>gh</code> failure up to 15 min. Any TUI/CLI GitHub write signals an immediate re-poll.</p></article>
     <article class="card"><h3>Stale is labelled, never hidden</h3><p>With no daemon installed the TUI/CLI still work on the last snapshot. <code>--require-fresh</code> exits 5 rather than letting you act on old state.</p></article>
-    <article class="card"><h3>Lean binary option</h3><p><code>daemon install</code> points launchd at the <code>pr-manager-daemon</code> sibling when present (same loop, no TUI stack linked) and warns when falling back. <code>doctor</code> fails if the plist’s binary is missing.</p></article>
+    <article class="card"><h3>Lean binary option</h3><p><code>daemon install</code> points launchd at the <code>prm-daemon</code> sibling of <code>prm</code> when present (same loop, no TUI stack linked) and warns when falling back. <code>doctor</code> fails if the plist’s binary is missing.</p></article>
   </div>
   <h3>Merged PRs: keep or remove?</h3>
   <p>Default <code>on_merged: keep</code> — merged PRs stay tracked. Set <code>remove</code> per feature and, after its <code>pr_merged</code> hooks run, the daemon deletes the entry (hooks/vars included, stack renumbered; the feature stays). Closed-unmerged PRs are never auto-removed. Caveats: flipping <code>keep→remove</code> deletes already-merged PRs on the next poll, and removal defers if that poll's hooks failed or were skipped.</p>
@@ -587,9 +586,9 @@ pr-manager skills add pr-manager       # copy a guide into the folder your agent
 <section aria-labelledby="budgets-h" id="budgets">
   <h2 id="budgets-h">Budgets &amp; honest limits</h2>
   <div class="grid3">
-    <article class="card stat"><p class="big">7.7 MB</p><p>Daemon idle peak RSS (budget &lt;25 MB). Lean daemon binary re-measured 8.6 MB; main binary 24 MB (TUI markdown stack). During a full 54-PR poll, <code>ps</code> RSS peaks ≈28 MB and plateaus there (live heap after a poll &lt;1 MB; the gap is released-but-unreclaimed pages). Measured on the owner’s Mac, 2026-12-11/12.</p></article>
-    <article class="card stat"><p class="big">13.1 MB</p><p>TUI idle at a synthetic 55-PR tree (budget &lt;40 MB).</p></article>
-    <article class="card stat"><p class="big">≈10 s</p><p>One poll of 54 tracked PRs across 6 repos: 6 GraphQL requests on a healthy network.</p></article>
+    <article class="card stat"><p class="big">9.2 MB</p><p>Daemon idle RSS (budget &lt;25 MB), <code>ps</code> RSS sampled across a full poll with 17 tracked PRs. Measured on the owner’s Mac, 2026-12-18.</p></article>
+    <article class="card stat"><p class="big">6.8 MB</p><p>TUI idle at a synthetic 54-PR tree (budget &lt;40 MB). Measured 2026-12-18.</p></article>
+    <article class="card stat"><p class="big">≈10 s</p><p>One poll: one batched GraphQL request per repo (6 for a 6-repo, 54-PR stack) — about 10 s on a healthy network.</p></article>
   </div>
   <h3>Limitations / non-goals (by design)</h3>
   <ul class="limits">
@@ -599,7 +598,7 @@ pr-manager skills add pr-manager       # copy a guide into the folder your agent
     <li>No built-in Slack/email posting — only via your own <code>command:</code> hooks (plus built-in OS <code>notify:</code>).</li>
     <li><code>github.com</code> only — GitHub Enterprise hosts need a schema change (deferred).</li>
     <li>Polling can miss approve→comment→approve inside one interval (<code>latestReviews</code> is latest-per-author).</li>
-    <li>macOS-first: on Linux only notifications are supported (via <code>notify-send</code>); the tracker itself is cross-platform Go.</li>
+    <li>macOS only: <code>daemon install</code> writes a launchd agent, and releases ship darwin arm64/amd64 tarballs only.</li>
   </ul>
 </section>
 
@@ -617,8 +616,8 @@ pr-manager skills add pr-manager       # copy a guide into the folder your agent
 
 <section class="final-cta" aria-labelledby="cta-h">
   <h2 id="cta-h">Close the tabs. Keep the stack.</h2>
-  <pre><code>go build -o pr-manager . &amp;&amp; go build -o pr-manager-daemon ./cmd/pr-manager-daemon
-pr-manager config init &amp;&amp; pr-manager doctor &amp;&amp; pr-manager daemon install</code></pre>
+  <pre><code>git clone https://github.com/ashwinbande/pr-manager.git &amp;&amp; cd pr-manager &amp;&amp; scripts/install.sh
+pr-manager config init &amp;&amp; pr-manager doctor</code></pre>
   <p><a class="btn primary" href="#install">Install ↑</a> <a class="btn" href="https://github.com/ashwinbande/pr-manager">GitHub repo ↗</a></p>
 </section>
 </main>

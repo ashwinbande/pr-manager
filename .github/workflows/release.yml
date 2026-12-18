@@ -25,14 +25,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { goos: darwin, goarch: arm64, target: aarch64-apple-darwin }
-          - { goos: darwin, goarch: amd64, target: x86_64-apple-darwin }
+          - { platform: darwin, arch: arm64, target: aarch64-apple-darwin }
+          - { platform: darwin, arch: amd64, target: x86_64-apple-darwin }
     steps:
       - uses: actions/checkout@v4
       - name: Build tarball
         env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
           TARGET: ${{ matrix.target }}
           VERSION: ${{ github.ref_name }}
         run: |
@@ -40,7 +40,7 @@ jobs:
           rustup target add "$TARGET"
           cargo build --release --manifest-path rust/Cargo.toml --target "$TARGET"
           out="rust/target/$TARGET/release"
-          name="pr-manager-${VERSION}-${GOOS}-${GOARCH}"
+          name="pr-manager-${VERSION}-${PLATFORM}-${ARCH}"
           dist="$GITHUB_WORKSPACE/dist"
           stage="$dist/${name}"
           mkdir -p "$stage"
@@ -51,7 +51,7 @@ jobs:
           tar -czf "$dist/${name}.tar.gz" -C "$dist" "$name"
       - uses: actions/upload-artifact@v4
         with:
-          name: pr-manager-${{ github.ref_name }}-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: pr-manager-${{ github.ref_name }}-${{ matrix.platform }}-${{ matrix.arch }}
           path: dist/*.tar.gz
           if-no-files-found: error
 

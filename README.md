@@ -15,11 +15,10 @@ build history and acceptance checklist: `docs/history/todo.md`.
 
 ## Build
 
-The product is the Rust port in `rust/` (cargo workspace). Requires a
-Rust toolchain (macOS 14+ assumed) and an authed `gh` at runtime. It
-builds `prm` (CLI; bare `prm` opens the TUI), `prm-tui` and
-`prm-daemon`. The retired Go implementation lives in `legacy-go/`
-(see `legacy-go/README.md`); the Rust parity tests use it.
+The product is the cargo workspace in `rust/`. Requires a Rust
+toolchain (1.85+, edition 2024; macOS 14+ assumed) and an authed `gh` at
+runtime. It builds `prm` (CLI; bare `prm` opens the TUI), `prm-tui` and
+`prm-daemon`.
 
 ```sh
 cargo build --release --manifest-path rust/Cargo.toml
@@ -61,7 +60,7 @@ pr-manager daemon install
 ```
 
 `--version` on both commands prints the crate version (`pr-manager 0.1.0`,
-`pr-manager-daemon 0.1.0`); legacy Go builds print the tag or build revision. `daemon install`/`daemon status` print the chosen
+`pr-manager-daemon 0.1.0`). `daemon install`/`daemon status` print the chosen
 daemon binary path (and warn when falling back to the main binary),
 and `doctor` fails when the installed plist's program binary does
 not exist.
@@ -374,19 +373,11 @@ MCP interface — CLI+JSON is the agent interface (the snippet, the
 `commands` catalog, and the skills are the whole setup), and GitHub access
 rides your existing `gh` login, so there is no auth/scopes/OIDC to configure.
 
-## Budgets (measured on the owner's Mac, 2026-12-11; daemon re-measured 2026-12-12)
+## Budgets (measured on the owner's Mac, 2026-12-18)
 
-Daemon idle peak RSS **7.7 MB** (`/usr/bin/time -l` on a short run,
-budget < 25 MB). Re-measured 2026-12-12 after the RSS regression
-fix: the lean `pr-manager-daemon` binary reads **8.6 MB** by the
-same method (the main binary reads 24 MB — its TUI markdown stack
-costs ~15 MB at init), and its own `ps` RSS peaks at ~28 MB during
-a full 54-PR poll and plateaus there across polls (live heap after
-a poll is <1 MB; the remainder is released-but-not-yet-reclaimed
-heap pages). Note `/usr/bin/time -l` over a run that completes a
-poll reads ~45 MB regardless of binary: rusage folds in the `gh`
-child's peak, and one trivial `gh api graphql` call alone peaks at
-44.5 MB by that measure.
-TUI idle at a synthetic 55-PR tree **13.1 MB** peak sampled RSS
-(budget < 40 MB). One poll of the real 54 tracked PRs across 6 repos:
-6 GraphQL requests, ~10 s on a healthy network.
+Daemon idle `ps` RSS **9.2 MB** (budget < 25 MB), sampled across a
+full poll with 17 tracked PRs.
+TUI idle at a synthetic 54-PR tree **6.8 MB** sampled RSS
+(budget < 40 MB). One poll: one batched GraphQL request per repo
+(6 for a 6-repo, 54-PR stack), ~10 s on a healthy network
+(owner measurement 2026-12-11).

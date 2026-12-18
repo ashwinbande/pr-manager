@@ -1,7 +1,7 @@
 # Releasing — maintainer notes
 
 Product releases are SemVer git tags on `main`: `vX.Y.Z`.
-One tag stamps both binaries. First release: `v1.0.0`.
+One tag builds all three binaries. First release: `v1.0.0`.
 
 Product version is **not** these (leave them alone):
 
@@ -46,8 +46,9 @@ Guards: clean tree, on `main`, `HEAD == origin/main`, tag not taken
    PRs land in "Other Changes", title `feat:`/`fix:` prefixes carry
    the meaning). There is no maintained `CHANGELOG.md`.
 
-Tarball layout: `pr-manager-<tag>-<goos>-<goarch>.tar.gz`
-containing `prm`, `prm-tui`, `prm-daemon`, symlinks
+Tarball layout: `pr-manager-<tag>-darwin-arm64.tar.gz` and
+`pr-manager-<tag>-darwin-amd64.tar.gz`, each containing `prm`,
+`prm-tui`, `prm-daemon`, symlinks
 `pr-manager -> prm` and `pr-manager-daemon -> prm-daemon`, and
 `pr-manager-notify.app/`. The tap formula must drop its linux urls
 and install all of these side by side.
@@ -66,8 +67,8 @@ shasum -a 256 -c sha256sums.txt           # in the download dir
 Formula lives in `ashwinbande/homebrew-tap` (`Formula/pr-manager.rb`),
 pointing at the GitHub Release tarballs. After a release publishes:
 
-1. Get the four hashes from the release's `sha256sums.txt`.
-2. In the tap repo, update all four `url` lines (tag + filename) and
+1. Get the two hashes from the release's `sha256sums.txt`.
+2. In the tap repo, update both `url` lines (tag + filename) and
    their `sha256` lines. There is no `version` stanza — brew scans it
    from the URL.
 3. Commit and push tap `main`. Users upgrade with
@@ -81,7 +82,7 @@ Installs fine; documented in the formula.
 
 ## Install from a release
 
-Download the tarball for your OS/arch, verify against
+Download the tarball for your Mac (arm64 or amd64), verify against
 `sha256sums.txt`, put all binaries, symlinks and the
 `pr-manager-notify.app` bundle side by side on your
 `PREFIX`, then run `pr-manager daemon install` — see README.
