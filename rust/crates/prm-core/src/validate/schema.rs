@@ -70,7 +70,12 @@ fn dynamic_hooks(with_mode: bool) -> Schema {
 
 fn action_item() -> Vec<(&'static str, Schema)> {
     let mut list = hook_item(false);
-    list.extend([("name", leaf()), ("on", leaf()), ("confirm", leaf())]);
+    list.extend([
+        ("name", leaf()),
+        ("label", leaf()),
+        ("on", leaf()),
+        ("confirm", leaf()),
+    ]);
     list
 }
 

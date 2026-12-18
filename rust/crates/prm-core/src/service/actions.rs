@@ -43,6 +43,9 @@ pub struct ActionListEntry {
     pub name: String,
     /// The level whose definition wins: `global`, `feature` or `pr`.
     pub level: String,
+    /// Optional human-readable name for menus; the id stays the key.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub label: String,
     pub on: String,
     pub confirm: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -70,6 +73,7 @@ pub struct ActionsView {
 #[derive(Clone)]
 struct Named {
     name: String,
+    label: String,
     on: String,
     confirm: bool,
     body: Action,
@@ -84,6 +88,7 @@ fn read(item: &Value) -> Option<Named> {
     let command = text("command");
     Some(Named {
         name: text("name"),
+        label: text("label"),
         on: text("on"),
         confirm: item
             .get("confirm")
@@ -163,6 +168,7 @@ fn validate(level: &str, input: &ActionInput) -> Result<Named> {
     )?;
     Ok(Named {
         name: input.name.clone(),
+        label: String::new(),
         on: input.on.clone(),
         confirm: input.confirm,
         body: input.action.action(""),
@@ -315,6 +321,7 @@ impl Service {
                     ActionListEntry {
                         name: a.name,
                         level: level.to_string(),
+                        label: a.label,
                         on: a.on,
                         confirm: a.confirm,
                         kind,

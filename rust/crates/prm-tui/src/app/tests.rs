@@ -1353,7 +1353,7 @@ struct Fake {
     post_err: Arc<Mutex<Option<String>>>,
     gate: Option<Arc<Gate>>,
     features: Vec<String>,
-    custom_actions: Vec<(String, bool)>,
+    custom_actions: Vec<(String, bool, String)>,
     notifications: Vec<prm_core::Notification>,
     keybindings: Vec<(String, String)>,
     preflight: Option<prm_core::MergePreflight>,
@@ -1555,7 +1555,7 @@ impl super::client::Client for Fake {
         &self,
         _url: Option<&str>,
         _feature: Option<&str>,
-    ) -> Result<Vec<(String, bool)>, String> {
+    ) -> Result<Vec<(String, bool, String)>, String> {
         Ok(self.custom_actions.clone())
     }
     fn notification_history(&self) -> Result<super::client::NotifView, String> {
@@ -2446,7 +2446,7 @@ fn custom_action_menu_runs_through_seam() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let fake = Fake {
         log: log.clone(),
-        custom_actions: vec![("ship-it".into(), true)],
+        custom_actions: vec![("ship-it".into(), true, String::new())],
         ..Default::default()
     };
     let (_d, mut a) = action_app("t6custom", fake);
@@ -2466,6 +2466,32 @@ fn custom_action_menu_runs_through_seam() {
             .unwrap()
             .iter()
             .any(|l| l == "run-action ship-it"),
+        "{:?}",
+        log.lock().unwrap()
+    );
+}
+
+#[test]
+fn custom_action_menu_shows_the_label_and_runs_the_id() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let fake = Fake {
+        log: log.clone(),
+        custom_actions: vec![("ping-slack".into(), true, "Ping reviewer (Slack)".into())],
+        ..Default::default()
+    };
+    let (_d, mut a) = action_app("t6label", fake);
+    a.key(KeyCode::Char('u'));
+    settle(&mut a);
+    has(&screen(&mut a, 120, 50), &["Ping reviewer (Slack)"]);
+    a.key(KeyCode::Enter);
+    settle(&mut a);
+    a.key(KeyCode::Char('y'));
+    settle(&mut a);
+    assert!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .any(|l| l == "run-action ping-slack"),
         "{:?}",
         log.lock().unwrap()
     );

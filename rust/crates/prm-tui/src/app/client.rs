@@ -40,7 +40,7 @@ pub trait Client: PrFetcher {
         &self,
         url: Option<&str>,
         feature: Option<&str>,
-    ) -> Result<Vec<(String, bool)>, String>;
+    ) -> Result<Vec<(String, bool, String)>, String>;
     fn notification_history(&self) -> Result<NotifView, String>;
     fn action_log(&self, url: &str) -> Result<Vec<LogEntry>, String>;
     fn daemon_status(&self) -> Result<DaemonStatus, String>;
@@ -210,7 +210,7 @@ impl Client for ServiceFetcher {
         &self,
         url: Option<&str>,
         feature: Option<&str>,
-    ) -> Result<Vec<(String, bool)>, String> {
+    ) -> Result<Vec<(String, bool, String)>, String> {
         let (scope, on_row) = match (url, feature) {
             (Some(u), _) => (Scope::Pr(PrRef::url(u)), "pr"),
             (None, Some(f)) => (Scope::Feature(f.to_string()), "feature"),
@@ -218,7 +218,12 @@ impl Client for ServiceFetcher {
         };
         self.0
             .list_actions(&scope, on_row)
-            .map(|v| v.actions.into_iter().map(|a| (a.name, a.confirm)).collect())
+            .map(|v| {
+                v.actions
+                    .into_iter()
+                    .map(|a| (a.name, a.confirm, a.label))
+                    .collect()
+            })
             .map_err(gh_error)
     }
     fn notification_history(&self) -> Result<NotifView, String> {

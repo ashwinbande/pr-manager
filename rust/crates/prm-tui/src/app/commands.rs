@@ -13,7 +13,7 @@ impl App {
         &self,
         url: Option<&str>,
         feature: Option<&str>,
-    ) -> Option<Vec<(String, bool)>> {
+    ) -> Option<Vec<(String, bool, String)>> {
         self.fetcher
             .as_ref()?
             .list_custom_actions(url, feature)
@@ -231,7 +231,7 @@ impl App {
                 let (url, feature) = (pr.as_ref().map(|(_, u)| u.clone()), feat.clone());
                 let actions = self.list_custom_actions(url.as_deref(), feature.as_deref());
                 if let Some(actions) = actions
-                    && let Some((name, _confirm)) = actions.get(i).cloned()
+                    && let Some((name, _confirm, _label)) = actions.get(i).cloned()
                 {
                     self.start_custom_action(url, feature, &name);
                 }

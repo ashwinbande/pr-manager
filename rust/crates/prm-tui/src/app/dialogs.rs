@@ -579,7 +579,7 @@ impl App {
                     self.notice = Some("no custom actions for this row".into());
                     return;
                 }
-                let (name, _confirm) = c.items[c.cursor].clone();
+                let (name, _confirm, _label) = c.items[c.cursor].clone();
                 let url = c.url.clone();
                 let feature = c.feature.clone();
                 self.overlay = None;

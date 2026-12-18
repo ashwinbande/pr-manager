@@ -294,9 +294,10 @@ pub(super) fn custom_action_lines(c: &CustomActions, width: usize) -> Vec<Line<'
     c.items
         .iter()
         .enumerate()
-        .map(|(i, (name, confirm))| {
+        .map(|(i, (name, confirm, label))| {
             let cursor = if i == c.cursor { "› " } else { "  " };
             let c = if *confirm { " [confirm]" } else { "" };
+            let name = if label.is_empty() { name } else { label };
             Line::styled(truncate(&format!("{cursor}{name}{c}"), width), Style::new())
         })
         .collect()

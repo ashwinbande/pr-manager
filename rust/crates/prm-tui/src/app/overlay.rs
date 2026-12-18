@@ -167,7 +167,7 @@ pub(super) struct Multi {
 pub(super) struct CustomActions {
     pub url: String,
     pub feature: String,
-    pub items: Vec<(String, bool)>, // (name, confirm)
+    pub items: Vec<(String, bool, String)>, // (name, confirm, label)
     pub cursor: usize,
 }
 
@@ -486,9 +486,9 @@ impl App {
             let url = self.selected_pr().map(|(_, u)| u);
             let feature = self.selected_feature();
             if let Some(actions) = self.list_custom_actions(url.as_deref(), feature.as_deref()) {
-                for (i, (name, _confirm)) in actions.into_iter().enumerate() {
+                for (i, (name, _confirm, label)) in actions.into_iter().enumerate() {
                     add(
-                        &name,
+                        if label.is_empty() { &name } else { &label },
                         &format!("action {name}"),
                         Cmd::CustomAction(i),
                         pr,
