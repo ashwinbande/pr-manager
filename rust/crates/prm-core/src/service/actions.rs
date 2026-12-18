@@ -355,6 +355,10 @@ impl Service {
     /// The `review_actions:` list for Review-tab rows (global level only).
     pub fn list_review_actions(&self) -> Result<ActionsView> {
         let config = self.config()?;
+        let mut labels: BTreeMap<String, String> = BTreeMap::new();
+        for n in seq_of(&config, "review_actions").iter().filter_map(read) {
+            labels.entry(n.name).or_insert(n.label);
+        }
         let actions = review_actions(&config)
             .into_iter()
             .map(|a| {
@@ -363,9 +367,9 @@ impl Service {
                     Body::Notify { title, body } => ("notify", String::new(), title, body),
                 };
                 ActionListEntry {
+                    label: labels.get(&a.name).cloned().unwrap_or_default(),
                     name: a.name,
                     level: a.level.into(),
-                    label: String::new(),
                     on: a.on,
                     confirm: a.confirm,
                     kind: kind.into(),

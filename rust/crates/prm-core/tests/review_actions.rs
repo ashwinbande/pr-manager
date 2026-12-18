@@ -14,6 +14,7 @@ vars:
   team: platform
 review_actions:
   - name: greet
+    label: Say hi
     command: echo {{author}} {{repo}} {{pr_number}} {{vars.team}}
   - name: notice
     notify:
@@ -58,6 +59,8 @@ fn list_returns_the_configured_review_actions_sorted_by_name() {
             .iter()
             .all(|a| a.level == "global" && a.on == "review")
     );
+    let greet = view.actions.iter().find(|a| a.name == "greet").unwrap();
+    assert_eq!(greet.label, "Say hi");
     let notice = view.actions.iter().find(|a| a.name == "notice").unwrap();
     assert_eq!(notice.kind, "notify");
     assert_eq!(notice.notify_body, "by {{author}}");

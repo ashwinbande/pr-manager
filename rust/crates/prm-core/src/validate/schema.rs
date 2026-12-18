@@ -96,10 +96,10 @@ fn dynamic_actions() -> Schema {
     seq_of(fields(action_item()))
 }
 
-/// `review_actions:` items: an `actions:` item without `on:` (and without `label:`).
+/// `review_actions:` items: an `actions:` item without `on:`.
 fn review_action_item() -> Vec<(&'static str, Schema)> {
     let mut list = hook_item(false);
-    list.extend([("name", leaf()), ("confirm", leaf())]);
+    list.extend([("name", leaf()), ("label", leaf()), ("confirm", leaf())]);
     list
 }
 
