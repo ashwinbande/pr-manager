@@ -42,6 +42,9 @@ pub struct Context {
     pub reviewer: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reviewers: Vec<String>,
+    /// PR author; set for Review-tab rows only (`{{author}}`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub author: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub failing_checks: Vec<String>,
     pub unresolved_count: i64,

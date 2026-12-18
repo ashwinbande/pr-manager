@@ -600,6 +600,154 @@ impl Gh {
     }
 }
 
+/// One PR from a REST issue search.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SearchHit {
+    pub url: String,
+    pub repo: String,
+    pub number: i64,
+    pub author: String,
+    pub title: String,
+}
+
+const SEARCH_PAGE: i64 = 100;
+const SEARCH_MAX_PAGES: i64 = 3;
+
+struct SearchPage {
+    total: i64,
+    incomplete: bool,
+    items: Vec<SearchHit>,
+}
+
+fn parse_search_page(text: &str) -> Result<SearchPage> {
+    let v: Value =
+        serde_json::from_str(text).map_err(|e| failure(format!("search: decode JSON: {e}")))?;
+    let total = v["total_count"]
+        .as_i64()
+        .ok_or_else(|| failure("search: reply has no total_count"))?;
+    // A missing flag counts as incomplete: never trust a reply we cannot read.
+    let incomplete = v["incomplete_results"].as_bool().unwrap_or(true);
+    let items = v["items"]
+        .as_array()
+        .ok_or_else(|| failure("search: reply has no items array"))?;
+    let mut out = Vec::new();
+    for item in items {
+        let number = item["number"]
+            .as_i64()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| failure("search: item has no PR number"))?;
+        let repo = item["repository_url"]
+            .as_str()
+            .and_then(|u| u.strip_prefix("https://api.github.com/repos/"))
+            .filter(|r| split_repo(r).is_ok())
+            .ok_or_else(|| failure(format!("search: item #{number} has no repository")))?;
+        out.push(SearchHit {
+            url: format!("https://github.com/{repo}/pull/{number}"),
+            repo: repo.to_string(),
+            number,
+            author: item["user"]["login"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            title: item["title"].as_str().unwrap_or_default().to_string(),
+        });
+    }
+    Ok(SearchPage {
+        total,
+        incomplete,
+        items: out,
+    })
+}
+
+fn parse_login(text: &str) -> Result<String> {
+    let v: Value =
+        serde_json::from_str(text).map_err(|e| failure(format!("user: decode JSON: {e}")))?;
+    v["login"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| failure("user: reply has no login"))
+}
+
+fn parse_teams(text: &str) -> Result<Vec<String>> {
+    // `--paginate` prints one JSON array per page, back to back.
+    let mut out = Vec::new();
+    for doc in serde_json::Deserializer::from_str(text).into_iter::<Value>() {
+        let doc = doc.map_err(|e| failure(format!("user/teams: decode JSON: {e}")))?;
+        let teams = doc
+            .as_array()
+            .ok_or_else(|| failure("user/teams: reply is not an array"))?;
+        for t in teams {
+            match (t["organization"]["login"].as_str(), t["slug"].as_str()) {
+                (Some(org), Some(slug)) if !org.is_empty() && !slug.is_empty() => {
+                    out.push(format!("{org}/{slug}"));
+                }
+                _ => {
+                    return Err(failure(
+                        "user/teams: team has no organization.login or slug",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+impl Gh {
+    /// The signed-in login (`gh api user`).
+    pub fn viewer(&self) -> Result<String> {
+        parse_login(&self.run(&["api", "user"])?)
+    }
+
+    /// `org/slug` of every team I belong to. Needs the `read:org` scope.
+    pub fn my_teams(&self) -> Result<Vec<String>> {
+        parse_teams(&self.run(&["api", "user/teams", "--paginate"])?)
+    }
+
+    /// Open PRs matching a search `query`, up to `SEARCH_MAX_PAGES` pages.
+    /// A partial list is an error, so the caller never mistakes a cut-off list for "gone".
+    pub fn search_prs(&self, query: &str) -> Result<Vec<SearchHit>> {
+        let q = format!("q={query}");
+        let per_page = format!("per_page={SEARCH_PAGE}");
+        let mut hits: Vec<SearchHit> = Vec::new();
+        let mut total = 0;
+        for page in 1..=SEARCH_MAX_PAGES {
+            let page_arg = format!("page={page}");
+            let text = self.run(&[
+                "api",
+                "-X",
+                "GET",
+                "search/issues",
+                "-f",
+                q.as_str(),
+                "-f",
+                per_page.as_str(),
+                "-f",
+                page_arg.as_str(),
+            ])?;
+            let got = parse_search_page(&text)?;
+            if got.incomplete {
+                return Err(failure(format!(
+                    "search {query:?}: GitHub returned incomplete results"
+                )));
+            }
+            total = got.total;
+            let n = got.items.len() as i64;
+            hits.extend(got.items);
+            if hits.len() as i64 >= total || n < SEARCH_PAGE {
+                break;
+            }
+        }
+        if (hits.len() as i64) < total {
+            return Err(failure(format!(
+                "search {query:?}: {} of {total} results; refusing a partial list",
+                hits.len()
+            )));
+        }
+        Ok(hits)
+    }
+}
+
 /// Takes `key` out of an object without `IndexMut`, which panics on a
 /// non-object. Null reads as an empty object; anything else is malformed.
 fn take_key(v: &mut Value, key: &str) -> Result<Value> {
@@ -683,3 +831,57 @@ const CONVERSATION: [(&str, &str); 3] = [
         "reviewThreads(first: 100) { nodes { id isResolved path line comments(first: 100) { nodes { id author { login } body createdAt url } } } pageInfo { hasNextPage endCursor } }",
     ),
 ];
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    fn item(number: i64, repo: &str, author: &str) -> String {
+        format!(
+            r#"{{"number": {number}, "title": "t{number}", "user": {{"login": "{author}"}}, "repository_url": "https://api.github.com/repos/{repo}"}}"#
+        )
+    }
+
+    #[test]
+    fn search_page_maps_items_to_hits() {
+        let text = format!(
+            r#"{{"total_count": 2, "incomplete_results": false, "items": [{}, {}]}}"#,
+            item(7, "acme/api", "bob"),
+            item(9, "acme/web", "carol")
+        );
+        let page = parse_search_page(&text).unwrap();
+        assert_eq!(page.total, 2);
+        assert!(!page.incomplete);
+        assert_eq!(page.items[0].url, "https://github.com/acme/api/pull/7");
+        assert_eq!(page.items[0].repo, "acme/api");
+        assert_eq!(page.items[0].author, "bob");
+        assert_eq!(page.items[1].number, 9);
+        assert_eq!(page.items[1].title, "t9");
+    }
+
+    #[test]
+    fn search_page_rejects_bad_replies() {
+        assert!(parse_search_page("not json").is_err());
+        assert!(parse_search_page(r#"{"items": []}"#).is_err());
+        assert!(parse_search_page(r#"{"total_count": 0, "incomplete_results": false}"#).is_err());
+        let no_repo =
+            r#"{"total_count": 1, "incomplete_results": false, "items": [{"number": 3}]}"#;
+        assert!(parse_search_page(no_repo).is_err());
+    }
+
+    #[test]
+    fn search_page_marks_missing_flag_incomplete() {
+        let no_flag = r#"{"total_count": 0, "items": []}"#;
+        assert!(parse_search_page(no_flag).unwrap().incomplete);
+    }
+
+    #[test]
+    fn login_and_teams_parse() {
+        assert_eq!(parse_login(r#"{"login": "ashwin"}"#).unwrap(), "ashwin");
+        assert!(parse_login(r#"{"login": ""}"#).is_err());
+        let pages = r#"[{"organization":{"login":"acme"},"slug":"core"}][{"organization":{"login":"acme"},"slug":"infra"}]"#;
+        assert_eq!(parse_teams(pages).unwrap(), vec!["acme/core", "acme/infra"]);
+        assert_eq!(parse_teams("[]").unwrap(), Vec::<String>::new());
+        assert!(parse_teams(r#"[{"slug":"core"}]"#).is_err());
+    }
+}

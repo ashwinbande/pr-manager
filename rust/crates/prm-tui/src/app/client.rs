@@ -41,6 +41,8 @@ pub trait Client: PrFetcher {
         url: Option<&str>,
         feature: Option<&str>,
     ) -> Result<Vec<(String, bool, String)>, String>;
+    /// The `review_actions:` list for a Review-tab row (name, confirm, label).
+    fn list_review_actions(&self) -> Result<Vec<(String, bool, String)>, String>;
     /// Opens a file in the config dir (`config.yaml`, `tracking.yaml`) in the default app.
     fn open_config_file(&self, name: &str) -> Result<(), String>;
     fn notification_history(&self) -> Result<NotifView, String>;
@@ -58,6 +60,8 @@ pub trait Client: PrFetcher {
         feature: Option<&str>,
         name: &str,
     ) -> Result<PreparedAction, String>;
+    /// Renders a named `review_actions:` entry for a Review-tab PR.
+    fn prepare_review_action(&self, url: &str, name: &str) -> Result<PreparedAction, String>;
     /// Queues a prepared action for the daemon. Returns the notice text.
     /// A confirm action needs `confirmed`.
     fn run_prepared(&self, action: &PreparedAction, confirmed: bool) -> Result<String, String>;
@@ -228,6 +232,17 @@ impl Client for ServiceFetcher {
             })
             .map_err(gh_error)
     }
+    fn list_review_actions(&self) -> Result<Vec<(String, bool, String)>, String> {
+        self.0
+            .list_review_actions()
+            .map(|v| {
+                v.actions
+                    .into_iter()
+                    .map(|a| (a.name, a.confirm, a.label))
+                    .collect()
+            })
+            .map_err(gh_error)
+    }
     fn open_config_file(&self, name: &str) -> Result<(), String> {
         let path = self.0.dir().join(name);
         match std::process::Command::new("open").arg(&path).status() {
@@ -290,6 +305,11 @@ impl Client for ServiceFetcher {
             (None, None) => return Err("custom actions need a PR or feature row".into()),
         };
         r.map_err(gh_error)
+    }
+    fn prepare_review_action(&self, url: &str, name: &str) -> Result<PreparedAction, String> {
+        self.0
+            .prepare_action_for_review(url, name)
+            .map_err(gh_error)
     }
     fn run_prepared(&self, action: &PreparedAction, confirmed: bool) -> Result<String, String> {
         let receipt = self

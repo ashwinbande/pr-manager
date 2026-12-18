@@ -93,6 +93,7 @@ pub fn placeholder_values(ctx: &Context) -> BTreeMap<&'static str, String> {
         ("feature_merged_count", ctx.feature_merged_count.to_string()),
         ("prs", join(&ctx.prs)),
         ("schedule_name", ctx.schedule.clone()),
+        ("author", ctx.author.clone()),
     ])
 }
 
@@ -120,6 +121,7 @@ pub const PLACEHOLDER_ENV: &[(&str, &str)] = &[
     ("feature_merged_count", "PR_MANAGER_FEATURE_MERGED_COUNT"),
     ("prs", "PR_MANAGER_PRS"),
     ("schedule_name", "PR_MANAGER_SCHEDULE_NAME"),
+    ("author", "PR_MANAGER_AUTHOR"),
 ];
 
 /// Substitutes every bare `{{token}}` with its shell-escaped value. Fails

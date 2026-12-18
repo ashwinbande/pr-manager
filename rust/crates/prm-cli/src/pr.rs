@@ -123,6 +123,7 @@ fn list(ctx: &Ctx, args: &[String]) -> i32 {
         repo,
         status,
         open_only: parsed.flag("open-only"),
+        hide_review: false,
     };
     let view = match prm_core::load_filtered(&ctx.dir, chrono::Utc::now(), &filter) {
         Ok(v) => v,

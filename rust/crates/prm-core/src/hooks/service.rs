@@ -7,7 +7,8 @@ use super::plain::{effective_notify_title, render_plain_pair};
 use super::queue::{QueuedAction, enqueue, stored_vars};
 use super::render::{RenderError, render};
 use super::resolve::{
-    Body, ResolvedRun, effective_actions, find_effective_action, resolve_pr_event, vars_of,
+    Body, ResolvedRun, effective_actions, find_effective_action, resolve_pr_event, review_actions,
+    vars_of,
 };
 use super::runner::{CommandResult, Meta, Runner};
 use super::{
@@ -202,6 +203,57 @@ impl Service {
         ctx.event = "action".into();
         ctx.reviewer.clear();
         let vars = self.row_vars(&text(feature, "name"), Some(&ctx.pr_url))?;
+        self.prepare(ea, ctx, vars, &config)
+    }
+
+    /// Renders a named `review_actions:` entry for a Review-tab PR. Only global
+    /// vars apply: a Review PR has no feature or tracked PR scope.
+    pub fn prepare_action_for_review(&self, url: &str, name: &str) -> Result<PreparedAction> {
+        let config = self.config()?;
+        let view = crate::show::review_show(self.dir(), url, self.now()).map_err(|e| {
+            WriteError::usage(
+                "pr_not_found",
+                e.to_string(),
+                "Run `pr-manager review list` to see Review PRs",
+            )
+        })?;
+        let list = review_actions(&config);
+        let ea = find_effective_action(&list, name).ok_or_else(|| action_not_found(name, &list))?;
+        let state = crate::review::ReviewState::load(self.dir()).map_err(WriteError::store)?;
+        let author = state
+            .prs
+            .iter()
+            .find(|(u, _)| crate::canonical_url(u) == crate::canonical_url(url))
+            .map(|(_, e)| e.author.clone())
+            .unwrap_or_default();
+        let state_text = view
+            .snapshot
+            .as_ref()
+            .map(|s| s.state.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "OPEN".into());
+        let ctx = Context {
+            event: "action".into(),
+            pr_url: view.url.clone(),
+            pr_number: view.number,
+            title: view.title.clone(),
+            repo: view.repo.clone(),
+            status: state_text,
+            author,
+            config_dir: self.dir().to_string_lossy().into_owned(),
+            unresolved_count: view.snapshot.as_ref().map_or(0, |s| s.unresolved_count),
+            failing_checks: view.derivation.failing_checks.clone(),
+            head_ref_oid: view
+                .snapshot
+                .as_ref()
+                .map_or(String::new(), |s| s.head_ref_oid.clone()),
+            base_ref_oid: view
+                .snapshot
+                .as_ref()
+                .map_or(String::new(), |s| s.base_ref_oid.clone()),
+            ..Context::default()
+        };
+        let vars = super::vars::merge_vars(&[&vars_of(&config)]);
         self.prepare(ea, ctx, vars, &config)
     }
 

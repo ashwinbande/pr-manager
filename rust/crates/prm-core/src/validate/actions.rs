@@ -240,6 +240,15 @@ fn notify_kind(ctx: &mut Ctx<'_>, item: &Node, item_path: &str, notify: &Node) {
 /// One named action block, `actions:` (Go `validateActionBlock`). `level` is
 /// `global`, `feature` or `pr`; `on: feature` is unreachable at PR level.
 pub fn block(ctx: &mut Ctx<'_>, seq: Option<&Node>, seq_path: &str, level: &str) {
+    check_block(ctx, seq, seq_path, Some(level));
+}
+
+/// `review_actions:` (global only). Same item checks as `actions:`, but no `on:` is required.
+pub fn review_block(ctx: &mut Ctx<'_>, seq: Option<&Node>, seq_path: &str) {
+    check_block(ctx, seq, seq_path, None);
+}
+
+fn check_block(ctx: &mut Ctx<'_>, seq: Option<&Node>, seq_path: &str, level: Option<&str>) {
     let Some(seq) = seq.filter(|n| !n.is_null()) else {
         return;
     };
@@ -266,7 +275,9 @@ pub fn block(ctx: &mut Ctx<'_>, seq: Option<&Node>, seq_path: &str, level: &str)
             continue;
         }
         check_name(ctx, entry, &entry_path, &mut seen);
-        check_on(ctx, entry, &entry_path, level);
+        if let Some(level) = level {
+            check_on(ctx, entry, &entry_path, level);
+        }
         if let Some(confirm) = entry.field("confirm").filter(|n| !n.is_null())
             && (!confirm.is_scalar() || confirm.kind_tag() != Some(Tag::Bool))
         {

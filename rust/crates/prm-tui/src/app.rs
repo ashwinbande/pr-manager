@@ -35,12 +35,14 @@ mod overlay;
 mod overview;
 pub(crate) mod pr;
 mod render;
+mod review;
 mod screens;
 mod search;
 mod style;
 
 use pr::PrScreen;
 pub use pr::ServiceFetcher;
+use review::REVIEW_REFUSED;
 
 pub use style::MARQUEE_STEP;
 use style::*;
@@ -48,11 +50,12 @@ use style::*;
 #[cfg(test)]
 mod tests;
 
-const TABS: usize = 4;
+const TABS: usize = 5;
 const FEATURES: usize = 2;
 const NOTIFS: usize = 3;
+const REVIEW: usize = 4;
 /// Tab labels, as the header shows them.
-const TAB_NAMES: [&str; TABS] = ["Needs me", "Waiting", "Features", "Notifications"];
+const TAB_NAMES: [&str; TABS] = ["Needs me", "Waiting", "Features", "Notifications", "Review"];
 const MAX_WIDTH: usize = 200;
 
 /// The scrollable body of a list screen.
@@ -117,7 +120,7 @@ enum Screen {
     Pr(Box<PrScreen>),
 }
 
-type Stamps = [Option<(SystemTime, u64)>; 4];
+type Stamps = [Option<(SystemTime, u64)>; 5];
 
 pub struct App {
     dir: PathBuf,
@@ -156,6 +159,8 @@ pub struct App {
     keybindings: Option<Vec<(String, String)>>,
     /// The notification history, read from `actions.log` on each reload.
     notifs: Result<client::NotifView, String>,
+    /// The Review tab's PRs, read from `review.yaml` on each reload.
+    review: Result<prm_core::review::ReviewView, String>,
 }
 
 impl App {
@@ -190,11 +195,19 @@ impl App {
             marquee_live: false,
             keybindings: None,
             notifs: Err("notifications not loaded yet".into()),
+            review: Err("review not loaded yet".into()),
         }
     }
 
     fn stat(&self) -> Stamps {
-        ["config.yaml", "tracking.yaml", "state.yaml", "actions.log"].map(|f| {
+        [
+            "config.yaml",
+            "tracking.yaml",
+            "state.yaml",
+            "actions.log",
+            "review.yaml",
+        ]
+        .map(|f| {
             let m = fs::metadata(self.dir.join(f)).ok()?;
             Some((m.modified().ok()?, m.len()))
         })
@@ -209,7 +222,8 @@ impl App {
         self.stamps = self.stat();
         self.now = now;
         self.load_notifications();
-        match prm_core::load(&self.dir, now) {
+        self.load_review(now);
+        match prm_core::load_for_tui(&self.dir, now) {
             Ok(view) => {
                 self.set(prm_core::classify(&view, now), Some(view.freshness));
                 self.features = view.features;
@@ -238,6 +252,20 @@ impl App {
         for screen in &mut self.stack {
             let alive = match screen {
                 Screen::Feature { name, .. } => self.features.iter().any(|f| f.name == *name),
+                // Only "not in review.yaml" closes a Review screen; other errors keep it.
+                Screen::Pr(pr) if pr.feature.is_empty() => {
+                    match prm_core::review_show(&self.dir, &pr.url, now) {
+                        Ok(fresh) => {
+                            *pr.view = fresh;
+                            true
+                        }
+                        Err(e) if e.to_string().contains(prm_core::NOT_IN_REVIEW) => false,
+                        Err(e) => {
+                            self.notice = Some(one_line(&e.to_string()));
+                            true
+                        }
+                    }
+                }
                 Screen::Pr(pr) => match prm_core::show_in(&self.dir, &pr.feature, &pr.url, now) {
                     Ok(fresh) => {
                         *pr.view = fresh;
@@ -264,7 +292,7 @@ impl App {
     }
 
     fn home_entries(&self) -> Vec<home::Entry> {
-        if self.tab == NOTIFS {
+        if self.tab == NOTIFS || self.tab == REVIEW {
             return Vec::new();
         }
         home::entries(
@@ -292,6 +320,9 @@ impl App {
     fn home_keys(&self) -> Vec<String> {
         if self.tab == NOTIFS {
             return self.notif_keys();
+        }
+        if self.tab == REVIEW {
+            return self.review_keys();
         }
         if self.tab == FEATURES {
             let shown = self.visible_features();
@@ -360,6 +391,15 @@ impl App {
         }
         // A chord is neither a command nor search text, except the send chord.
         if mods.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) && !(ctrl_s && typing) {
+            return false;
+        }
+        // Tracking-only keys are refused on a Review row (see `run_cmd`).
+        if !typing
+            && !search_editing
+            && self.on_review()
+            && matches!(code, KeyCode::Char('m' | 'x' | 'f' | 'S' | 'T' | '[' | ']'))
+        {
+            self.notice = Some(REVIEW_REFUSED.into());
             return false;
         }
         // Single-key shortcuts, unless we are typing into a text field.
@@ -436,6 +476,11 @@ impl App {
                             name: keys[pos].clone(),
                             cursor: Cursor::default(),
                         });
+                    }
+                } else if self.tab == REVIEW {
+                    if code == KeyCode::Enter {
+                        self.cursors[REVIEW].select(&keys, pos);
+                        self.open_review(&keys[pos]);
                     }
                 } else {
                     self.inbox_select(code, pos);
@@ -561,6 +606,8 @@ impl App {
                     self.no_match_page()
                 } else if self.tab == NOTIFS {
                     self.notif_page(selected, width, &mq)
+                } else if self.tab == REVIEW {
+                    self.review_page(selected, width, now, &mq)
                 } else if self.tab != FEATURES {
                     let (inbox, open) = (&self.inbox, &self.expanded);
                     home::page(inbox, self.tab, open, search, selected, width, now, &mq)
@@ -630,6 +677,7 @@ impl App {
         match tab {
             FEATURES => self.features.iter().flat_map(features::prs).collect(),
             NOTIFS => Vec::new(),
+            REVIEW => self.review_prs(),
             tab => {
                 let all = search::Search::default();
                 let rows = home::entries(&self.inbox, tab, &Default::default(), &all);
@@ -649,6 +697,9 @@ impl App {
         if self.tab == NOTIFS {
             return self.notif_match_counts();
         }
+        if self.tab == REVIEW {
+            return self.review_match_counts();
+        }
         let prs = self.tab_prs(self.tab);
         let hits = prs.iter().filter(|p| search.matches(p)).count();
         format!("matches {hits} of {} PRs", prs.len())
@@ -657,6 +708,7 @@ impl App {
     fn tab_matches(&self, tab: usize, probe: &search::Search) -> bool {
         match tab {
             NOTIFS => !self.notifs_matching(probe).is_empty(),
+            REVIEW => !self.review_filtered(probe).is_empty(),
             tab => self.tab_prs(tab).iter().any(|p| probe.matches(p)),
         }
     }
@@ -707,6 +759,7 @@ impl App {
                     format!("Waiting {}", count(home::WAITING)),
                     format!("Features {}", self.features.len()),
                     format!("Notifications {}", self.notif_total()),
+                    format!("Review {}", self.review_total()),
                 ];
                 let mut x = 1;
                 for (t, label) in labels.into_iter().enumerate() {

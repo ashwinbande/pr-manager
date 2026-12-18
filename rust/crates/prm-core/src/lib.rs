@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 mod github;
-pub use github::Gh;
+pub use github::{Gh, SearchHit};
 
 mod service;
 pub use service::*;
@@ -18,6 +18,7 @@ pub use inbox::{Inbox, Row, RowKind, classify};
 
 pub mod cron;
 pub mod hooks;
+pub mod review;
 pub mod validate;
 pub use cron::next_due;
 mod derive;
@@ -27,8 +28,8 @@ use derive::{Snapshot, derive};
 
 mod show;
 pub use show::{
-    CheckView, DerivationView, ReviewRequestView, ReviewView, ShowView, SnapshotDetail,
-    StackNeighbor, StackNeighbors, show, show_in,
+    CheckView, DerivationView, NOT_IN_REVIEW, ReviewRequestView, ReviewView, ShowView,
+    SnapshotDetail, StackNeighbor, StackNeighbors, review_show, show, show_in,
 };
 
 #[derive(Debug)]
@@ -361,6 +362,11 @@ fn repo_and_number(url: &str) -> (String, i64) {
     parse_pr_url(url).map_or_else(Default::default, |(repo, n, _)| (repo, n))
 }
 
+/// The canonical form of a PR URL; anything unparseable is returned as is.
+pub(crate) fn canonical_url(raw: &str) -> String {
+    parse_pr_url(raw).map_or_else(|| raw.to_string(), |(_, _, c)| c)
+}
+
 const UNKNOWN: &str = "unknown";
 
 /// Open statuses in precedence order: the first one present is the worst.
@@ -490,7 +496,6 @@ impl Inputs {
         let mut all: Vec<Pr> = Vec::new();
         for f in &tracking.features {
             for tracked in &f.prs {
-                let (repo, number) = repo_and_number(&tracked.url);
                 let entry = self.entry(&tracked.url);
                 let timeout = [
                     tracked.reminder.as_ref(),
@@ -502,34 +507,9 @@ impl Inputs {
                 .map(|r| r.timeout_hours)
                 .find(|h| *h > 0)
                 .unwrap_or(48);
-                let mut pr = Pr {
-                    url: tracked.url.clone(),
-                    number,
-                    title: String::new(),
-                    feature: f.name.clone(),
-                    status: UNKNOWN.into(),
-                    snapshot_present: false,
-                    ci_category: UNKNOWN.into(),
-                    unresolved_count: 0,
-                    awaiting_reply: None,
-                    stack: tracked.stack,
-                    stack_total: totals[&(f.name.as_str(), repo.clone())],
-                    blocked_by: 0,
-                    stack_blocked: false,
-                    blocking_prs: Vec::new(),
-                    reviewers: Vec::new(),
-                    self_reviewed_at: tracked.self_reviewed_at,
-                    team_asked_at: tracked.team_asked_at,
-                    snoozed_until: tracked.snoozed_until,
-                    snoozed: tracked.snoozed_until.is_some_and(|t| now < t.0),
-                    waiting_since: entry.and_then(|e| e.waiting_since),
-                    created_at: None,
-                    changes_requested: false,
-                    is_draft: false,
-                    is_open: false,
-                    reminder_timeout_hours: timeout,
-                    repo,
-                };
+                let stack_total = totals[&(f.name.as_str(), repo_and_number(&tracked.url).0)];
+                let waiting_since = entry.and_then(|e| e.waiting_since);
+                let mut pr = new_pr(tracked, &f.name, stack_total, timeout, waiting_since, now);
                 if let Some(snap) = snapshots.get(tracked.url.as_str()) {
                     let siblings: Vec<Sibling> = f
                         .prs
@@ -545,49 +525,103 @@ impl Inputs {
                             })
                         })
                         .collect();
-                    let d = derive(
+                    let require_ci = self.require_ci(&pr.repo);
+                    apply_snapshot(
+                        &mut pr,
                         snap,
                         tracked,
-                        self.require_ci(&pr.repo),
+                        require_ci,
                         &entry.expect("snapshot implies entry").cr_reviewers,
                         &siblings,
                     );
-                    pr.title = snap.title.clone();
-                    pr.status = d.status.into();
-                    pr.snapshot_present = true;
-                    pr.ci_category = d.ci.into();
-                    pr.unresolved_count = snap.unresolved_thread_count;
-                    pr.awaiting_reply = snap.awaiting_reply_count;
-                    pr.stack_blocked = !d.blocking.is_empty();
-                    pr.blocked_by = d.blocking.first().copied().unwrap_or(0);
-                    pr.blocking_prs = d.blocking;
-                    pr.created_at = snap
-                        .created_at
-                        .filter(|t| !t.is_zero())
-                        .map(Time::utc_seconds);
-                    pr.changes_requested = d.changes_requested;
-                    pr.is_draft = snap.is_draft;
-                    pr.is_open = snap.state == "OPEN";
-                    let mut seen = HashSet::new();
-                    let requested = snap.review_requests.iter().map(|r| {
-                        if r.login.is_empty() {
-                            &r.slug
-                        } else {
-                            &r.login
-                        }
-                    });
-                    let reviewed = snap.latest_reviews.iter().map(|r| &r.author_login);
-                    pr.reviewers = requested
-                        .chain(reviewed)
-                        .filter(|s| !s.is_empty() && seen.insert(s.as_str()))
-                        .cloned()
-                        .collect();
                 }
                 all.push(pr);
             }
         }
         all
     }
+}
+
+/// A tracked PR before its snapshot is read. `timeout` 0 means no reminder timing.
+fn new_pr(
+    tracked: &TrackedPr,
+    feature: &str,
+    stack_total: usize,
+    timeout: i64,
+    waiting_since: Option<Time>,
+    now: DateTime<Utc>,
+) -> Pr {
+    let (repo, number) = repo_and_number(&tracked.url);
+    Pr {
+        url: tracked.url.clone(),
+        number,
+        title: String::new(),
+        feature: feature.to_string(),
+        status: UNKNOWN.into(),
+        snapshot_present: false,
+        ci_category: UNKNOWN.into(),
+        unresolved_count: 0,
+        awaiting_reply: None,
+        stack: tracked.stack,
+        stack_total,
+        blocked_by: 0,
+        stack_blocked: false,
+        blocking_prs: Vec::new(),
+        reviewers: Vec::new(),
+        self_reviewed_at: tracked.self_reviewed_at,
+        team_asked_at: tracked.team_asked_at,
+        snoozed_until: tracked.snoozed_until,
+        snoozed: tracked.snoozed_until.is_some_and(|t| now < t.0),
+        waiting_since,
+        created_at: None,
+        changes_requested: false,
+        is_draft: false,
+        is_open: false,
+        reminder_timeout_hours: timeout,
+        repo,
+    }
+}
+
+/// Fills the snapshot-derived fields of `pr`.
+fn apply_snapshot(
+    pr: &mut Pr,
+    snap: &Snapshot,
+    tracked: &TrackedPr,
+    require_ci: bool,
+    persisted: &[String],
+    siblings: &[Sibling],
+) {
+    let d = derive(snap, tracked, require_ci, persisted, siblings);
+    pr.title = snap.title.clone();
+    pr.status = d.status.into();
+    pr.snapshot_present = true;
+    pr.ci_category = d.ci.into();
+    pr.unresolved_count = snap.unresolved_thread_count;
+    pr.awaiting_reply = snap.awaiting_reply_count;
+    pr.stack_blocked = !d.blocking.is_empty();
+    pr.blocked_by = d.blocking.first().copied().unwrap_or(0);
+    pr.blocking_prs = d.blocking;
+    pr.created_at = snap
+        .created_at
+        .filter(|t| !t.is_zero())
+        .map(Time::utc_seconds);
+    pr.changes_requested = d.changes_requested;
+    pr.is_draft = snap.is_draft;
+    pr.is_open = snap.state == "OPEN";
+    let mut seen = HashSet::new();
+    let requested = snap.review_requests.iter().map(|r| {
+        if r.login.is_empty() {
+            &r.slug
+        } else {
+            &r.login
+        }
+    });
+    let reviewed = snap.latest_reviews.iter().map(|r| &r.author_login);
+    pr.reviewers = requested
+        .chain(reviewed)
+        .filter(|s| !s.is_empty() && seen.insert(s.as_str()))
+        .cloned()
+        .collect();
 }
 
 /// The freshness block every read carries (Go: `Service.Freshness`).
@@ -603,11 +637,22 @@ pub struct ListFilter {
     pub repo: String,
     pub status: String,
     pub open_only: bool,
+    /// Leave out PRs that are visible in the Review tab (TUI only; off for the CLI).
+    pub hide_review: bool,
 }
 
 /// Loads the list view from `config_dir`, as `pr-manager pr list` with no filters.
 pub fn load(config_dir: &Path, now: DateTime<Utc>) -> Result<ListView, Error> {
     load_filtered(config_dir, now, &ListFilter::default())
+}
+
+/// The TUI's list view: `load`, with PRs visible in Review left out of the other tabs.
+pub fn load_for_tui(config_dir: &Path, now: DateTime<Utc>) -> Result<ListView, Error> {
+    let filter = ListFilter {
+        hide_review: true,
+        ..ListFilter::default()
+    };
+    load_filtered(config_dir, now, &filter)
 }
 
 /// `load` with `pr list` filters. A named feature may be archived.
@@ -617,7 +662,12 @@ pub fn load_filtered(
     filter: &ListFilter,
 ) -> Result<ListView, Error> {
     let inputs = Inputs::read(config_dir)?;
-    let all = inputs.prs(now);
+    let mut all = inputs.prs(now);
+    if filter.hide_review {
+        // PRs shown in Review are left out of the other tabs while visible.
+        let in_review = review::visible_urls(config_dir, now);
+        all.retain(|p| !in_review.contains(&canonical_url(&p.url)));
+    }
     let Inputs {
         tracking,
         state,

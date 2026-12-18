@@ -203,6 +203,10 @@ impl Builder {
                     format!(
                         "schedule_due is not a hook-bindable event at {scope} scope: hook skipped"
                     )
+                } else if event == crate::review::EVENT && scope != "global" {
+                    format!(
+                        "{event} is a global-only event (review requests): hook skipped at {scope} scope"
+                    )
                 } else if scope == "pr" && is_feature_event(event) {
                     format!("feature event {event:?} cannot be bound on a PR hook: hook skipped")
                 } else if !is_known_event(event) {
@@ -338,6 +342,40 @@ impl Builder {
                 &config,
                 ev.context.clone(),
                 merged_pr.clone(),
+            ));
+        }
+        Fired { event: ev, runs }
+    }
+
+    /// Runs for one review-request event: global hooks only, no feature or PR scope.
+    pub fn resolve_review(&mut self, ev: Event) -> Fired {
+        let name = ev.event.clone();
+        let url = ev.context.pr_url.clone();
+        let global_vars = self.config_vars();
+        let vars = self.merged_checked("", &url, &[global_vars]);
+        let config = self.config.clone();
+        let mut runs = Vec::new();
+        for (ordinal, hook) in hook_list(&self.global_hooks(), &name) {
+            if let Some(problem) = kind_problem(hook) {
+                self.skip(format!(
+                    "global {name} hooks[{ordinal}]: {problem}: skipped"
+                ));
+                continue;
+            }
+            if !mode_of(hook).is_empty() {
+                self.skip(format!(
+                    "global {name} hooks[{ordinal}]: global hook with mode: skipped"
+                ));
+                continue;
+            }
+            runs.push(run_for(
+                "global",
+                "",
+                "",
+                hook,
+                &config,
+                ev.context.clone(),
+                vars.clone(),
             ));
         }
         Fired { event: ev, runs }

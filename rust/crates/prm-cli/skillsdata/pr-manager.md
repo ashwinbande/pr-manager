@@ -49,6 +49,8 @@ interface.
   `commands`, `skills list/search/read`) and local tracking writes the owner
   asked for are fine; anything that posts to GitHub or executes hooks needs the
   explicit owner ask above.
+- `review list [--json]` (read only): PRs that need your review, grouped by author.
+- `review list-actions [--json]` (read only) lists `review_actions:`. `review run-action <PRREF> <action> [--yes]` queues one for a Review PR: same confirm gate as `pr run-action`, and it needs an owner ask.
 
 ## Discover before you drive
 

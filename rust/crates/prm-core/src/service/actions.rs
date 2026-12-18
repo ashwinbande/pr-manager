@@ -3,6 +3,7 @@
 
 use super::hooks::{Action, validate_kind};
 use super::*;
+use crate::hooks::{Body, review_actions};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Default, Clone)]
@@ -348,4 +349,42 @@ fn no_defaults() -> Error {
         "the defaults template has no actions",
         "Define actions at config, feature or PR level",
     )
+}
+
+impl Service {
+    /// The `review_actions:` list for Review-tab rows (global level only).
+    pub fn list_review_actions(&self) -> Result<ActionsView> {
+        let config = self.config()?;
+        let mut labels: BTreeMap<String, String> = BTreeMap::new();
+        for n in seq_of(&config, "review_actions").iter().filter_map(read) {
+            labels.entry(n.name).or_insert(n.label);
+        }
+        let actions = review_actions(&config)
+            .into_iter()
+            .map(|a| {
+                let (kind, command, notify_title, notify_body) = match a.body {
+                    Body::Command(c) => ("command", c, String::new(), String::new()),
+                    Body::Notify { title, body } => ("notify", String::new(), title, body),
+                };
+                ActionListEntry {
+                    label: labels.get(&a.name).cloned().unwrap_or_default(),
+                    name: a.name,
+                    level: a.level.into(),
+                    on: a.on,
+                    confirm: a.confirm,
+                    kind: kind.into(),
+                    command,
+                    notify_title,
+                    notify_body,
+                    timeout_seconds: a.timeout_seconds,
+                }
+            })
+            .collect();
+        Ok(ActionsView {
+            scope: "global".into(),
+            feature: String::new(),
+            url: String::new(),
+            actions,
+        })
+    }
 }

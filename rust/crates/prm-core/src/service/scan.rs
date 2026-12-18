@@ -24,6 +24,7 @@ pub const PLACEHOLDERS: &[&str] = &[
     "feature_merged_count",
     "prs",
     "schedule_name",
+    "author",
 ];
 
 pub const ENV_VARS: &[&str] = &[
@@ -49,8 +50,12 @@ pub const ENV_VARS: &[&str] = &[
     "PR_MANAGER_FEATURE_MERGED_COUNT",
     "PR_MANAGER_PRS",
     "PR_MANAGER_SCHEDULE_NAME",
+    "PR_MANAGER_AUTHOR",
     "PR_MANAGER_SCOPE",
 ];
+
+/// Global-only: fired by the daemon's review discovery, bound in config.yaml hooks.
+pub const REVIEW_EVENT: &str = "review_requested";
 
 pub const PR_EVENTS: &[&str] = &[
     "pr_added",
@@ -81,6 +86,7 @@ pub const PR_EVENTS: &[&str] = &[
     "team_asked",
     "reminder_due",
     "status_changed",
+    "review_requested",
 ];
 
 pub const FEATURE_EVENTS: &[&str] = &[

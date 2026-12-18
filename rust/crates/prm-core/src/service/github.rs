@@ -304,6 +304,29 @@ fn read_error(e: crate::Error) -> Error {
 }
 
 impl Service {
+    /// The PR to act on: a tracked PR, or a review request in review.yaml (a Review
+    /// row has no tracking). Any other URL keeps the tracking error.
+    fn resolve_or_review(&self, r: &PrRef) -> Result<PrEntry> {
+        let tracked = self.resolve(r);
+        if tracked.is_ok() {
+            return tracked;
+        }
+        let Some((repo, number, canonical)) = crate::parse_pr_url(&r.raw) else {
+            return tracked;
+        };
+        let in_review = crate::review::ReviewState::load(&self.dir)
+            .is_ok_and(|st| st.prs.keys().any(|u| crate::canonical_url(u) == canonical));
+        if !in_review {
+            return tracked;
+        }
+        Ok(PrEntry {
+            url: canonical,
+            repo,
+            number,
+            ..Default::default()
+        })
+    }
+
     fn client(&self) -> Result<&Gh> {
         self.gh
             .as_ref()
@@ -389,7 +412,7 @@ impl Service {
     }
 
     pub fn diff_pr(&self, r: &PrRef) -> Result<DiffResult> {
-        let pr = self.resolve(r)?;
+        let pr = self.resolve_or_review(r)?;
         let patch = self.client()?.diff(&pr.repo, pr.number)?;
         let snap = self.snapshot_or_fetch(&pr)?;
         Ok(DiffResult {
@@ -448,7 +471,7 @@ impl Service {
     }
 
     pub fn approve_pr(&self, r: &PrRef, body: &BodyInput) -> Result<ReviewResult> {
-        let pr = self.resolve(r)?;
+        let pr = self.resolve_or_review(r)?;
         let file = body_file(body, false)?;
         let path = file.as_ref().map(|f| f.path.as_str());
         self.client()?
@@ -462,7 +485,7 @@ impl Service {
 
     /// A COMMENTED review (`gh pr review --comment`). The body is required.
     pub fn review_comment(&self, r: &PrRef, body: &BodyInput) -> Result<ReviewResult> {
-        let pr = self.resolve(r)?;
+        let pr = self.resolve_or_review(r)?;
         let file = body_file(body, true)?;
         let path = file.as_ref().map(|f| f.path.as_str());
         self.client()?
@@ -476,7 +499,7 @@ impl Service {
 
     /// A top-level conversation comment (`gh pr comment`). The body is required.
     pub fn post_comment(&self, r: &PrRef, body: &BodyInput) -> Result<ReviewResult> {
-        let pr = self.resolve(r)?;
+        let pr = self.resolve_or_review(r)?;
         if let Some(file) = body_file(body, true)? {
             self.client()?.comment(&pr.repo, pr.number, &file.path)?;
         }
@@ -496,7 +519,7 @@ impl Service {
             ));
         }
         let text = reply_text(body)?;
-        let pr = self.resolve(r)?;
+        let pr = self.resolve_or_review(r)?;
         self.client()?.reply(thread_id, &text)?;
         self.signal_daemon();
         Ok(ReplyResult {
@@ -507,7 +530,7 @@ impl Service {
 
     /// The live conversation, oldest first.
     pub fn pr_comments(&self, r: &PrRef) -> Result<CommentsView> {
-        let pr = self.resolve(r)?;
+        let pr = self.resolve_or_review(r)?;
         let [comments, reviews, threads] = self.client()?.conversation(&pr.repo, pr.number)?;
         let text = |v: &Json| v.as_str().unwrap_or_default().to_string();
         let time = |v: &Json| -> Result<Time> {

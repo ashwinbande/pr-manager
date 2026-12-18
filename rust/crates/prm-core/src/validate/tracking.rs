@@ -327,6 +327,13 @@ fn hooks(report: &mut Report, entry: &Node, scope: &str, path: &str, keys: &Hash
                     names::SCHEDULE_DUE
                 ),
             );
+        } else if names::is_review_event(event) {
+            terr(
+                report,
+                &event_path,
+                key.line,
+                format!("{} is global-only (config.yaml hooks)", go_quote(event)),
+            );
         } else if scope == "pr" && names::is_feature_event(event) {
             terr(
                 report,

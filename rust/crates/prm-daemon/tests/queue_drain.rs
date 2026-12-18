@@ -191,3 +191,55 @@ fn only_old_temp_files_are_swept_in_both_naming_schemes() {
         "a fresh temp may belong to a live writer"
     );
 }
+
+#[test]
+fn a_review_entry_still_in_review_yaml_runs() {
+    let sb = Sandbox::new("drain-review-runs");
+    let dir = sb.join("cfg");
+    std::fs::create_dir_all(&dir).expect("dir");
+    tracking(&dir, "features: []\n");
+    std::fs::write(
+        dir.join("review.yaml"),
+        format!("version: 1\nprs:\n  '{WIDGET_101}':\n    author: someone\n"),
+    )
+    .expect("review");
+    let marker = sb.join("marker");
+    let now = start_time();
+    enqueue(&dir, &entry("", WIDGET_101, now, &marker)).expect("enqueue");
+
+    drain_once(&dir, now);
+    assert!(marker.exists(), "a review entry in review.yaml must run");
+    assert!(
+        !actions(&dir)
+            .iter()
+            .any(|l| l.contains("\"outcome\":\"stale_snapshot\"")),
+        "{:?}",
+        actions(&dir)
+    );
+}
+
+#[test]
+fn a_review_entry_gone_from_review_yaml_is_stale_and_unexecuted() {
+    let sb = Sandbox::new("drain-review-stale");
+    let dir = sb.join("cfg");
+    std::fs::create_dir_all(&dir).expect("dir");
+    tracking(&dir, "features: []\n");
+    std::fs::write(dir.join("review.yaml"), "version: 1\nprs: {}\n").expect("review");
+    let marker = sb.join("marker");
+    let now = start_time();
+    enqueue(&dir, &entry("", WIDGET_101, now, &marker)).expect("enqueue");
+
+    drain_once(&dir, now);
+    assert!(
+        !marker.exists(),
+        "a review entry gone from review.yaml must not run"
+    );
+    assert_eq!(queued(&dir), 0);
+    assert!(
+        actions(&dir)
+            .iter()
+            .any(|l| l.contains("\"outcome\":\"stale_snapshot\"")),
+        "{:?}",
+        actions(&dir)
+    );
+}

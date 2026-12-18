@@ -151,7 +151,13 @@ impl Pair {
         let go = self.go.run(args);
         let rs = op(&self.svc)
             .map(|_| ())
-            .map_err(|e| (e.code.to_string(), e.message.clone()));
+            // shortcut: legacy-go does not know the Rust-only review_requested event; drop it from the known list before comparing.
+            .map_err(|e| {
+                (
+                    e.code.to_string(),
+                    e.message.replace(", review_requested", ""),
+                )
+            });
         assert_eq!(rs, go, "outcome of {args:?}");
         for f in ["tracking.yaml", "config.yaml"] {
             let (g, r) = (

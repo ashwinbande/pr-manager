@@ -24,7 +24,12 @@ impl App {
             self.notice = Some("no GitHub client is configured".into());
             return;
         };
-        match client.prepare_action(url.as_deref(), feature.as_deref(), name) {
+        let prepared = match (self.on_review(), url.as_deref()) {
+            (true, Some(u)) => client.prepare_review_action(u, name),
+            (true, None) => Err("review actions need a PR row".into()),
+            (false, _) => client.prepare_action(url.as_deref(), feature.as_deref(), name),
+        };
+        match prepared {
             Ok(prepared) if prepared.confirm && !prepared.skipped() => {
                 self.open_custom_confirm(url, feature, prepared);
             }

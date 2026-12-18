@@ -4,7 +4,7 @@
 use super::overlay::*;
 use super::render::*;
 use super::style::*;
-use super::{App, FEATURES, NOTIFS, Screen};
+use super::{App, FEATURES, NOTIFS, REVIEW, Screen};
 use chrono::{DateTime, Utc};
 use ratatui::{
     buffer::Buffer,
@@ -185,6 +185,17 @@ impl App {
             None if self.tab == NOTIFS => vec![
                 "j/k move",
                 "enter open PR",
+                "/ search",
+                "tab switch",
+                "q quit",
+                "ctrl+k commands",
+                "? help",
+            ],
+            None if self.tab == REVIEW => vec![
+                "j/k move",
+                "enter open PR",
+                "z snooze",
+                "u actions",
                 "/ search",
                 "tab switch",
                 "q quit",

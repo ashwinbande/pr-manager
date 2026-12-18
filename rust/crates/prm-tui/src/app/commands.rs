@@ -4,6 +4,7 @@
 use super::client::Client;
 use super::overlay::*;
 use super::pr::FetchMsg;
+use super::review::REVIEW_REFUSED;
 use super::{App, Screen, style::*};
 use ratatui::crossterm::event::KeyCode;
 use std::sync::Arc;
@@ -14,10 +15,11 @@ impl App {
         url: Option<&str>,
         feature: Option<&str>,
     ) -> Option<Vec<(String, bool, String)>> {
-        self.fetcher
-            .as_ref()?
-            .list_custom_actions(url, feature)
-            .ok()
+        let client = self.fetcher.as_ref()?;
+        if self.on_review() {
+            return client.list_review_actions().ok();
+        }
+        client.list_custom_actions(url, feature).ok()
     }
 
     /// Opens a config-dir file in the default app. The daemon may rewrite
@@ -114,6 +116,28 @@ impl App {
     pub(super) fn run_cmd(&mut self, cmd: Cmd) {
         let pr = self.selected_pr();
         let feat = self.selected_feature();
+        if self.on_review() {
+            // A Review row has no tracking: tracking-only actions are refused here.
+            let tracked_only = matches!(
+                cmd,
+                Cmd::Untrack
+                    | Cmd::SelfReviewed
+                    | Cmd::UnSelfReviewed
+                    | Cmd::TeamAsked
+                    | Cmd::StackUp
+                    | Cmd::StackDown
+                    | Cmd::MoveTo
+                    | Cmd::Merge
+            );
+            if tracked_only {
+                self.notice = Some(REVIEW_REFUSED.into());
+                return;
+            }
+            if let (Cmd::Unsnooze, Some((_, url))) = (cmd, &pr) {
+                self.review_snooze(url, None, "unsnoozed");
+                return;
+            }
+        }
         match cmd {
             Cmd::Open => {
                 if let Some((_, url)) = pr {
