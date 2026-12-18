@@ -200,8 +200,7 @@ pub(super) fn line(
     };
     let title_style = match (selected, e.child) {
         (true, _) => fg(ACCENT).patch(BOLD),
-        (false, Some(_)) => DIM,
-        (false, None) => ratatui::style::Style::new(),
+        (false, _) => ratatui::style::Style::new(),
     };
     let title_cell = if selected {
         marquee.cell(&title, cols[0])
@@ -220,11 +219,11 @@ pub(super) fn line(
         let count = format!("   {}  ", cell(&count, cols[1]));
         // Only a `#N` cell can match; `N PRs` is a label.
         match prs {
-            [_] => spans.extend(search.highlight(&count, DIM)),
-            _ => spans.push(Span::styled(count, DIM)),
+            [_] => spans.extend(search.highlight(&count, Default::default())),
+            _ => spans.push(Span::raw(count)),
         }
         spans.push(Span::styled(cell(&detail, cols[2]), fg(detail_color)));
-        spans.push(Span::styled(format!("   {age:>w$}", w = cols[3]), DIM));
+        spans.push(Span::raw(format!("   {age:>w$}", w = cols[3])));
     }
     spans
 }
