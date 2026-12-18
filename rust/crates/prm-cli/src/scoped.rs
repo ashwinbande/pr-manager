@@ -5,7 +5,8 @@
 use crate::cli::Ctx;
 use crate::flags::{self, Parsed, Spec};
 use crate::hooks_flags as hf;
-use prm_core::{ActionInput, HookResult, PrRef, Scope, VarAssignment, VarResult};
+use prm_core::hooks::PreparedAction;
+use prm_core::{ActionInput, HookResult, PrRef, Scope, Service, VarAssignment, VarResult};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Owner {
@@ -645,6 +646,12 @@ fn run_action(ctx: &Ctx, owner: Owner, rest: &[String]) -> i32 {
         Ok(v) => v,
         Err(e) => return ctx.fail_core(&e),
     };
+    queue_prepared(ctx, &svc, prepared)
+}
+
+/// Confirms, queues a prepared action and prints its receipt. Shared by `pr run-action`,
+/// `feature run-action` and `review run-action`.
+pub(crate) fn queue_prepared(ctx: &Ctx, svc: &Service, prepared: PreparedAction) -> i32 {
     let mut confirmed = ctx.globals.yes;
     if !confirmed && ctx.interactive() && prepared.confirm && !prepared.skipped() {
         confirmed = ctx.confirm(&format!(

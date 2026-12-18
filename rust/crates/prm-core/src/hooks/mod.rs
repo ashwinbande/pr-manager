@@ -30,7 +30,7 @@ pub use render::{
 };
 pub use resolve::{
     Body, EffectiveAction, ResolvedRun, SkipReason, effective_actions, effective_timeout,
-    find_effective_action, resolve_pr_event,
+    find_effective_action, resolve_pr_event, review_actions,
 };
 pub use runner::{CommandResult, DEFAULT_TIMEOUT_SECONDS, Meta, Runner, current_goos};
 pub use service::{ActionReceipt, PreparedAction};

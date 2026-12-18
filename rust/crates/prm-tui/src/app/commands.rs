@@ -15,10 +15,11 @@ impl App {
         url: Option<&str>,
         feature: Option<&str>,
     ) -> Option<Vec<(String, bool, String)>> {
-        self.fetcher
-            .as_ref()?
-            .list_custom_actions(url, feature)
-            .ok()
+        let client = self.fetcher.as_ref()?;
+        if self.on_review() {
+            return client.list_review_actions().ok();
+        }
+        client.list_custom_actions(url, feature).ok()
     }
 
     /// Opens a config-dir file in the default app. The daemon may rewrite
@@ -127,7 +128,6 @@ impl App {
                     | Cmd::StackDown
                     | Cmd::MoveTo
                     | Cmd::Merge
-                    | Cmd::CustomAction(_)
             );
             if tracked_only {
                 self.notice = Some(REVIEW_REFUSED.into());

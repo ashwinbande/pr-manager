@@ -256,6 +256,40 @@ pub fn effective_actions(
     by_name.into_values().collect()
 }
 
+/// The global `review_actions:` list for Review-tab rows. No cascade; `on` is `review`.
+/// Invalid items are dropped, as in `effective_actions`. Sorted by name.
+pub fn review_actions(global: &Value) -> Vec<EffectiveAction> {
+    let Some(items) = global.get("review_actions").and_then(Value::as_sequence) else {
+        return Vec::new();
+    };
+    let mut by_name: BTreeMap<String, EffectiveAction> = BTreeMap::new();
+    let mut seen = HashSet::new();
+    for item in items {
+        let name = text(item, "name");
+        if name.is_empty() || !seen.insert(name.clone()) {
+            continue;
+        }
+        let HookEntry { body, timeout, .. } = read_hook(item);
+        if let (true, Ok(body)) = (valid_name(&name), body) {
+            by_name.insert(
+                name.clone(),
+                EffectiveAction {
+                    name,
+                    level: "global",
+                    on: "review".into(),
+                    confirm: item
+                        .get("confirm")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    body,
+                    timeout_seconds: timeout,
+                },
+            );
+        }
+    }
+    by_name.into_values().collect()
+}
+
 /// The action with this name, if the row has one.
 pub fn find_effective_action(list: &[EffectiveAction], name: &str) -> Option<EffectiveAction> {
     list.iter().find(|a| a.name == name).cloned()

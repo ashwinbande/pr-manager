@@ -69,6 +69,7 @@ fn empty_test_fields(ctx: &Context) -> Vec<String> {
         ("title", ctx.title.is_empty()),
         ("reviewer", ctx.reviewer.is_empty()),
         ("reviewers", ctx.reviewers.is_empty()),
+        ("author", ctx.author.is_empty()),
         ("failing_checks", ctx.failing_checks.is_empty()),
         ("unresolved_count", ctx.unresolved_count == 0),
         ("waiting", ctx.waiting_hours == 0),

@@ -96,6 +96,13 @@ fn dynamic_actions() -> Schema {
     seq_of(fields(action_item()))
 }
 
+/// `review_actions:` items: an `actions:` item without `on:` (and without `label:`).
+fn review_action_item() -> Vec<(&'static str, Schema)> {
+    let mut list = hook_item(false);
+    list.extend([("name", leaf()), ("confirm", leaf())]);
+    list
+}
+
 /// The config.yaml schema (Go `ConfigSchema`).
 pub fn config() -> Schema {
     fields(vec![
@@ -127,6 +134,7 @@ pub fn config() -> Schema {
             ]),
         ),
         ("actions", seq_of(fields(action_item()))),
+        ("review_actions", seq_of(fields(review_action_item()))),
         ("keybindings", any_keys(None)),
         ("environment", any_keys(None)),
     ])

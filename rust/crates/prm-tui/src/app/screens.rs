@@ -127,7 +127,7 @@ pub(super) fn help_static_lines() -> Vec<(&'static str, &'static str)> {
         ("N", "notifications tab (enter opens the PR)"),
         (
             "Review",
-            "tab: PRs that need your review (enter opens, z snoozes)",
+            "tab: PRs that need your review (enter opens, z snoozes, u actions)",
         ),
         ("ctrl+k", "palette: Open config.yaml / Open tracking.yaml"),
         ("D", "daemon status"),

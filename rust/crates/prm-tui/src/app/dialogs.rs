@@ -564,14 +564,15 @@ impl App {
         if self.tab == super::NOTIFS {
             return;
         }
-        if self.on_review() {
-            self.notice = Some(super::review::REVIEW_REFUSED.into());
-            return;
-        }
         let (url, feature) = (self.selected_pr().map(|(_, u)| u), self.selected_feature());
         let items = self
             .list_custom_actions(url.as_deref(), feature.as_deref())
             .unwrap_or_default();
+        // A Review row has no tracked-row menu to fall back to: say how to add actions.
+        if self.on_review() && items.is_empty() {
+            self.notice = Some("no review actions: add review_actions: to config.yaml".into());
+            return;
+        }
         self.overlay = Some(Overlay::CustomActions(CustomActions {
             url: url.unwrap_or_default(),
             feature: feature.unwrap_or_default(),

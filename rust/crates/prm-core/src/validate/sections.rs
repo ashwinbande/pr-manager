@@ -67,6 +67,19 @@ pub fn check_config(
         };
         actions::block(&mut ctx, Some(seq), "actions", "global");
     }
+    if let Some(seq) = root.field("review_actions") {
+        let mut ctx = Ctx {
+            report,
+            tracking: false,
+            unknown: Unknown::Global {
+                label: "global review action",
+                defaults: false,
+                aware,
+            },
+            keys: &keys,
+        };
+        actions::review_block(&mut ctx, Some(seq), "review_actions");
+    }
     defaults::check(report, root, tracking, &keys_of_defaults(root, &keys));
     keybindings(report, root);
     global_vars(report, root);

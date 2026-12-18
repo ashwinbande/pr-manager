@@ -24,6 +24,7 @@ pub const PLACEHOLDERS: &[&str] = &[
     "feature_merged_count",
     "prs",
     "schedule_name",
+    "author",
 ];
 
 pub const ENV_VARS: &[&str] = &[
@@ -49,6 +50,7 @@ pub const ENV_VARS: &[&str] = &[
     "PR_MANAGER_FEATURE_MERGED_COUNT",
     "PR_MANAGER_PRS",
     "PR_MANAGER_SCHEDULE_NAME",
+    "PR_MANAGER_AUTHOR",
     "PR_MANAGER_SCOPE",
 ];
 

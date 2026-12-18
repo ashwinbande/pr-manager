@@ -148,6 +148,19 @@ PRs by other people that need your review are on the Review tab (the last tab). 
 
 `review_requested` fires once per new request. Bind it under `hooks:` in `config.yaml` only. See SPEC §4.4, §6.1, §7.5 and §9.6.
 
+### Review actions
+
+Add `review_actions:` to `config.yaml`. Press `u` on a Review row to run one, or run `pr-manager review run-action <PRREF> <action>`. Items take `command` or `notify`, plus `confirm` and `timeout_seconds`. There is no `on:`. Global only. Placeholders are the global vars and `{{author}}`. Quote `$PR_MANAGER_PR_URL` inside double quotes, not `{{pr_url}}`. See SPEC §8.8.
+
+```yaml
+review_actions:
+  - name: orca-security-review
+    command: orca worktree create --repo {{repo}} --pr {{pr_number}} --run "security review"
+  - name: slack-approved
+    confirm: true
+    command: slack-dm {{author}} "Approved $PR_MANAGER_PR_URL"
+```
+
 ## Daemon
 
 ```sh

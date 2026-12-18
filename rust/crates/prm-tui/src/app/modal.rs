@@ -195,6 +195,7 @@ impl App {
                 "j/k move",
                 "enter open PR",
                 "z snooze",
+                "u actions",
                 "/ search",
                 "tab switch",
                 "q quit",

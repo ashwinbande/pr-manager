@@ -62,7 +62,7 @@ pub fn drain(
         let remove = || {
             let _ = std::fs::remove_file(&path);
         };
-        let spent = if is_stale(&tracking, &q) {
+        let spent = if is_stale(dir, &tracking, &q) {
             log_outcome(&writer, &q, "stale_snapshot", "", now, logf)
         } else if now - enqueued_at(&q) > TimeDelta::from_std(QUEUE_MAX_AGE).unwrap_or_default() {
             log_outcome(&writer, &q, "expired", "", now, logf)
@@ -88,7 +88,15 @@ pub fn drain(
 }
 
 /// True when the row is gone or archived between enqueue and drain (Go `queuedActionStale`).
-fn is_stale(tracking: &Tracking, q: &QueuedAction) -> bool {
+/// A review entry (no feature, has a URL) is stale when its PR left review.yaml.
+fn is_stale(dir: &Path, tracking: &Tracking, q: &QueuedAction) -> bool {
+    if q.feature.is_empty() && !q.pr_url.is_empty() {
+        // shortcut: an unreadable review.yaml counts as not stale, so the entry still runs.
+        return match prm_core::review::ReviewState::load(dir) {
+            Ok(st) => !st.prs.contains_key(&q.pr_url),
+            Err(_) => false,
+        };
+    }
     for feature in &tracking.features {
         if feature.name != q.feature {
             continue;

@@ -61,3 +61,47 @@ fn daemon_check_names_a_missing_config() {
     );
     assert!(err.ends_with("(run 'pr-manager config init')"), "{err}");
 }
+
+fn review_errors(body: &str) -> Vec<String> {
+    let text = format!("config_version: 1\nreview_actions:\n{body}");
+    let report = validate(doc(&text), true).unwrap();
+    report.errors.iter().map(|i| i.message.clone()).collect()
+}
+
+#[test]
+fn a_valid_review_action_passes_without_on() {
+    let body = "  - name: open_it\n    command: echo {{author}}\n    confirm: true\n    timeout_seconds: 5\n  - name: ping\n    notify:\n      title: hi\n      body: '{{repo}}'\n";
+    let errors = review_errors(body);
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn review_action_with_on_is_an_unknown_key_error() {
+    let errors = review_errors("  - name: open_it\n    on: pr\n    command: echo hi\n");
+    assert!(
+        errors.iter().any(|m| m.contains("unknown key \"on\"")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn review_action_bad_name_both_neither_and_duplicate_are_reported() {
+    let errors = review_errors(
+        "  - name: bad name\n    command: echo a\n  - name: both\n    command: echo a\n    notify:\n      body: b\n  - name: neither\n  - name: dup\n    command: echo a\n  - name: dup\n    command: echo b\n",
+    );
+    assert!(
+        errors.iter().any(|m| m.contains("invalid action name")),
+        "{errors:?}"
+    );
+    assert!(errors.iter().any(|m| m.contains("not both")), "{errors:?}");
+    assert!(
+        errors
+            .iter()
+            .any(|m| m == "hook entry must have command or notify"),
+        "{errors:?}"
+    );
+    assert!(
+        errors.iter().any(|m| m.contains("duplicate action name")),
+        "{errors:?}"
+    );
+}

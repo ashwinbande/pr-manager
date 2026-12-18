@@ -1364,6 +1364,7 @@ struct Fake {
     gate: Option<Arc<Gate>>,
     features: Vec<String>,
     custom_actions: Vec<(String, bool, String)>,
+    review_actions: Vec<(String, bool, String)>,
     notifications: Vec<prm_core::Notification>,
     keybindings: Vec<(String, String)>,
     preflight: Option<prm_core::MergePreflight>,
@@ -1568,6 +1569,9 @@ impl super::client::Client for Fake {
     ) -> Result<Vec<(String, bool, String)>, String> {
         Ok(self.custom_actions.clone())
     }
+    fn list_review_actions(&self) -> Result<Vec<(String, bool, String)>, String> {
+        Ok(self.review_actions.clone())
+    }
     fn open_config_file(&self, name: &str) -> Result<(), String> {
         self.log.lock().unwrap().push(format!("open-file {name}"));
         Ok(())
@@ -1614,6 +1618,24 @@ impl super::client::Client for Fake {
             level: "pr".into(),
             confirm: true,
             rendered: "echo ship".into(),
+            entry: Default::default(),
+        })
+    }
+    fn prepare_review_action(
+        &self,
+        _url: &str,
+        name: &str,
+    ) -> Result<super::client::PreparedAction, String> {
+        let confirm = self
+            .review_actions
+            .iter()
+            .find(|a| a.0 == name)
+            .is_some_and(|a| a.1);
+        Ok(super::client::PreparedAction {
+            name: name.into(),
+            level: "review".into(),
+            confirm,
+            rendered: format!("echo {name}"),
             entry: Default::default(),
         })
     }
@@ -3543,6 +3565,102 @@ fn to_review(a: &mut App) {
     for _ in 0..4 {
         keys(a, &[KeyCode::Tab]);
     }
+}
+
+/// A Review-tab app whose fake client serves `review_actions` for `u`.
+fn review_action_app(name: &str, fake: Fake) -> (Dir, App) {
+    let (d, mut a) = review_app(name, REVIEW_YAML);
+    a.set_fetcher(Arc::new(fake));
+    a.reload(now());
+    (d, a)
+}
+
+#[test]
+fn review_u_menu_lists_review_actions_not_tracked_ones() {
+    let fake = Fake {
+        review_actions: vec![
+            ("slack-approved".into(), true, String::new()),
+            ("orca-security-review".into(), false, String::new()),
+        ],
+        custom_actions: vec![("tracked-only".into(), false, String::new())],
+        ..Default::default()
+    };
+    let (_d, mut a) = review_action_app("review-u-menu", fake);
+    to_review(&mut a);
+    has(&screen(&mut a, 120, 40), &["u actions"]);
+    a.key(KeyCode::Char('u'));
+    settle(&mut a);
+    let s = screen(&mut a, 120, 50);
+    has(&s, &["slack-approved", "[confirm]", "orca-security-review"]);
+    assert!(!s.contains("tracked-only"), "{s}");
+}
+
+#[test]
+fn review_u_confirm_action_shows_dialog_then_queues() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let fake = Fake {
+        log: log.clone(),
+        review_actions: vec![("slack-approved".into(), true, String::new())],
+        ..Default::default()
+    };
+    let (_d, mut a) = review_action_app("review-u-confirm", fake);
+    to_review(&mut a);
+    a.key(KeyCode::Char('u'));
+    settle(&mut a);
+    a.key(KeyCode::Enter);
+    settle(&mut a);
+    has(
+        &screen(&mut a, 120, 50),
+        &["run custom action", "y confirm"],
+    );
+    a.key(KeyCode::Char('y'));
+    settle(&mut a);
+    assert!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .any(|l| l == "run-action slack-approved"),
+        "{:?}",
+        log.lock().unwrap()
+    );
+}
+
+#[test]
+fn review_u_plain_action_queues_at_once() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let fake = Fake {
+        log: log.clone(),
+        review_actions: vec![("orca-security-review".into(), false, String::new())],
+        ..Default::default()
+    };
+    let (_d, mut a) = review_action_app("review-u-plain", fake);
+    to_review(&mut a);
+    a.key(KeyCode::Char('u'));
+    settle(&mut a);
+    a.key(KeyCode::Enter);
+    settle(&mut a);
+    has(
+        &screen(&mut a, 120, 50),
+        &["action orca-security-review queued"],
+    );
+    assert!(a.overlay.is_none(), "a plain action must not open a dialog");
+}
+
+#[test]
+fn review_u_without_review_actions_says_how_to_add_them() {
+    let fake = Fake {
+        custom_actions: vec![("tracked-only".into(), false, String::new())],
+        ..Default::default()
+    };
+    let (_d, mut a) = review_action_app("review-u-none", fake);
+    to_review(&mut a);
+    a.key(KeyCode::Char('u'));
+    settle(&mut a);
+    has(
+        &screen(&mut a, 120, 40),
+        &["no review actions: add review_actions: to config.yaml"],
+    );
+    assert!(a.overlay.is_none(), "no empty menu on a review row");
 }
 
 #[test]
