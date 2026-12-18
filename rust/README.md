@@ -7,6 +7,8 @@ Crates under `rust/crates/`:
 - `prm-tui`: the TUI binary, launched by `prm`.
 - `prm-daemon`: the daemon library and `prm-daemon` binary.
 
+The Go reference implementation lives in `legacy-go/` (build: `cd legacy-go && go build ./...`).
+
 ## Build
 
 ```sh

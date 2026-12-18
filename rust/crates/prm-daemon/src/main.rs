@@ -28,6 +28,10 @@ fn main() -> ExitCode {
             print!("{USAGE}");
             ExitCode::SUCCESS
         }
+        Ok(Parsed::Version) => {
+            println!("pr-manager-daemon {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
         Ok(Parsed::Run(dir)) => match prm_daemon::foreground::run(dir) {
             Ok(()) => {
                 println!("daemon stopped");
@@ -67,11 +71,15 @@ enum Command {
 #[derive(Debug, PartialEq, Eq)]
 enum Parsed {
     Help,
+    Version,
     Run(PathBuf),
     Manage(Command, PathBuf),
 }
 
 fn parse(args: &[String]) -> Result<Parsed, String> {
+    if matches!(args, [only] if only == "--version" || only == "version") {
+        return Ok(Parsed::Version);
+    }
     let mut dir = None;
     let mut words = Vec::new();
     let mut help = false;
@@ -240,6 +248,8 @@ mod tests {
             Ok(Parsed::Run(dir))
         );
         assert_eq!(parse(&args(&["--help"])), Ok(Parsed::Help));
+        assert_eq!(parse(&args(&["--version"])), Ok(Parsed::Version));
+        assert_eq!(parse(&args(&["version"])), Ok(Parsed::Version));
         assert_eq!(
             parse(&args(&["daemon", "status", "--config-dir", "/tmp/x"])),
             Ok(Parsed::Manage(Command::Status, PathBuf::from("/tmp/x")))

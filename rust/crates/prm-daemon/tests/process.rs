@@ -129,7 +129,7 @@ fn go_daemon() -> &'static Path {
     BIN.get_or_init(|| {
         let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("go-pr-manager-daemon");
         let status = Command::new("go")
-            .current_dir(repo_root())
+            .current_dir(go_root())
             .args(["build", "-o"])
             .arg(&out)
             .arg("./cmd/pr-manager-daemon")

@@ -1,46 +1,57 @@
 #!/bin/sh
-# Install pr-manager + the lean pr-manager-daemon side by side and
-# (re)install the launchd daemon pointing at them.
+# Install the Rust pr-manager binaries (prm, prm-tui, prm-daemon) plus
+# the pr-manager and pr-manager-daemon command names, then (re)install
+# the launchd daemon pointing at them.
 #
-#   scripts/install.sh                 # PREFIX=$HOME/.local/bin
+#   scripts/install.sh                        # PREFIX=$HOME/.local/bin
 #   PREFIX=/opt/homebrew/bin scripts/install.sh
+#   SKIP_DAEMON_INSTALL=1 scripts/install.sh  # stop before the launchd reload
 #
-# Both binaries are built to a temporary name *in the destination
+# Every binary is copied to a temporary name *in the destination
 # directory* and then renamed over the destination. Never overwrite
 # a running binary in place: macOS/launchd can SIGKILL the new
 # binary when it replaces the running daemon's inode in place
 # (observed 2026-12-12, exit 137). Tmp+rename gives the destination
 # a fresh inode; the running daemon keeps its old inode until
 # `daemon install` below reloads it.
+#
+# The legacy Go build lives in legacy-go/ (see legacy-go/README.md).
 set -eu
 
 PREFIX="${PREFIX:-$HOME/.local/bin}"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+OUT="$ROOT/rust/target/release"
 
 mkdir -p "$PREFIX"
-cd "$ROOT"
+cargo build --release --manifest-path "$ROOT/rust/Cargo.toml"
 
-# Stamp the release tag when built from a tagged checkout, so
-# --version prints vX.Y.Z instead of dev (<rev>). See docs/releasing.md.
-VERSION=$(git describe --tags --exact-match 2>/dev/null || true)
-
-install_one() {
-    # $1 = destination name, $2 = go build package
-    tmp=$(mktemp "$PREFIX/.$1.tmp.XXXXXX")
+# $1 = built file, $2 = name in PREFIX
+install_bin() {
+    tmp=$(mktemp "$PREFIX/.$2.tmp.XXXXXX")
     trap 'rm -f "$tmp"' EXIT INT TERM
-    if [ -n "$VERSION" ]; then
-        go build -ldflags "-X main.version=$VERSION" -o "$tmp" "$2"
-    else
-        go build -o "$tmp" "$2"
-    fi
-    chmod +x "$tmp"
-    mv -f "$tmp" "$PREFIX/$1"
+    cp "$1" "$tmp"
+    chmod 755 "$tmp"
+    mv -f "$tmp" "$PREFIX/$2"
     trap - EXIT INT TERM
-    echo "installed $PREFIX/$1"
+    echo "installed $PREFIX/$2"
 }
 
-install_one pr-manager .
-install_one pr-manager-daemon ./cmd/pr-manager-daemon
+# $1 = link name in PREFIX, $2 = relative target (same dir)
+install_link() {
+    tmp=$(mktemp "$PREFIX/.$1.tmp.XXXXXX")
+    trap 'rm -f "$tmp"' EXIT INT TERM
+    rm -f "$tmp"
+    ln -s "$2" "$tmp"
+    mv -f "$tmp" "$PREFIX/$1"
+    trap - EXIT INT TERM
+    echo "linked $PREFIX/$1 -> $2"
+}
+
+install_bin "$OUT/prm" prm
+install_bin "$OUT/prm-tui" prm-tui
+install_bin "$OUT/prm-daemon" prm-daemon
+install_link pr-manager prm
+install_link pr-manager-daemon prm-daemon
 
 # Native notification bundle next to the binaries: the daemon's
 # notify path looks for pr-manager-notify.app beside its own
@@ -49,12 +60,18 @@ install_one pr-manager-daemon ./cmd/pr-manager-daemon
 # native UNUserNotification delivery survive reinstalls. Required:
 # a missing swiftc/iconutil aborts here, before the daemon reload
 # below, rather than silently degrading notifications.
-"$ROOT/scripts/build-notify-app.sh" "$PREFIX/pr-manager-notify.app"
+NOTIFY_TMP=$(mktemp -d "$PREFIX/.pr-manager-notify.app.tmp.XXXXXX")
+trap 'rm -rf "$NOTIFY_TMP"' EXIT INT TERM
+"$ROOT/rust/scripts/build-notify-app.sh" "$NOTIFY_TMP"
+rm -rf "$PREFIX/pr-manager-notify.app"
+chmod 755 "$NOTIFY_TMP"
+mv -f "$NOTIFY_TMP" "$PREFIX/pr-manager-notify.app"
+trap - EXIT INT TERM
+# The build registered the temp path; register the final one so the bundle id resolves here.
+/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister -f "$PREFIX/pr-manager-notify.app" || true
 echo "installed $PREFIX/pr-manager-notify.app"
 
-# Smoke: both binaries answer --version (lean verdict proves the
-# exec path end-to-end; seeded-pidfile refusal is covered by
-# `go test ./cmd/pr-manager-daemon/`).
+# Smoke: both command names answer --version.
 "$PREFIX/pr-manager" --version
 "$PREFIX/pr-manager-daemon" --version
 
@@ -63,7 +80,10 @@ case ":$PATH:" in
   *) echo "note: $PREFIX is not on your PATH; add it to run plain \`pr-manager\` (the daemon itself uses absolute paths)" ;;
 esac
 
-# Point launchd at the freshly installed pair (lean sibling wins
-# when present; `daemon install` text/JSON shows the chosen binary
-# and warns on any fallback).
-exec "$PREFIX/pr-manager" daemon install
+if [ "${SKIP_DAEMON_INSTALL:-0}" = 1 ]; then
+    echo "SKIP_DAEMON_INSTALL=1: skipped launchd install (run: $PREFIX/prm daemon install)"
+    exit 0
+fi
+
+# Point launchd at the freshly installed daemon.
+exec "$PREFIX/prm" daemon install

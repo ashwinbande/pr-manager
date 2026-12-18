@@ -27,6 +27,7 @@ mod spec;
 mod stock_config;
 
 use cli::Ctx;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -69,12 +70,7 @@ fn main() -> ExitCode {
 
 /// Runs the sibling `prm-tui` binary. The TUI takes only `--config-dir <dir>`.
 fn launch_tui(ctx: &Ctx) -> i32 {
-    let exe = std::env::current_exe().ok();
-    let tui = exe
-        .as_ref()
-        .and_then(|p| p.parent())
-        .map(|d| d.join("prm-tui"));
-    let Some(tui) = tui.filter(|p| p.is_file()) else {
+    let Some(tui) = std::env::current_exe().ok().and_then(|exe| tui_path(&exe)) else {
         return ctx.fail(
             "usage_error",
             "prm-tui binary not found next to prm".into(),
@@ -89,5 +85,47 @@ fn launch_tui(ctx: &Ctx) -> i32 {
     match cmd.status() {
         Ok(status) => status.code().unwrap_or(1),
         Err(e) => ctx.fail("usage_error", format!("prm-tui: {e}"), "", 2),
+    }
+}
+
+/// Resolves symlinks first, so a `prm` link elsewhere still finds its own `prm-tui`.
+fn tui_path(exe: &Path) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
+    let tui = real.parent()?.join("prm-tui");
+    tui.is_file().then_some(tui)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("prm-tui-path-{}-{tag}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn tui_path_follows_symlink_to_real_dir() {
+        let a = scratch("a");
+        let b = scratch("b");
+        fs::write(a.join("prm"), "").unwrap();
+        fs::write(a.join("prm-tui"), "").unwrap();
+        let link = b.join("pr-manager");
+        std::os::unix::fs::symlink(a.join("prm"), &link).unwrap();
+        let expected = fs::canonicalize(a.join("prm-tui")).unwrap();
+        assert_eq!(tui_path(&link), Some(expected));
+        let _ = fs::remove_dir_all(&a);
+        let _ = fs::remove_dir_all(&b);
+    }
+
+    #[test]
+    fn tui_path_none_without_prm_tui() {
+        let a = scratch("c");
+        fs::write(a.join("prm"), "").unwrap();
+        assert_eq!(tui_path(&a.join("prm")), None);
+        let _ = fs::remove_dir_all(&a);
     }
 }

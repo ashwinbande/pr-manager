@@ -1,6 +1,6 @@
 # pr-manager
 
-Personal PR tracker for one Mac: a BubbleTea TUI, a scriptable CLI, and a
+Personal PR tracker for one Mac: a terminal UI (Rust, ratatui), a scriptable CLI, and a
 background launchd daemon that polls your tracked PRs via `gh` and runs
 **your own configured shell commands** (hooks) when things change —
 approvals, CI failures, conflicts, merges, stack unblocks, or a review
@@ -15,45 +15,41 @@ build history and acceptance checklist: `docs/history/todo.md`.
 
 ## Build
 
-Requires Go (macOS 14+ assumed) and an authed `gh` at runtime.
+The product is the Rust port in `rust/` (cargo workspace). Requires a
+Rust toolchain (macOS 14+ assumed) and an authed `gh` at runtime. It
+builds `prm` (CLI; bare `prm` opens the TUI), `prm-tui` and
+`prm-daemon`. The retired Go implementation lives in `legacy-go/`
+(see `legacy-go/README.md`); the Rust parity tests use it.
 
 ```sh
-go build -o pr-manager .
-go build -o pr-manager-daemon ./cmd/pr-manager-daemon
-./pr-manager --help
+cargo build --release --manifest-path rust/Cargo.toml
+cargo test --manifest-path rust/Cargo.toml
+rust/target/release/prm --help
 ```
 
-Notifications: build the native notify bundle next to the binaries
-(own icon via UNUserNotificationCenter; without it the daemon falls
-back to osascript with a generic icon):
+Notifications: `rust/scripts/build-notify-app.sh <dir>/pr-manager-notify.app`
+builds the native notify bundle (requires swiftc + iconutil, Xcode CLT).
+The daemon looks for it next to its own binary; without it, it falls
+back to osascript with a generic icon.
 
-```sh
-scripts/build-notify-app.sh ./pr-manager-notify.app   # requires swiftc + iconutil (Xcode CLT)
-```
-
-Install both binaries side by side (e.g. in `/opt/homebrew/bin/`):
-`pr-manager daemon install` points the launchd plist at the lean
-`pr-manager-daemon` sibling when present (same `daemon run` loop,
-no TUI/markdown stack linked in — a fraction of the idle RSS);
-without the sibling it uses the main binary, as before.
-
-One-shot install/reinstall (builds both binaries to temp names in
-the prefix and renames them into place — never overwrites a running
-daemon binary in place, which launchd can SIGKILL — then runs
-`pr-manager daemon install`):
+One-shot install/reinstall: builds the release binaries, copies
+`prm`, `prm-tui`, `prm-daemon` and the notify bundle into the prefix
+(temp name, then rename: never overwrite a running daemon binary in
+place, which launchd can SIGKILL), links `pr-manager -> prm` and
+`pr-manager-daemon -> prm-daemon`, then runs `prm daemon install`
+(launchd plist points at `prm-daemon`):
 
 ```sh
 scripts/install.sh                          # PREFIX=$HOME/.local/bin
-PREFIX=/opt/homebrew/bin scripts/install.sh
+SKIP_DAEMON_INSTALL=1 scripts/install.sh    # binaries only
 ```
 
 Releases are SemVer tags (`vX.Y.Z`, first: `v1.0.0`) with
-binary tarballs for darwin/linux × arm64/amd64 on the GitHub
+Rust binary tarballs for darwin arm64/amd64 on the GitHub
 Release page — verify the tarball against `sha256sums.txt`,
-unpack both binaries (plus `pr-manager-notify.app` beside them
-on macOS) into your prefix, then run `pr-manager daemon install`.
-See `docs/releasing.md` for bump rules. Building from a tagged
-checkout stamps the version the same way.
+unpack everything side by side into your prefix (binaries, symlinks
+and `pr-manager-notify.app`), then run `pr-manager daemon install`.
+See `docs/releasing.md` for bump rules.
 
 Homebrew (tap repo `ashwinbande/homebrew-tap`):
 
@@ -64,8 +60,8 @@ brew install pr-manager
 pr-manager daemon install
 ```
 
-`--version` on both binaries shows the release tag when built
-from a tagged checkout, else the build revision. `daemon install`/`daemon status` print the chosen
+`--version` on both commands prints the crate version (`pr-manager 0.1.0`,
+`pr-manager-daemon 0.1.0`); legacy Go builds print the tag or build revision. `daemon install`/`daemon status` print the chosen
 daemon binary path (and warn when falling back to the main binary),
 and `doctor` fails when the installed plist's program binary does
 not exist.

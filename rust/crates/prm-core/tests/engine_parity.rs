@@ -1,8 +1,8 @@
-//! Differential test: Go's `internal/engine.Detect` (built from `rust/tools/enginediff`)
+//! Differential test: Go's `internal/engine.Detect` (built from `legacy-go/paritytools/enginediff`)
 //! and `prm_core::engine::detect` run the same multi-poll scenarios from
 //! `tests/fixtures/engine/*.yaml`. Each poll's events, dedup values and lifecycle
 //! state must match as JSON. Reproduce one scenario by hand with:
-//! `go run ./rust/tools/enginediff rust/crates/prm-core/tests/fixtures/engine/<name>.yaml`
+//! `cd legacy-go && go run ./paritytools/enginediff ../rust/crates/prm-core/tests/fixtures/engine/<name>.yaml`
 
 use prm_core::engine::{Input, detect};
 use prm_core::{PullRequest, Reminder, Sibling, Time, TrackedPr};
@@ -43,16 +43,19 @@ struct Sib {
 fn go_binary() -> &'static Path {
     static BIN: OnceLock<PathBuf> = OnceLock::new();
     BIN.get_or_init(|| {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../legacy-go");
         let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("enginediff");
         let status = Command::new("go")
             .args(["build", "-buildvcs=false", "-o"])
             .arg(&out)
-            .arg("./rust/tools/enginediff")
+            .arg("./paritytools/enginediff")
             .current_dir(root)
             .status()
             .expect("these tests need `go` on PATH");
-        assert!(status.success(), "go build of rust/tools/enginediff failed");
+        assert!(
+            status.success(),
+            "go build of legacy-go/paritytools/enginediff failed"
+        );
         out
     })
 }
@@ -68,7 +71,7 @@ fn siblings(list: &[Sib]) -> Vec<Sibling> {
 }
 
 /// Runs the scenario through the Rust engine, carrying state between polls the
-/// same way `rust/tools/enginediff/main.go` does.
+/// same way `legacy-go/paritytools/enginediff/main.go` does.
 fn run_rust(sc: &Scenario) -> Vec<Value> {
     let mut out = Vec::new();
     let mut prev: Option<PullRequest> = None;

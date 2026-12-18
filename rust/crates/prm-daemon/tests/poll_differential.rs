@@ -1,4 +1,4 @@
-//! Differential: the Go poller (`rust/tools/polldiff`) and the Rust poll cycle, on
+//! Differential: the Go poller (`legacy-go/paritytools/polldiff`) and the Rust poll cycle, on
 //! copies of one synthetic config dir and the same canned `gh` replies, write
 //! the same `state.yaml` and fire the same events over several polls.
 

@@ -6,7 +6,7 @@
 #   scripts/release.sh v1.2.3 --dry-run  # checks only; prints commands
 #
 # Guards (all must pass): clean tree, on main, HEAD == origin/main,
-# valid semver tag not already taken (local or remote), go test ./...
+# valid semver tag not already taken (local or remote), cargo test + (cd legacy-go && go test ./...)
 # See docs/releasing.md for bump rules and verification.
 set -eu
 
@@ -46,13 +46,15 @@ REMOTE=$(git rev-parse origin/main)
 
 if [ "$DRY_RUN" = "1" ]; then
     echo "dry-run: guards passed"
-    echo "+ go test ./..."
+    echo "+ cargo test --manifest-path rust/Cargo.toml"
+    echo "+ (cd legacy-go && go test ./...)"
     echo "+ git tag -a $VERSION -m 'pr-manager $VERSION'"
     echo "+ git push origin $VERSION"
     exit 0
 fi
 
-go test ./...
+cargo test --manifest-path rust/Cargo.toml
+(cd legacy-go && go test ./...)
 git tag -a "$VERSION" -m "pr-manager $VERSION"
 git push origin "$VERSION"
 echo "tagged $VERSION and pushed; watch: gh run list --workflow release.yml"

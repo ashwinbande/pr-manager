@@ -39,12 +39,12 @@ impl Drop for Sandbox {
     }
 }
 
-/// The repo root (two levels above `rust/crates/prm-daemon`'s parent `rust/`).
-pub fn repo_root() -> PathBuf {
+/// The Go module root (`legacy-go/`).
+pub fn go_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../..")
+        .join("../../../legacy-go")
         .canonicalize()
-        .expect("repo root")
+        .expect("go root")
 }
 
 /// Copies the router to `<root>/bin/gh` and returns that directory.
@@ -215,13 +215,16 @@ pub fn go_helper() -> &'static Path {
     BIN.get_or_init(|| {
         let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("polldiff");
         let status = Command::new("go")
-            .current_dir(repo_root())
+            .current_dir(go_root())
             .args(["build", "-o"])
             .arg(&out)
-            .arg("./rust/tools/polldiff")
+            .arg("./paritytools/polldiff")
             .status()
             .expect("these tests need `go` on PATH");
-        assert!(status.success(), "go build of rust/tools/polldiff failed");
+        assert!(
+            status.success(),
+            "go build of legacy-go/paritytools/polldiff failed"
+        );
         out
     })
 }

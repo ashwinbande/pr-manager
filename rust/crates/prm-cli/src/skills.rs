@@ -22,13 +22,10 @@ Global flags: --config-dir <path>, --json
 
 /// The embedded skills, sorted by file name (Go `builtinSkills`).
 const FILES: &[(&str, &str)] = &[
-    (
-        "pr-manager.md",
-        include_str!("../../../../skillsdata/pr-manager.md"),
-    ),
+    ("pr-manager.md", include_str!("../skillsdata/pr-manager.md")),
     (
         "stacked-pr-review.md",
-        include_str!("../../../../skillsdata/stacked-pr-review.md"),
+        include_str!("../skillsdata/stacked-pr-review.md"),
     ),
 ];
 

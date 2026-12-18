@@ -10,6 +10,7 @@ set -euo pipefail
 
 rust_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 repo_root=$(cd "$rust_dir/.." && pwd)
+go_root=$repo_root/legacy-go
 fixture=$rust_dir/scripts/cli-fixture
 # Synthetic fixtures for hooks that run and for invalid configs (see case_run_in).
 exec_fixture=$rust_dir/scripts/cli-fixture-exec
@@ -23,7 +24,7 @@ daemon_pid=$!
 trap 'kill -9 "$daemon_pid" 2>/dev/null || true; rm -rf "$tmp"' EXIT
 
 # Build both first, so runs below are milliseconds apart.
-go build -o "$tmp/go-pr-manager" "$repo_root"
+(cd "$go_root" && go build -o "$tmp/go-pr-manager" .)
 cargo build -q --manifest-path "$rust_dir/Cargo.toml" -p prm-cli --bin prm \
   --target-dir "$rust_dir/target"
 # prm runs from a directory with no prm-daemon sibling, so both sides find no lean daemon
@@ -41,7 +42,7 @@ HOME="$tmp/home" "$tmp/go-pr-manager" commands --json |
 # anything that would open a browser or post a notification.
 bin="$tmp/bin"
 mkdir -p "$bin" "$tmp/home" "$tmp/tmp"
-cp "$repo_root/testdata/fakegh/gh" "$repo_root/testdata/fakegh/fakegh.py" "$bin/"
+cp "$go_root/testdata/fakegh/gh" "$go_root/testdata/fakegh/fakegh.py" "$bin/"
 for tool in open osascript terminal-notifier xdg-open; do
   printf '#!/bin/sh\necho "cli-parity: %s must not run" >&2\nexit 97\n' "$tool" >"$bin/$tool"
   chmod +x "$bin/$tool"

@@ -20,7 +20,7 @@ for f in config.yaml tracking.yaml; do
 done
 
 # Build both first, so the runs below are milliseconds apart.
-(cd "$rust_dir/.." && go build -o "$tmp/prm" .)
+(cd "$rust_dir/../legacy-go" && go build -o "$tmp/prm" .)
 cargo build -q --manifest-path "$rust_dir/Cargo.toml" -p prm-core --example dump \
   --target-dir "$rust_dir/target"
 dump="$rust_dir/target/debug/examples/dump"

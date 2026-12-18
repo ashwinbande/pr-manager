@@ -80,13 +80,16 @@ fn go_plistdiff() -> &'static Path {
     BIN.get_or_init(|| {
         let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("plistdiff");
         let status = Command::new("go")
-            .current_dir(common::repo_root())
+            .current_dir(common::go_root())
             .args(["build", "-o"])
             .arg(&out)
-            .arg("./rust/tools/plistdiff")
+            .arg("./paritytools/plistdiff")
             .status()
             .expect("these tests need `go` on PATH");
-        assert!(status.success(), "go build of rust/tools/plistdiff failed");
+        assert!(
+            status.success(),
+            "go build of legacy-go/paritytools/plistdiff failed"
+        );
         out
     })
 }

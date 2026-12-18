@@ -1,4 +1,4 @@
-//! GitHub operations against `testdata/fakegh`. Nothing here can reach the real
+//! GitHub operations against `legacy-go/testdata/fakegh`. Nothing here can reach the real
 //! `gh`: the program is an absolute path into a temp dir, and the child PATH is
 //! that dir plus the system bins.
 
@@ -10,8 +10,8 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+fn go_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../legacy-go")
 }
 
 const URL: &str = "https://github.com/acme/app/pull/7";
@@ -36,7 +36,7 @@ impl Env {
             fs::create_dir_all(root.join(d)).unwrap();
         }
         for f in ["gh", "fakegh.py"] {
-            let from = repo_root().join("testdata/fakegh").join(f);
+            let from = go_root().join("testdata/fakegh").join(f);
             fs::copy(from, root.join("bin").join(f)).unwrap();
         }
         let env = Env { root };
@@ -319,7 +319,7 @@ fn every_connection_paginates_in_order() {
 
 #[test]
 fn the_committed_pagination_scenario_loads() {
-    let scenario = repo_root().join("testdata/fakegh/scenarios/pagination");
+    let scenario = go_root().join("testdata/fakegh/scenarios/pagination");
     let read = |f: &str| Value::String(fs::read_to_string(scenario.join(f)).unwrap());
     let env = Env::new(&[read("001.json"), read("002.json")]);
     let first: Value = serde_json::from_str(read("001.json").as_str().unwrap()).unwrap();
@@ -1129,7 +1129,7 @@ fn go_binary() -> &'static Path {
             .args(["build", "-buildvcs=false", "-o"])
             .arg(&out)
             .arg(".")
-            .current_dir(repo_root())
+            .current_dir(go_root())
             .status()
             .expect("these tests need `go` on PATH");
         assert!(status.success(), "go build failed");

@@ -1,10 +1,10 @@
 //! Differential test for hook rendering and the action log. Go's
-//! `internal/hooks.Render` and `hooks.ReadTail` (built from `rust/tools/hookdiff`)
+//! `internal/hooks.Render` and `hooks.ReadTail` (built from `legacy-go/paritytools/hookdiff`)
 //! run on the same inputs as prm-core's hooks module. Hostile titles, branch
 //! names and comment bodies must render to the same text in both, and the log
 //! that Rust writes must read back through Go's `ReadTail`.
 //! Reproduce one case by hand with:
-//! `go run ./rust/tools/hookdiff render <cases.json>`
+//! `cd legacy-go && go run ./paritytools/hookdiff render <cases.json>`
 
 use prm_core::engine::Context;
 use prm_core::hooks::{LogEntry, LogWriter, render};
@@ -17,16 +17,19 @@ use std::sync::OnceLock;
 fn go_binary() -> &'static Path {
     static BIN: OnceLock<PathBuf> = OnceLock::new();
     BIN.get_or_init(|| {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../legacy-go");
         let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hookdiff");
         let status = Command::new("go")
             .args(["build", "-buildvcs=false", "-o"])
             .arg(&out)
-            .arg("./rust/tools/hookdiff")
+            .arg("./paritytools/hookdiff")
             .current_dir(root)
             .status()
             .expect("these tests need `go` on PATH");
-        assert!(status.success(), "go build of rust/tools/hookdiff failed");
+        assert!(
+            status.success(),
+            "go build of legacy-go/paritytools/hookdiff failed"
+        );
         out
     })
 }

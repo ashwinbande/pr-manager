@@ -18,15 +18,15 @@ fn go_tolerant() -> &'static Path {
     BIN.get_or_init(|| {
         let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tolerantdiff");
         let status = Command::new("go")
-            .current_dir(repo_root())
+            .current_dir(go_root())
             .args(["build", "-o"])
             .arg(&out)
-            .arg("./rust/tools/tolerantdiff")
+            .arg("./paritytools/tolerantdiff")
             .status()
             .expect("these tests need `go` on PATH");
         assert!(
             status.success(),
-            "go build of rust/tools/tolerantdiff failed"
+            "go build of legacy-go/paritytools/tolerantdiff failed"
         );
         out
     })

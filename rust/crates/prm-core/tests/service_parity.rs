@@ -33,7 +33,7 @@ impl Drop for Temp {
 fn go_binary() -> &'static Path {
     static BIN: OnceLock<PathBuf> = OnceLock::new();
     BIN.get_or_init(|| {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../legacy-go");
         let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pr-manager-go");
         let status = Command::new("go")
             .args(["build", "-buildvcs=false", "-o"])
