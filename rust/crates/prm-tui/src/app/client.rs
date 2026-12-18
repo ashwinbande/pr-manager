@@ -41,6 +41,8 @@ pub trait Client: PrFetcher {
         url: Option<&str>,
         feature: Option<&str>,
     ) -> Result<Vec<(String, bool, String)>, String>;
+    /// Opens a file in the config dir (`config.yaml`, `tracking.yaml`) in the default app.
+    fn open_config_file(&self, name: &str) -> Result<(), String>;
     fn notification_history(&self) -> Result<NotifView, String>;
     fn action_log(&self, url: &str) -> Result<Vec<LogEntry>, String>;
     fn daemon_status(&self) -> Result<DaemonStatus, String>;
@@ -225,6 +227,14 @@ impl Client for ServiceFetcher {
                     .collect()
             })
             .map_err(gh_error)
+    }
+    fn open_config_file(&self, name: &str) -> Result<(), String> {
+        let path = self.0.dir().join(name);
+        match std::process::Command::new("open").arg(&path).status() {
+            Ok(s) if s.success() => Ok(()),
+            Ok(s) => Err(format!("open {name} failed: {s}")),
+            Err(e) => Err(format!("open {name} failed: {e}")),
+        }
     }
     fn notification_history(&self) -> Result<NotifView, String> {
         self.0

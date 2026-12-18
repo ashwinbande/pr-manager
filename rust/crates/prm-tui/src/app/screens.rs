@@ -124,6 +124,7 @@ pub(super) fn help_static_lines() -> Vec<(&'static str, &'static str)> {
         ("ctrl+k", "command palette"),
         ("?", "this keymap"),
         ("N", "notifications tab (enter opens the PR)"),
+        ("ctrl+k", "palette: Open config.yaml / Open tracking.yaml"),
         ("D", "daemon status"),
         (".", "queue an immediate daemon poll"),
         ("q", "quit from Home"),

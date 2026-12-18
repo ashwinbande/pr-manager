@@ -36,6 +36,8 @@ pub(super) enum Cmd {
     ActionLog,
     Notifications,
     Help,
+    OpenConfig,
+    OpenTracking,
     Quit,
     CustomAction(usize),
 }
@@ -69,6 +71,8 @@ impl Cmd {
             | Cmd::ReRequest
             | Cmd::UnSelfReviewed
             | Cmd::Unarchive
+            | Cmd::OpenConfig
+            | Cmd::OpenTracking
             | Cmd::CustomAction(_) => "",
         }
     }
@@ -476,6 +480,20 @@ impl App {
             "Notifications",
             "notifications",
             Cmd::Notifications,
+            false,
+            false,
+        );
+        add(
+            "Open config.yaml",
+            "open config yaml",
+            Cmd::OpenConfig,
+            false,
+            false,
+        );
+        add(
+            "Open tracking.yaml",
+            "open tracking yaml",
+            Cmd::OpenTracking,
             false,
             false,
         );

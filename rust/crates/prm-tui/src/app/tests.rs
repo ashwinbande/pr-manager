@@ -1558,6 +1558,10 @@ impl super::client::Client for Fake {
     ) -> Result<Vec<(String, bool, String)>, String> {
         Ok(self.custom_actions.clone())
     }
+    fn open_config_file(&self, name: &str) -> Result<(), String> {
+        self.log.lock().unwrap().push(format!("open-file {name}"));
+        Ok(())
+    }
     fn notification_history(&self) -> Result<super::client::NotifView, String> {
         Ok(super::client::NotifView {
             notifications: self.notifications.clone(),
@@ -2403,6 +2407,26 @@ fn move_picker() {
             .any(|l| l == &format!("move {URL2} alpha")),
         "{:?}",
         log.lock().unwrap()
+    );
+}
+
+#[test]
+fn palette_opens_config_and_tracking_files() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let fake = Fake {
+        log: log.clone(),
+        ..Default::default()
+    };
+    let (_d, mut a) = action_app("t6openfiles", fake);
+    palette_exec(&mut a, "open config");
+    settle(&mut a);
+    palette_exec(&mut a, "open tracking");
+    settle(&mut a);
+    let log = log.lock().unwrap();
+    assert!(log.iter().any(|l| l == "open-file config.yaml"), "{log:?}");
+    assert!(
+        log.iter().any(|l| l == "open-file tracking.yaml"),
+        "{log:?}"
     );
 }
 

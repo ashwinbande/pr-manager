@@ -20,6 +20,19 @@ impl App {
             .ok()
     }
 
+    /// Opens a config-dir file in the default app. The daemon may rewrite
+    /// `tracking.yaml`, so edits there should be saved quickly.
+    fn open_config_file(&mut self, name: &str) {
+        let Some(f) = self.fetcher.clone() else {
+            self.notice = Some("no GitHub client is configured".into());
+            return;
+        };
+        self.notice = Some(match f.open_config_file(name) {
+            Ok(()) => format!("opened {name} (the daemon may overwrite edits: save quickly)"),
+            Err(e) => e,
+        });
+    }
+
     /// Runs a client call on a background thread. The outcome is noticed and
     /// the list reloaded when it arrives (`apply_action`).
     pub(super) fn do_client_action(
@@ -225,6 +238,8 @@ impl App {
                 }
             }
             Cmd::Notifications => self.show_notifications(),
+            Cmd::OpenConfig => self.open_config_file("config.yaml"),
+            Cmd::OpenTracking => self.open_config_file("tracking.yaml"),
             Cmd::Help => self.open_help(),
             Cmd::Quit => self.open_confirm("quit", "", ""),
             Cmd::CustomAction(i) => {
