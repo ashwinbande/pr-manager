@@ -443,3 +443,37 @@ fn reviewers_and_rollup() {
     assert_eq!(r["open_count"], 2);
     assert_eq!(r["closed_count"], 1);
 }
+
+#[test]
+fn review_visible_pr_is_left_out_of_tabs_snoozed_one_is_not() {
+    let review = "version: 1\nprs:\n  https://github.com/acme/api/pull/1:\n    author: bob\n  https://github.com/acme/api/pull/2:\n    author: bob\n    snoozed_until: 2026-07-01T00:00:00Z\n";
+    let d = dir(&[
+        ("tracking.yaml", &tracking(&["", ""])),
+        ("review.yaml", review),
+    ]);
+    // The TUI opt-in hides PR 1; the default (CLI) load keeps it.
+    let now: DateTime<Utc> = "2026-06-01T12:00:00Z".parse().unwrap();
+    let tui = prm_core::load_for_tui(&d.0, now).unwrap();
+    let prs = &tui.features[0].repos[0].prs;
+    let urls: Vec<&str> = prs.iter().map(|p| p.url.as_str()).collect();
+    assert_eq!(
+        urls,
+        vec![url(2)],
+        "PR 1 is in Review, PR 2 is snoozed there"
+    );
+
+    let cli = load(&d).features[0].repos[0].prs.len();
+    assert_eq!(cli, 2, "the default load keeps the review PR");
+
+    // A broken review.yaml must not fail the load.
+    let d = dir(&[
+        ("tracking.yaml", &tracking(&[""])),
+        ("review.yaml", "prs: [\n"),
+    ]);
+    assert_eq!(
+        prm_core::load_for_tui(&d.0, now).unwrap().features[0].repos[0]
+            .prs
+            .len(),
+        1
+    );
+}

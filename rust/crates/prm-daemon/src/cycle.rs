@@ -5,6 +5,7 @@
 
 use crate::config::Failed;
 use crate::poll::{self, Outcome};
+use crate::review;
 use crate::snapshot::Fired;
 use chrono::{DateTime, SecondsFormat, Utc};
 use prm_core::hooks::{
@@ -47,7 +48,7 @@ pub fn poll_once_until(
     deps: Deps,
     stop: Option<&AtomicBool>,
 ) -> Result<Cycle, Failed> {
-    let outcome = match poll::poll(dir, now, &deps.gh) {
+    let mut outcome = match poll::poll(dir, now, &deps.gh) {
         Ok(outcome) => outcome,
         Err(failed) => {
             for line in &failed.skipped {
@@ -60,6 +61,11 @@ pub fn poll_once_until(
     for line in &outcome.skipped {
         daemon_log(dir, now, line);
     }
+    let review = review::discover(dir, now, &deps.gh);
+    for line in &review.log {
+        daemon_log(dir, now, line);
+    }
+    outcome.events.extend(review.fired);
     write_dropped(dir, now, &outcome);
 
     let mut runner = Runner::new(dir, deps.notify);

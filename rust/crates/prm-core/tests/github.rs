@@ -1415,3 +1415,54 @@ fn stack_detection_matches_go() {
     );
     assert_eq!(rust_side, go_side);
 }
+
+// --- review requests act without tracking ------------------------------------
+
+fn review_yaml(url: &str) -> String {
+    format!(
+        "version: 1\nprs:\n  \"{url}\":\n    author: bob\n    repo: acme/app\n    requested_at: 2026-06-01T10:00:00Z\n"
+    )
+}
+
+#[test]
+fn a_review_request_acts_without_tracking() {
+    let env = Env::new(&[json!("")]);
+    env.write("review.yaml", &review_yaml(URL));
+    let got = env
+        .svc()
+        .approve_pr(&PrRef::url(URL), &BodyInput::default())
+        .unwrap();
+    assert_eq!((got.pr.repo.as_str(), got.pr.number), ("acme/app", 7));
+    assert_eq!(env.argv(), ["pr review 7 --repo acme/app --approve"]);
+}
+
+#[test]
+fn a_review_request_diff_works_without_tracking() {
+    let env = Env::new(&[json!("the patch")]);
+    env.write(
+        "state.yaml",
+        &format!("prs:\n  {URL}:\n    snapshot:\n      state: OPEN\n      additions: 1\n      deletions: 2\n      changedFiles: 3\n"),
+    );
+    env.write("review.yaml", &review_yaml(URL));
+    let d = env.svc().diff_pr(&PrRef::url(URL)).unwrap();
+    assert_eq!((d.patch.as_str(), d.files), ("the patch", 3));
+}
+
+#[test]
+fn an_untracked_url_outside_review_still_fails_before_gh() {
+    let env = Env::new(&[json!("")]);
+    env.write(
+        "review.yaml",
+        &review_yaml("https://github.com/acme/app/pull/8"),
+    );
+    let err = env
+        .svc()
+        .approve_pr(&PrRef::url(URL), &BodyInput::default())
+        .unwrap_err();
+    assert!(
+        err.message.contains("no tracked PR matches"),
+        "{}",
+        err.message
+    );
+    assert!(env.argv().is_empty(), "gh must not run");
+}

@@ -142,6 +142,12 @@ spec), `S` self-reviewed, `T` team-asked, `z` snooze, `n`/`p` new
 feature/add PR, `f` move-feature, `[/]` restack, `x` untrack, `A`
 archive feature, `D` daemon status, `.` poll daemon now, `L` action log, `?` help, `q` quit.
 
+## Review tab
+
+PRs by other people that need your review are on the Review tab (the last tab). The daemon finds them with GitHub search and stores them in `review.yaml`. `z` snoozes a row. A PR in Review is hidden from the other tabs while it is visible there. `pr-manager review list [--json]` prints the same rows. Team requests need the `read:org` scope; without it, only direct requests are found.
+
+`review_requested` fires once per new request. Bind it under `hooks:` in `config.yaml` only. See SPEC §4.4, §6.1, §7.5 and §9.6.
+
 ## Daemon
 
 ```sh
@@ -200,6 +206,7 @@ poll order, and dedup rules in SPEC §7.2): `pr_added`, `pr_merged`,
 `all_self_reviewed`, `all_team_asked`, `feature_completed`,
 `any_ci_failed`, `any_changes_requested`, `any_conflict`.
 `schedule_due` is a schedule pseudo-event, bindable nowhere.
+Global event (SPEC §7.5): `review_requested`, once per new review request; global hooks only.
 With no hooks configured the daemon still records
 `event-detected (no hooks configured)` lines in `actions.log`
 (`pr-manager hooks log`).
@@ -304,7 +311,7 @@ feature one row down/up and save immediately.
 `pr-manager --help`, plus `--help` on every subcommand, is the full surface:
 `config init|validate|path|set-var|unset-var|list-vars`, `doctor`, `feature create|list|show|archive|unarchive|set-on-merged|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules`,
 `pr list|show|add|untrack|move-feature|stack|mark|snooze|unsnooze|set-var|unset-var|list-vars|add-hook|remove-hook|list-hooks|add-schedule|add-schedule-action|remove-schedule-action|remove-schedule|list-schedules|open|diff|re-request|approve|comment|comments|reply|merge`,
-`hooks list|test|log`, `daemon run|install|uninstall|restart|status|poll`,
+`review list`, `hooks list|test|log`, `daemon run|install|uninstall|restart|status|poll`,
 `completion bash|zsh|fish`, `commands`, `skills list|search|read|add`,
 `agent setup`.
 Commands support `--json` (envelope above; exceptions: `version` and `completion` print plain text) with stable exit codes

@@ -1,9 +1,10 @@
 //! One PR in full: Go's `core.ShowPR`, serialized like `pr-manager pr show --json`.
 
-use crate::derive::{changes_requested, check_category};
+use crate::derive::{Snapshot, changes_requested, check_category};
+use crate::review::{self, ReviewState};
 use crate::{
-    ActionsView, Error, Freshness, HooksView, Inputs, Pr, Reminder, Time, VarsView, freshness,
-    is_zero, parse_pr_url,
+    ActionsView, Error, Freshness, HooksView, Inputs, Pr, Reminder, Time, VarsView, canonical_url,
+    freshness, is_zero, parse_pr_url,
 };
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -194,106 +195,10 @@ fn resolve(
 
     let entry = inputs.entry(&pr.url);
     let persisted = entry.map(|e| e.cr_reviewers.clone()).unwrap_or_default();
-    let mut derivation = DerivationView {
-        status: pr.status.clone(),
-        ci_category: "unknown".into(),
-        require_ci: inputs.require_ci(&pr.repo),
-        review_decision: String::new(),
-        approved: false,
-        effective_changes_requested: false,
-        changes_requested_bypassed: false,
-        cr_reviewers: Vec::new(),
-        persisted_cr_reviewers: persisted,
-        ready: false,
-        conflicting: false,
-        stack_blocked: false,
-        blocked_by: 0,
-        blocking_prs: Vec::new(),
-        failing_checks: Vec::new(),
-    };
-    let utc = |t: Option<Time>| t.filter(|t| !t.is_zero()).map(Time::utc_seconds);
-    let snapshot = inputs.snapshot(&pr.url).map(|s| {
-        let cr = changes_requested(&s, &derivation.persisted_cr_reviewers);
-        let mut failing: Vec<String> = s
-            .checks
-            .iter()
-            .filter(|c| check_category(c) == "failed" && !c.name.trim().is_empty())
-            .map(|c| c.name.clone())
-            .collect();
-        failing.sort();
-        let approved = s.review_decision == "APPROVED";
-        derivation.ci_category = pr.ci_category.clone();
-        derivation.review_decision = s.review_decision.clone();
-        derivation.approved = approved;
-        derivation.effective_changes_requested = cr.effective;
-        derivation.changes_requested_bypassed = cr.bypassed;
-        derivation.cr_reviewers = cr.set;
-        derivation.conflicting = s.mergeable == "CONFLICTING";
-        derivation.ready = approved
-            && matches!(pr.ci_category.as_str(), "green" | "none")
-            && !derivation.conflicting
-            && s.unresolved_thread_count == 0
-            && !pr.stack_blocked
-            && !s.is_draft;
-        derivation.stack_blocked = pr.stack_blocked;
-        derivation.blocked_by = pr.blocked_by;
-        derivation.blocking_prs = pr.blocking_prs.clone();
-        derivation.failing_checks = failing.clone();
-        SnapshotDetail {
-            number: s.number,
-            ci_category: pr.ci_category.clone(),
-            failing_checks: failing,
-            checks: s
-                .checks
-                .iter()
-                .map(|c| CheckView {
-                    name: c.name.clone(),
-                    category: check_category(c),
-                    kind: c.kind.clone(),
-                    status: c.status.clone(),
-                    conclusion: c.conclusion.clone(),
-                    state: c.state.clone(),
-                    completed_at: utc(c.completed_at),
-                })
-                .collect(),
-            latest_reviews: s
-                .latest_reviews
-                .iter()
-                .map(|r| ReviewView {
-                    author_login: r.author_login.clone(),
-                    state: r.state.clone(),
-                    submitted_at: utc(r.submitted_at),
-                    commit_oid: r.commit_oid.clone(),
-                    changes_requested: r.state == "CHANGES_REQUESTED",
-                })
-                .collect(),
-            review_requests: s
-                .review_requests
-                .iter()
-                .map(|r| ReviewRequestView {
-                    kind: r.kind.clone(),
-                    login: r.login.clone(),
-                    slug: r.slug.clone(),
-                })
-                .collect(),
-            created_at: utc(s.created_at),
-            updated_at: utc(s.updated_at),
-            title: s.title,
-            url: s.url,
-            state: s.state,
-            is_draft: s.is_draft,
-            mergeable: s.mergeable,
-            review_decision: s.review_decision,
-            head_ref_oid: s.head_ref_oid,
-            base_ref_oid: s.base_ref_oid,
-            base_ref_name: s.base_ref_name,
-            head_ref_name: s.head_ref_name,
-            additions: s.additions,
-            deletions: s.deletions,
-            changed_files: s.changed_files,
-            unresolved_count: s.unresolved_thread_count,
-        }
-    });
+    let mut derivation = empty_derivation(pr, inputs.require_ci(&pr.repo), persisted);
+    let snapshot = inputs
+        .snapshot(&pr.url)
+        .map(|s| snapshot_view(s, pr, &mut derivation));
 
     let mut group: Vec<&Pr> = all
         .iter()
@@ -344,6 +249,159 @@ fn resolve(
         stack_neighbors,
         freshness: freshness(&inputs.state, &inputs.cfg, now),
     })
+}
+
+/// The error text when a URL has no review.yaml entry. Callers match on it.
+pub const NOT_IN_REVIEW: &str = "is not in review.yaml";
+
+/// The full view of one review request in review.yaml. Review PRs have no
+/// feature, stack, reminder, vars, hooks or actions of their own.
+pub fn review_show(config_dir: &Path, pr_url: &str, now: DateTime<Utc>) -> Result<ShowView, Error> {
+    if parse_pr_url(pr_url).is_none() {
+        return Err(Error(format!("invalid PR URL {pr_url:?}")));
+    }
+    let inputs = Inputs::read(config_dir)?;
+    let canonical = canonical_url(pr_url);
+    let state = ReviewState::load(config_dir).map_err(Error)?;
+    let (url, entry) = state
+        .prs
+        .iter()
+        .find(|(u, _)| canonical_url(u) == canonical)
+        .ok_or_else(|| Error(format!("{pr_url:?} {NOT_IN_REVIEW}")))?;
+    let snap = review::entry_snapshot(entry);
+    let pr = review::review_row(&inputs, url, entry, snap.as_ref(), now);
+    let mut derivation = empty_derivation(&pr, inputs.require_ci(&pr.repo), Vec::new());
+    let snapshot = snap.map(|s| snapshot_view(s, &pr, &mut derivation));
+    Ok(ShowView {
+        url: pr.url.clone(),
+        number: pr.number,
+        title: pr.title.clone(),
+        repo: pr.repo.clone(),
+        feature: String::new(),
+        status: pr.status.clone(),
+        snapshot_present: pr.snapshot_present,
+        stack: 0,
+        stack_total: 0,
+        self_reviewed_at: None,
+        team_asked_at: None,
+        snoozed_until: entry.snoozed_until,
+        snoozed: pr.snoozed,
+        waiting_since: None,
+        reminder: None,
+        snapshot,
+        derivation,
+        stack_neighbors: StackNeighbors::default(),
+        freshness: freshness(&inputs.state, &inputs.cfg, now),
+        vars: None,
+        hooks: None,
+        actions: None,
+    })
+}
+
+/// The derivation of a PR before its snapshot is applied: every field empty.
+fn empty_derivation(pr: &Pr, require_ci: bool, persisted: Vec<String>) -> DerivationView {
+    DerivationView {
+        status: pr.status.clone(),
+        ci_category: "unknown".into(),
+        require_ci,
+        review_decision: String::new(),
+        approved: false,
+        effective_changes_requested: false,
+        changes_requested_bypassed: false,
+        cr_reviewers: Vec::new(),
+        persisted_cr_reviewers: persisted,
+        ready: false,
+        conflicting: false,
+        stack_blocked: false,
+        blocked_by: 0,
+        blocking_prs: Vec::new(),
+        failing_checks: Vec::new(),
+    }
+}
+
+/// The `pr show` snapshot block, and the snapshot-derived fields of `derivation`.
+fn snapshot_view(s: Snapshot, pr: &Pr, derivation: &mut DerivationView) -> SnapshotDetail {
+    let utc = |t: Option<Time>| t.filter(|t| !t.is_zero()).map(Time::utc_seconds);
+    let cr = changes_requested(&s, &derivation.persisted_cr_reviewers);
+    let mut failing: Vec<String> = s
+        .checks
+        .iter()
+        .filter(|c| check_category(c) == "failed" && !c.name.trim().is_empty())
+        .map(|c| c.name.clone())
+        .collect();
+    failing.sort();
+    let approved = s.review_decision == "APPROVED";
+    derivation.ci_category = pr.ci_category.clone();
+    derivation.review_decision = s.review_decision.clone();
+    derivation.approved = approved;
+    derivation.effective_changes_requested = cr.effective;
+    derivation.changes_requested_bypassed = cr.bypassed;
+    derivation.cr_reviewers = cr.set;
+    derivation.conflicting = s.mergeable == "CONFLICTING";
+    derivation.ready = approved
+        && matches!(pr.ci_category.as_str(), "green" | "none")
+        && !derivation.conflicting
+        && s.unresolved_thread_count == 0
+        && !pr.stack_blocked
+        && !s.is_draft;
+    derivation.stack_blocked = pr.stack_blocked;
+    derivation.blocked_by = pr.blocked_by;
+    derivation.blocking_prs = pr.blocking_prs.clone();
+    derivation.failing_checks = failing.clone();
+    SnapshotDetail {
+        number: s.number,
+        ci_category: pr.ci_category.clone(),
+        failing_checks: failing,
+        checks: s
+            .checks
+            .iter()
+            .map(|c| CheckView {
+                name: c.name.clone(),
+                category: check_category(c),
+                kind: c.kind.clone(),
+                status: c.status.clone(),
+                conclusion: c.conclusion.clone(),
+                state: c.state.clone(),
+                completed_at: utc(c.completed_at),
+            })
+            .collect(),
+        latest_reviews: s
+            .latest_reviews
+            .iter()
+            .map(|r| ReviewView {
+                author_login: r.author_login.clone(),
+                state: r.state.clone(),
+                submitted_at: utc(r.submitted_at),
+                commit_oid: r.commit_oid.clone(),
+                changes_requested: r.state == "CHANGES_REQUESTED",
+            })
+            .collect(),
+        review_requests: s
+            .review_requests
+            .iter()
+            .map(|r| ReviewRequestView {
+                kind: r.kind.clone(),
+                login: r.login.clone(),
+                slug: r.slug.clone(),
+            })
+            .collect(),
+        created_at: utc(s.created_at),
+        updated_at: utc(s.updated_at),
+        title: s.title,
+        url: s.url,
+        state: s.state,
+        is_draft: s.is_draft,
+        mergeable: s.mergeable,
+        review_decision: s.review_decision,
+        head_ref_oid: s.head_ref_oid,
+        base_ref_oid: s.base_ref_oid,
+        base_ref_name: s.base_ref_name,
+        head_ref_name: s.head_ref_name,
+        additions: s.additions,
+        deletions: s.deletions,
+        changed_files: s.changed_files,
+        unresolved_count: s.unresolved_thread_count,
+    }
 }
 
 /// `vars`, `hooks` and `actions` of `pr show`, in that order.

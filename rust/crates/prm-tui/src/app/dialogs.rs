@@ -255,6 +255,7 @@ impl App {
             .is_some_and(|p| p.snoozed);
         self.overlay = Some(Overlay::Snooze(Snooze {
             url: url.into(),
+            review: self.on_review(),
             snoozed,
             cursor: 0,
             custom: false,
@@ -267,6 +268,7 @@ impl App {
         let Some(Overlay::Snooze(s)) = self.overlay.as_mut() else {
             return;
         };
+        let review = s.review;
         if s.custom {
             match code {
                 KeyCode::Esc => {
@@ -277,13 +279,19 @@ impl App {
                 KeyCode::Enter => {
                     let text = s.buf.trim().to_string();
                     let days: i64 = match text.parse() {
-                        Ok(d) if d > 0 => d,
+                        Ok(d) if d > 0 && chrono::TimeDelta::try_days(d).is_some() => d,
                         _ => {
                             s.err = Some("enter a positive number of days".into());
                             return;
                         }
                     };
                     let url = s.url.clone();
+                    if review {
+                        self.overlay = None;
+                        let span = chrono::TimeDelta::days(days);
+                        self.review_snooze(&url, Some(span), "snoozed");
+                        return;
+                    }
                     let label = pr_label(&url);
                     self.overlay = None;
                     self.do_client_action(move |c| {
@@ -317,6 +325,17 @@ impl App {
                 let item = items.get(s.cursor).copied().unwrap_or("1d");
                 let url = s.url.clone();
                 let label = pr_label(&url);
+                if review && item != "custom days…" {
+                    self.overlay = None;
+                    let (span, verb) = match item {
+                        "Unsnooze" => (None, "unsnoozed"),
+                        "1h" => (Some(chrono::TimeDelta::hours(1)), "snoozed"),
+                        "1w" => (Some(chrono::TimeDelta::days(7)), "snoozed"),
+                        _ => (Some(chrono::TimeDelta::days(1)), "snoozed"),
+                    };
+                    self.review_snooze(&url, span, verb);
+                    return;
+                }
                 match item {
                     "custom days…" => {
                         s.custom = true;
@@ -543,6 +562,10 @@ impl App {
     pub(super) fn open_custom_actions(&mut self) {
         // The notifications tab has no rows: a custom action would run with no target.
         if self.tab == super::NOTIFS {
+            return;
+        }
+        if self.on_review() {
+            self.notice = Some(super::review::REVIEW_REFUSED.into());
             return;
         }
         let (url, feature) = (self.selected_pr().map(|(_, u)| u), self.selected_feature());

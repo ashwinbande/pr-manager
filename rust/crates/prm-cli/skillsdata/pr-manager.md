@@ -49,6 +49,7 @@ interface.
   `commands`, `skills list/search/read`) and local tracking writes the owner
   asked for are fine; anything that posts to GitHub or executes hooks needs the
   explicit owner ask above.
+- `review list [--json]` (read only): PRs that need your review, grouped by author.
 
 ## Discover before you drive
 

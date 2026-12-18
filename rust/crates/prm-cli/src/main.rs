@@ -21,6 +21,7 @@ mod notifications;
 mod pr;
 mod pr_github;
 mod pr_track;
+mod review;
 mod scoped;
 mod skills;
 mod spec;
@@ -45,6 +46,7 @@ fn main() -> ExitCode {
             Some("skills") => skills::run(&ctx, &rest[1..]),
             Some("agent") => agent::run(&ctx, &rest[1..]),
             Some("notifications") => notifications::run(&ctx, &rest[1..]),
+            Some("review") => review::run(&ctx, &rest[1..]),
             Some("config") => config::run(&ctx, &rest[1..]),
             Some("doctor") => doctor::run(&ctx, &rest[1..]),
             Some("hooks") => hooks::run(&ctx, &rest[1..]),

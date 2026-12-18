@@ -18,6 +18,17 @@ import sys
 
 
 def main() -> int:
+    # Review discovery calls: answer before any stdin read, log line or counter.
+    if sys.argv[1:2] == ["api"]:
+        if "user/teams" in sys.argv:
+            sys.stdout.write("[]")
+            return 0
+        if "user" in sys.argv:
+            sys.stdout.write('{"login": "me"}')
+            return 0
+        if "search/issues" in sys.argv:
+            sys.stdout.write('{"total_count": 0, "incomplete_results": false, "items": []}')
+            return 0
     payload = json.loads(sys.stdin.read() or "{}")
     variables = payload.get("variables") or {}
     owner = variables.get("owner", "")

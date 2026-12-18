@@ -14,6 +14,7 @@ pub mod manager;
 pub mod pidfile;
 pub mod plist;
 pub mod poll;
+pub mod review;
 pub mod schedule;
 pub mod snapshot;
 pub mod state;

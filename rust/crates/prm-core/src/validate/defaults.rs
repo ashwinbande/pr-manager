@@ -62,6 +62,15 @@ fn hooks(ctx: &mut Ctx<'_>, def: &Node) {
         let event_path = format!("defaults.hooks.{event}");
         if event == SCHEDULE_DUE {
             ctx.err_at(&event_path, key, format!("{SCHEDULE_DUE} is not a hook-bindable event at any scope (defaults hooks use PR shape)"));
+        } else if names::is_review_event(event) {
+            ctx.err_at(
+                &event_path,
+                key,
+                format!(
+                    "{} is global-only (config.yaml hooks); defaults hooks copy onto PR entries",
+                    go_quote(event)
+                ),
+            );
         } else if names::is_feature_event(event) {
             ctx.err_at(&event_path, key, format!("feature event {} cannot be in defaults: defaults hooks are PR-shaped and copy onto PR entries (feature events bind at global/feature scope only)", go_quote(event)));
         } else if !names::is_known_hook_event(event) {

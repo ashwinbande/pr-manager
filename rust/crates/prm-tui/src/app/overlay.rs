@@ -3,7 +3,7 @@
 //! captures the PR URL / feature it opened with, so a reload while the
 //! dialog is open never retargets the action.
 
-use super::{App, NOTIFS, Screen, home};
+use super::{App, NOTIFS, REVIEW, Screen, home};
 use prm_core::MergePreflight;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 
@@ -143,6 +143,8 @@ pub(super) struct Confirm {
 
 pub(super) struct Snooze {
     pub url: String,
+    /// A Review PR: snooze writes `review.yaml`, not tracking.
+    pub review: bool,
     pub snoozed: bool,
     pub cursor: usize,
     pub custom: bool,
@@ -222,6 +224,9 @@ impl App {
                 keys.get(i).cloned().map(|url| (name.clone(), url))
             }
             None => {
+                if self.tab == REVIEW {
+                    return self.review_selected().map(|url| (String::new(), url));
+                }
                 if self.tab == FEATURES || self.tab == NOTIFS {
                     return None;
                 }
@@ -254,7 +259,7 @@ impl App {
             Some(Screen::Feature { name, .. }) => Some(name.clone()),
             Some(Screen::Pr(pr)) => Some(pr.feature.clone()),
             None => {
-                if self.tab == NOTIFS {
+                if self.tab == NOTIFS || self.tab == REVIEW {
                     None
                 } else if self.tab == FEATURES {
                     let keys = self.home_keys();

@@ -12,6 +12,8 @@
 >
 > **Actions amendment (2026-12-12, SPEC-ACTIONS T1-T6):** hook and schedule list items are actions of exactly one kind - `command` (shell, via `sh -c`) or `notify` (built-in OS notification: macOS bundled `pr-manager-notify.app` helper preferred, `osascript` fallback, Linux `notify-send`) - promoted into §8.1-§8.7 below. Schedules carry `actions:` (breaking pre-release shape change: schedule-level `command:`/`timeout_seconds:` removed, §8.7). `notify` has no user timeout (§8.3). Strict global decode **errors** on duplicate keys (§8.6; SPEC-ACTIONS §5 corrected). Schema/log `schema_version` stays 1 (additive `omitempty` fields). On-device macOS notification check done 2026-12-12 (banner; bundled helper icon correct - SPEC-ACTIONS header).
 
+> **Review amendment (2026-12-18, issue #37):** the daemon finds PRs by other authors that need my review and stores them in `review.yaml` (§4 table, §4.4, §6.1). The TUI shows them on a Review tab, the fifth and last tab (§9.6); the TUI writes only snooze into that file. A new global event `review_requested` fires once per new request (§7.5). `pr-manager review list [--json]` prints the Review rows (§10.2). A PR pending in Review is hidden from the other TUI tabs (§9.6); CLI output is unchanged. Tracked-PR schemas are unchanged.
+
 - **Version:** 2.0 (2026-12-12; v2.0 promotes SPEC-HOOKS-V2 stages a–d, see amendment above; v1.2 (2026-12-11; v1.1 incorporated external review #1 — hook quoting, launchd PATH, GraphQL union/pagination, status/reminder/dedup/file-safety; v1.2 incorporates review #2 — vacuous-truth CR bypass, baseRefOid/StatusContext schema fixes, quote-state validation, CI-none event, log lock, key casing, SIGUSR1 async criterion))
 - **Status:** Owner-confirmed intent. Pending external review for suggestions before build.
 - **Working name:** `pr-manager` (rename freely; spec uses it throughout)
@@ -113,6 +115,7 @@ All under one config dir (default `~/.config/pr-manager/`, overridable with `--c
 | `config.yaml` | Owner (hand) | Yes | Repos, poll interval, reminder defaults, merge defaults, hooks, keybindings |
 | `tracking.yaml` | TUI/CLI (atomic) | Yes | Features, PR entries, manual flags, stack positions |
 | `state.yaml` | Daemon only | No (documented, not supported) | Last GitHub snapshot per PR, dedup keys, `waiting_since`, `last_reminded_at`, hook fire history. **Strictly single-writer: the daemon.** TUI/CLI write operations signal it (§3) instead of touching this file. |
+| `review.yaml` | Daemon (discovery); TUI (snooze only) | No | PRs by other authors that need my review, with snapshot and snooze (§4.4). Every write is one locked read-modify-write. |
 | `ui.yaml` | TUI only | No | View state only: `collapsed: [{feature, repo}]` entries (§9.1). Kept out of `state.yaml` so the daemon file stays single-writer and collapse toggles don't churn snapshot mtimes. |
 | `actions.log` | Daemon (append JSONL) | No | One line per hook execution (§8.5) |
 | `daemon.pid` | Daemon | No | PID of the running daemon; written at startup, removed on clean exit (§6) |
@@ -276,6 +279,29 @@ features:                                 # v2 per-feature state, keyed by featu
 
 ---
 
+### 4.4 `review.yaml` schema (issue #37, daemon-owned except snooze)
+
+```yaml
+version: 1
+me: ashwin                              # my login, cached by the daemon
+teams: [acme/core]                      # my teams as org/slug, cached
+teams_at: 2026-12-18T09:00:00Z          # last teams read
+prs:
+  "https://github.com/acme/api/pull/101":
+    author: bob                         # search item user.login
+    repo: acme/api
+    title: Add rate limit               # from search; shown when there is no snapshot
+    requested_at: 2026-12-18T08:00:00Z  # first seen by the daemon
+    snoozed_until: 2026-12-19T08:00:00Z # optional; set by TUI snooze only
+    last_poll_at: 2026-12-18T09:30:00Z
+    snapshot: {...}                     # same encoding as the state.yaml snapshot
+```
+
+- A missing or empty file is an empty state. `version` above 1 is an error.
+- The daemon replaces the `prs` set on every poll (§6.1). The TUI changes only `snoozed_until`.
+- A corrupt file shows as an error on the Review tab. It never fails a poll or a tracked-PR screen.
+- Writers hold the file lock (§4 write rules). Readers take no lock.
+
 ## 5. GitHub data
 
 - Access is exclusively via the owner's `gh` CLI (existing auth). The tool stores **no tokens** and implements no HTTP GitHub client of its own.
@@ -315,6 +341,27 @@ features:                                 # v2 per-feature state, keyed by featu
 - The TUI does **not** require the daemon: with no daemon, `state.yaml` simply goes stale and §9.3 staleness warning applies. `pr-manager` (TUI) offers `D` key / `daemon install` hint in that case but never auto-installs launchd entries silently.
 
 ---
+
+### 6.1 Review discovery (issue #37)
+
+Runs once per poll cycle, after the poll's state write and before hooks. It runs only when config and tracking load.
+
+1. **Repos in scope:** the `owner/repo` of every PR in a non-archived feature in `tracking.yaml`, compared case-insensitively. With no such repo, no `gh` call is made and stored requests are cleared.
+2. **Me:** `gh api user`, `login`. Cached in `review.yaml`; read again only when empty.
+3. **Teams:** `gh api user/teams --paginate`, as `org/slug`. Re-read when `teams_at` is older than 1 hour. This needs the `read:org` scope. Without it the cached teams are kept, the daemon logs one line per refresh, and direct requests are still found.
+4. **Searches** (REST `search/issues`, 100 per page, at most 3 pages; a partial list is an error). The login is used, not `@me`:
+   - `is:pr is:open draft:false archived:false -author:<me> review-requested:<me>`
+   - one per team: `is:pr is:open draft:false archived:false -author:<me> team-review-requested:<org>/<slug>`
+5. **Filter:** drop hits whose repo is out of scope, and hits authored by me.
+6. **Answered requests:** after the snapshot fetch (`fetch_prs`, per repo), drop a hit whose snapshot has a review by me and no open request for me. A team-only request does not count as open for me. A hit with no snapshot this poll is kept.
+7. **Snapshot failure:** a repo whose fetch fails keeps its previous snapshot and logs one line.
+8. **Merge** (one locked write). The result is exactly the kept hits:
+   - An existing entry keeps `requested_at` and `snoozed_until`, and gets a fresh snapshot.
+   - A new entry gets `requested_at` = now and no snooze. It fires `review_requested` (§7.5).
+   - An entry absent from the result is removed. A later re-request is a new entry: it fires again and its snooze is cleared.
+9. **Any identity or search error** leaves `review.yaml` unchanged and logs one line.
+
+The first poll after this version fires `review_requested` for every request that already exists.
 
 ## 7. Engine: status, events, reminders
 
@@ -428,7 +475,7 @@ comes from snapshots, so a failed fetch has unknown draft state and must suppres
 wider rule); tracking-caused flips fire (D22); archived suppresses (D19).
 
 
-**Poll order (normative v2 replacement for the v1 ordering paragraph):** per PR in tracking order, PR events in this order — `pr_added`, terminal (`pr_merged`, `pr_closed`), `draft_entered`, `ready_for_review`, `new_commits`, `pr_conflicted`, `conflict_resolved`, `ci_failed`, `ci_pending`, `ci_passed`, `review_approved`, `review_changes_requested`, `review_commented`, `review_dismissed`, `reviewer_requested`, `reviewer_removed`, `new_unresolved_comment`, `threads_resolved`, `became_stack_blocked`, `stack_unblocked`, `ready_to_merge`, `title_changed`, `base_retargeted`, `self_reviewed`, `team_asked`, `reminder_due`, `status_changed` **last**. Then feature aggregates (in §7.2 feature-table order), then schedules (§8.7). This order is pinned by a sync test (`config.KnownEvents` == engine constants == this list). `ready_to_merge` is evaluated after all PR snapshots and stack positions are recomputed for that poll. Hook failures never block other events in the same poll. `reminder_due` ordering vs others unchanged in effect (snooze suppresses only it; schedules ignore snooze — §8.7). Tracking-caused flips fire anyway (D22: untrack the red PR → `all_ci_passed` fires; same for stack events caused by tracking edits). Deferred by name (need new snapshot fields, not v2): thread *replies* (only root count kept), comment bodies/authors, per-check completion events, force-push detection, PR body edits, `pr_reopened` (terminal PRs are never refetched, §5 — invisible by construction).
+**Poll order (normative v2 replacement for the v1 ordering paragraph):** per PR in tracking order, PR events in this order — `pr_added`, terminal (`pr_merged`, `pr_closed`), `draft_entered`, `ready_for_review`, `new_commits`, `pr_conflicted`, `conflict_resolved`, `ci_failed`, `ci_pending`, `ci_passed`, `review_approved`, `review_changes_requested`, `review_commented`, `review_dismissed`, `reviewer_requested`, `reviewer_removed`, `new_unresolved_comment`, `threads_resolved`, `became_stack_blocked`, `stack_unblocked`, `ready_to_merge`, `title_changed`, `base_retargeted`, `self_reviewed`, `team_asked`, `reminder_due`, `status_changed` **last**. Then feature aggregates (in §7.2 feature-table order), then schedules (§8.7). `review_requested` is not in this order; it fires after the poll's events (§7.5). This order is pinned by a sync test (`config.KnownEvents` == engine constants == this list). `ready_to_merge` is evaluated after all PR snapshots and stack positions are recomputed for that poll. Hook failures never block other events in the same poll. `reminder_due` ordering vs others unchanged in effect (snooze suppresses only it; schedules ignore snooze — §8.7). Tracking-caused flips fire anyway (D22: untrack the red PR → `all_ci_passed` fires; same for stack events caused by tracking edits). Deferred by name (need new snapshot fields, not v2): thread *replies* (only root count kept), comment bodies/authors, per-check completion events, force-push detection, PR body edits, `pr_reopened` (terminal PRs are never refetched, §5 — invisible by construction).
 
 ### 7.3 Reminder logic
 
@@ -448,6 +495,14 @@ The clock is a small explicit lifecycle over `waiting_since` in `state.yaml` —
 - By precedence, `pending_team_ask` (row 11) is the worst status over `self_review` (row 12): asking the team is the owner's next move, ahead of a sibling still awaiting self-review.
 
 ---
+
+### 7.5 Review requests: `review_requested` (issue #37)
+
+- Fires once when a request appears in `review.yaml` (§6.1 step 8). Context: `event`, `pr_url`, `pr_number`, `title`, `repo`. There is no `author` placeholder in this version.
+- **Global hooks only**, under `hooks:` in `config.yaml`. Feature scope and PR scope are refused (`review_requested is global-only (config.yaml hooks)`), in `add-hook`, `defaults:` and `tracking.yaml`.
+- Snooze does not stop or re-fire the event.
+- Hook failures do not block other events in the cycle.
+- Global default schedules for review PRs are not in this version.
 
 ## 8. Hooks (owner-defined event actions)
 
@@ -842,6 +897,13 @@ Config `keybindings:` maps a key to a shell command, executed exactly like a hoo
 
 ---
 
+### 9.6 Review tab (issue #37)
+
+- The fifth and last tab. Rows are grouped by author (case-insensitive), oldest request first. Each row shows number, title and repo. With a snapshot it also shows checks, reviews and derivation, as on the PR screen. With no snapshot it shows the title only.
+- `enter` opens the PR screen: Overview, Diff and Comments. Approve, comment and reply work for a Review PR. Tracking-only actions (mark, move, merge, and the rest) are refused with `not available for review PRs`.
+- `z` snoozes a row (writes `snoozed_until`). Snoozed rows are hidden and counted. `/` searches author, title and repo.
+- **Dedupe:** a PR visible in Review is hidden from the other TUI tabs (Home, feature tree, counts) while it is visible there. Snoozed-in-Review PRs are not hidden. This applies to the TUI only. CLI output (`pr list`, `feature show`) is unchanged.
+
 ## 10. CLI
 
 ### 10.1 Parity rule
@@ -923,6 +985,7 @@ pr-manager hooks log [--pr <PRREF>] [--scope <scope>] [--feature <name>] [--tail
 pr-manager notifications list [--json]   # issue #29 (§8.5): global history of successfully fired notifications in the notifications_history_days window, newest first; --json rows carry timestamp/title/body/pr_url?/feature?/source/action?/event/scope/schedule?/via (snake_case, additive in schema_version 1); empty = exit 0 with an empty list. Completion records carry source=completion.
 
 pr-manager completion <bash|zsh|fish>            # static shell completion script (Task 15 rename amendment); unknown shell exits 2
+pr-manager review list [--json]                  # PRs that need my review (review.yaml), grouped by author; snoozed ones are counted, not listed (issue #37)
 ```
 
 Notes:

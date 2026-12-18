@@ -826,7 +826,7 @@ fn waiting_detail_is_red_when_ci_fails() {
 }
 
 #[test]
-fn tabs_cycle_through_all_four() {
+fn tabs_cycle_through_all_five() {
     let (_d, mut a) = loaded("cycle");
     keys(&mut a, &[KeyCode::Tab]);
     has(&screen(&mut a, 120, 40), &["▐ Waiting"]);
@@ -835,9 +835,11 @@ fn tabs_cycle_through_all_four() {
     keys(&mut a, &[KeyCode::Tab]);
     has(&screen(&mut a, 120, 40), &["▐ Notifications 0 ▌"]);
     keys(&mut a, &[KeyCode::Tab]);
+    has(&screen(&mut a, 120, 40), &["▐ Review 0 ▌"]);
+    keys(&mut a, &[KeyCode::Tab]);
     has(&screen(&mut a, 120, 40), &["▐ Needs me"]);
     keys(&mut a, &[KeyCode::BackTab]);
-    has(&screen(&mut a, 120, 40), &["▐ Notifications 0 ▌"]);
+    has(&screen(&mut a, 120, 40), &["▐ Review 0 ▌"]);
 }
 
 #[test]
@@ -3506,4 +3508,200 @@ fn selected_notification_card_scrolls_into_view() {
         a.key(KeyCode::Char('j'));
     }
     assert!(screen(&mut a, 120, 30).contains("card 29"));
+}
+
+// --- Review tab ------------------------------------------------------------
+
+const REVIEW_YAML: &str = r#"version: 1
+prs:
+  "https://github.com/acme/api/pull/101":
+    author: bob
+    repo: acme/api
+    requested_at: 2026-06-01T10:00:00Z
+    snapshot: {number: 101, title: Add rate limit, state: OPEN}
+  "https://github.com/acme/api/pull/102":
+    author: bob
+    repo: acme/api
+    requested_at: 2026-06-01T11:00:00Z
+    snapshot: {number: 102, title: Fix invoice export, state: OPEN}
+  "https://github.com/acme/web/pull/7":
+    author: carol
+    repo: acme/web
+    requested_at: 2026-06-01T09:00:00Z
+    snapshot: {number: 7, title: Dark mode toggle, state: OPEN}
+"#;
+
+/// A tracked-free app whose `review.yaml` is `yaml`.
+fn review_app(name: &str, yaml: &str) -> (Dir, App) {
+    let (d, mut a) = loaded(name);
+    std::fs::write(d.0.join("review.yaml"), yaml).unwrap();
+    a.reload(now());
+    (d, a)
+}
+
+fn to_review(a: &mut App) {
+    for _ in 0..4 {
+        keys(a, &[KeyCode::Tab]);
+    }
+}
+
+#[test]
+fn review_tab_is_last_and_counts_visible_prs() {
+    let (_d, mut a) = review_app("review-count", REVIEW_YAML);
+    has(&screen(&mut a, 120, 40), &["Notifications 0", "Review 3"]);
+    to_review(&mut a);
+    has(&screen(&mut a, 120, 40), &["▐ Review 3 ▌"]);
+}
+
+#[test]
+fn review_rows_group_by_author_with_repo() {
+    let (_d, mut a) = review_app("review-groups", REVIEW_YAML);
+    to_review(&mut a);
+    let s = screen(&mut a, 120, 40);
+    has(&s, &["bob", "carol", "api#101", "api#102", "web#7"]);
+    let at = |x: &str| s.find(x).unwrap_or_else(|| panic!("{x} missing in\n{s}"));
+    assert!(at("bob") < at("carol"), "authors sorted:\n{s}");
+    assert!(at("Add rate limit") < at("Fix invoice export"));
+    lacks(&s, &["Cache warmup", "Onboarding copy"]);
+}
+
+#[test]
+fn review_empty_state_and_snoozed_count() {
+    let (_d, mut a) = review_app("review-empty", "");
+    to_review(&mut a);
+    has(&screen(&mut a, 120, 40), &["No PRs need your review."]);
+
+    let snoozed = REVIEW_YAML.replace(
+        "    author: carol\n",
+        "    author: carol\n    snoozed_until: 2099-01-01T00:00:00Z\n",
+    );
+    let (_d2, mut b) = review_app("review-hidden", &snoozed);
+    to_review(&mut b);
+    let s = screen(&mut b, 120, 40);
+    has(&s, &["Review 2", "bob", "1 snoozed"]);
+    lacks(&s, &["Dark mode toggle"]);
+}
+
+#[test]
+fn review_snooze_moves_pr_out() {
+    let (_d, mut a) = review_app("review-snooze", REVIEW_YAML);
+    to_review(&mut a);
+    keys(&mut a, &[KeyCode::Char('z')]);
+    keys(&mut a, &[KeyCode::Char('j'), KeyCode::Enter]); // 1d
+    let s = screen(&mut a, 120, 40);
+    lacks(&s, &["Add rate limit"]);
+    has(&s, &["Review 2", "1 snoozed", "Fix invoice export"]);
+    let saved = std::fs::read_to_string(_d.0.join("review.yaml")).unwrap();
+    assert!(saved.contains("snoozed_until"), "{saved}");
+}
+
+#[test]
+fn review_enter_opens_untracked_pr_and_refuses_tracked_actions() {
+    let (_d, mut a) = review_app("review-open", REVIEW_YAML);
+    to_review(&mut a);
+    keys(&mut a, &[KeyCode::Enter]);
+    assert_eq!(a.stack.len(), 1);
+    has(&screen(&mut a, 120, 40), &["#101", "Add rate limit"]);
+    keys(&mut a, &[KeyCode::Esc]);
+    assert!(a.stack.is_empty());
+
+    keys(&mut a, &[KeyCode::Char('x')]);
+    has(&screen(&mut a, 120, 40), &["not available for review PRs"]);
+    keys(&mut a, &[KeyCode::Char('m')]);
+    has(&screen(&mut a, 120, 40), &["not available for review PRs"]);
+    assert!(a.overlay.is_none(), "no dialog may open on a review row");
+}
+
+#[test]
+fn review_overview_shows_checks_from_the_snapshot() {
+    let yaml = REVIEW_YAML.replace(
+        "snapshot: {number: 101, title: Add rate limit, state: OPEN}",
+        "snapshot: {number: 101, title: Add rate limit, state: OPEN, reviewDecision: APPROVED, checks: [{name: lint-web, kind: CheckRun, status: COMPLETED, conclusion: FAILURE}]}",
+    );
+    let (_d, mut a) = review_app("review-checks", &yaml);
+    to_review(&mut a);
+    keys(&mut a, &[KeyCode::Enter]);
+    let s = screen(&mut a, 120, 100);
+    has(&s, &["#101", "lint-web", "CI failing"]);
+}
+
+#[test]
+fn open_review_screen_closes_when_its_entry_is_gone() {
+    let (d, mut a) = review_app("review-gone", REVIEW_YAML);
+    to_review(&mut a);
+    keys(&mut a, &[KeyCode::Enter]);
+    assert_eq!(a.stack.len(), 1);
+    std::fs::write(d.0.join("review.yaml"), "version: 1\nprs: {}\n").unwrap();
+    a.reload(now());
+    assert!(a.stack.is_empty(), "the screen follows its entry out");
+}
+
+#[test]
+fn review_comments_tab_loads_without_a_tracking_error() {
+    let (d, mut a) = review_app("review-comments", REVIEW_YAML);
+    // A gh stand-in that answers every GraphQL call with an empty conversation.
+    let gh = d.0.join("gh");
+    std::fs::write(
+        &gh,
+        "#!/bin/sh\necho '{\"data\":{\"repository\":{\"pullRequest\":{}}}}'\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut svc = prm_core::Service::new(&d.0);
+    svc.gh = Some(prm_core::Gh {
+        program: gh,
+        ..Default::default()
+    });
+    a.set_fetcher(Arc::new(ServiceFetcher(svc)));
+    to_review(&mut a);
+    keys(&mut a, &[KeyCode::Enter]);
+    keys(&mut a, &[KeyCode::Tab, KeyCode::Tab]);
+    assert!(
+        matches!(a.stack.last(), Some(Screen::Pr(p)) if p.tab == super::pr::PrTab::Comments),
+        "on the Comments tab"
+    );
+    assert!(a.notice.is_none(), "no notice: {:?}", a.notice);
+    let s = screen(&mut a, 120, 60);
+    lacks(&s, &["no tracked PR", "not available", "no GitHub client"]);
+}
+
+#[test]
+fn review_screen_survives_a_reload_error_other_than_removal() {
+    let (d, mut a) = review_app("review-reload-error", REVIEW_YAML);
+    to_review(&mut a);
+    keys(&mut a, &[KeyCode::Enter]);
+    assert_eq!(a.stack.len(), 1);
+    // A corrupt review.yaml fails the Review screen's re-read (not a removal): the screen stays.
+    std::fs::write(d.0.join("review.yaml"), "version: 1\nprs: [\n").unwrap();
+    a.reload(now());
+    assert_eq!(a.stack.len(), 1, "the screen stays open");
+    assert!(a.notice.is_some(), "a notice explains the failure");
+}
+
+#[test]
+fn a_tracked_pr_pending_in_review_is_hidden_from_home() {
+    // acme/api #2 ("Price rounding") is in Needs me on the Home tab.
+    let (d, mut a) = loaded("review-dedupe");
+    has(&screen(&mut a, 120, 60), &["Price rounding"]);
+    std::fs::write(
+        d.0.join("review.yaml"),
+        "version: 1\nprs:\n  \"https://github.com/acme/api/pull/2\":\n    author: bob\n    repo: acme/api\n    requested_at: 2026-06-01T10:00:00Z\n",
+    )
+    .unwrap();
+    a.reload(now());
+    lacks(&screen(&mut a, 120, 60), &["Price rounding"]);
+}
+
+#[test]
+fn review_copy_url_and_search_match_author() {
+    let (_d, mut a) = review_app("review-search", REVIEW_YAML);
+    to_review(&mut a);
+    keys(&mut a, &[KeyCode::Char('C')]);
+    has(&screen(&mut a, 120, 40), &["copied PR URL"]);
+    search(&mut a, "carol");
+    keys(&mut a, &[KeyCode::Enter]);
+    let s = screen(&mut a, 120, 40);
+    has(&s, &["carol", "Dark mode toggle"]);
+    lacks(&s, &["Add rate limit"]);
 }

@@ -405,6 +405,13 @@ pub(super) fn validate_hook(scope: &str, event: &str, input: &HookInput) -> Resu
             "Pass a known PR or feature event name".into(),
         );
     }
+    if event == REVIEW_EVENT {
+        return e(
+            "event_not_bindable",
+            format!("{REVIEW_EVENT} is global-only (config.yaml hooks)"),
+            "Put the hook under hooks: in config.yaml".into(),
+        );
+    }
     if scope == "pr" {
         if is_feature_event(event) {
             return e(

@@ -193,6 +193,7 @@ Commands:
   pr          Track PRs: list, show, add, apply-defaults, untrack, move-feature, stack, mark, snooze, unsnooze, set-var, unset-var, list-vars, add-hook, remove-hook, list-hooks, add-schedule, add-schedule-action, remove-schedule-action, remove-schedule, list-schedules, add-action, remove-action, list-actions, run-action, open, diff, re-request, approve, comment, comments, reply, merge
   hooks       Inspect hooks: list, test, log
   notifications Notification history: list
+  review      PRs that need my review: list
   daemon      Background poll loop: run, install, uninstall, restart, status, poll
   completion  Print shell completion: bash, zsh, fish
   commands    Print the machine-readable command catalog (see --json)
