@@ -169,6 +169,14 @@ fn selection_skips_headings() {
 }
 
 #[test]
+fn shift_c_copies_the_selected_pr_url() {
+    let mut a = app(sample());
+    assert_eq!(a.selected_title(), "Add rate limiting");
+    a.key(KeyCode::Char('C'));
+    assert_eq!(a.notice.as_deref(), Some("copied PR URL"));
+}
+
+#[test]
 fn list_scrolls_to_the_selection() {
     let inbox = Inbox {
         reply: (1..=40)

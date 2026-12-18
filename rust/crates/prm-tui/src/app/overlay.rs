@@ -12,6 +12,7 @@ pub(super) const FEATURES: usize = 2;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Cmd {
     Open,
+    CopyUrl,
     RefreshDiff,
     Approve,
     Merge,
@@ -47,6 +48,7 @@ impl Cmd {
     fn key(self) -> &'static str {
         match self {
             Cmd::RefreshDiff => "r",
+            Cmd::CopyUrl => "C",
             Cmd::Approve => "a",
             Cmd::Merge => "m",
             Cmd::SelfReviewed => "S",
@@ -376,6 +378,13 @@ impl App {
             });
         };
         add("Open in browser", "open browser", Cmd::Open, true, false);
+        add(
+            "Copy PR URL",
+            "copy url clipboard",
+            Cmd::CopyUrl,
+            true,
+            false,
+        );
         add(
             "Refresh diff",
             "refresh diff",

@@ -72,6 +72,45 @@ impl App {
         }
     }
 
+    /// Puts `text` on the system clipboard. macOS uses `pbcopy`.
+    #[cfg(not(test))]
+    fn copy_text(text: &str) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        {
+            use std::io::Write;
+            use std::process::{Command, Stdio};
+            let mut child = Command::new("pbcopy")
+                .stdin(Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("pbcopy: {e}"))?;
+            {
+                let stdin = child
+                    .stdin
+                    .as_mut()
+                    .ok_or_else(|| "pbcopy: no stdin".to_string())?;
+                stdin
+                    .write_all(text.as_bytes())
+                    .map_err(|e| format!("pbcopy: {e}"))?;
+            }
+            let status = child.wait().map_err(|e| format!("pbcopy: {e}"))?;
+            if status.success() {
+                Ok(())
+            } else {
+                Err("pbcopy exited with an error".into())
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = text;
+            Err("clipboard copy is supported on macOS".into())
+        }
+    }
+
+    #[cfg(test)]
+    fn copy_text(_text: &str) -> Result<(), String> {
+        Ok(())
+    }
+
     pub(super) fn run_cmd(&mut self, cmd: Cmd) {
         let pr = self.selected_pr();
         let feat = self.selected_feature();
@@ -79,6 +118,16 @@ impl App {
             Cmd::Open => {
                 if let Some((_, url)) = pr {
                     self.cmd_open_in_browser(&url);
+                }
+            }
+            Cmd::CopyUrl => {
+                if let Some((_, url)) = pr {
+                    match Self::copy_text(&url) {
+                        Ok(()) => self.notice = Some("copied PR URL".into()),
+                        Err(e) => self.notice = Some(format!("copy failed: {e}")),
+                    }
+                } else {
+                    self.notice = Some("select a PR first".into());
                 }
             }
             Cmd::RefreshDiff => {
@@ -287,6 +336,10 @@ impl App {
                 if let Some((_, url)) = self.selected_pr() {
                     self.open_in_browser(&url);
                 }
+                true
+            }
+            KeyCode::Char('C') => {
+                self.run_cmd(Cmd::CopyUrl);
                 true
             }
             KeyCode::Char('u') => {

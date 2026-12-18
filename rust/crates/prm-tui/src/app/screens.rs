@@ -111,6 +111,7 @@ pub(super) fn help_static_lines() -> Vec<(&'static str, &'static str)> {
         ("u", "custom actions for the selected row"),
         ("r", "refresh the diff (PR diff tab)"),
         ("o", "open the selected PR in the browser"),
+        ("C", "copy the selected PR URL to the clipboard"),
         ("c", "new comment (PR comments tab)"),
         ("", ""),
         ("", "Feature"),
