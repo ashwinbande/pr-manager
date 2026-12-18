@@ -159,8 +159,8 @@ for the derivation inputs instead of inferring from the badge alone.
   skill file; re-run with `--force` after owner confirmation.
 - `2` usage/config/validation error (unknown command, bad PRREF, bad flags).
 - `3` GitHub/`gh` failure (auth, network, API).
-- `4` blocked by a safeguard — machine codes `ci_not_green`, `conflicting`,
-  `unresolved_threads` (merge hard blocks, never overridable),
+- `4` blocked by a safeguard — machine codes `ci_not_green`, `conflicting`
+  (merge hard blocks, never overridable),
   `stack_blocked` (needs owner-confirmed `--override-stack`), or
   `confirmation_required` (confirm-gated op without `--yes`; the hint names
   the flag — pass it only on explicit owner confirmation).

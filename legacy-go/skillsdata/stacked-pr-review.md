@@ -111,7 +111,7 @@ state) before any `gh pr merge` call:
 - Hard blocks — NEVER overridable, there is no flag for them, exit 4:
   `ci_not_green` (CI failed or pending; sole exception: a
   `require_ci: false` repo with zero checks), `conflicting` (live
-  CONFLICTING), `unresolved_threads` (unresolved count > 0). Fix the cause
+  CONFLICTING). Fix the cause
   (or let the owner fix it), re-read status, and only then reconsider.
 - `stack_blocked` is the only overridable block: exit 4 unless
   `--override-stack` is passed, and that only on an owner-confirmed stack

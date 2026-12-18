@@ -846,25 +846,15 @@ fn block_conflicting() {
 }
 
 #[test]
-fn block_unresolved_threads_even_when_the_author_answered_last() {
-    let e = blocked(|n| n["reviewThreads"] = page(json!([thread(false, by("author"))]), None));
-    assert_eq!(
-        e.message,
-        "unresolved_threads: 1 unresolved review thread(s)"
-    );
-}
-
-#[test]
 fn several_blocks_report_the_first_code_and_every_message() {
     let e = blocked(|n| {
         set_checks(n, json!([check("FAILURE")]));
         n["mergeable"] = json!("CONFLICTING");
-        n["reviewThreads"] = page(json!([thread(false, by("rev"))]), None);
     });
     assert_eq!(e.code, "ci_not_green");
     assert_eq!(
         e.message,
-        "ci_not_green: CI is failed (failing checks: build); conflicting: PR has merge conflicts; unresolved_threads: 1 unresolved review thread(s)"
+        "ci_not_green: CI is failed (failing checks: build); conflicting: PR has merge conflicts"
     );
 }
 

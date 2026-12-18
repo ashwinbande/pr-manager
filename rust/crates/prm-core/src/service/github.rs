@@ -623,15 +623,7 @@ impl Service {
                 if conflicting {
                     block("conflicting", "PR has merge conflicts".into());
                 }
-                if live.unresolved_thread_count > 0 {
-                    block(
-                        "unresolved_threads",
-                        format!(
-                            "{} unresolved review thread(s)",
-                            live.unresolved_thread_count
-                        ),
-                    );
-                }
+                // Unresolved threads do not block a merge: the owner's team does not resolve them.
             }
         }
 
