@@ -98,7 +98,7 @@ fn shippable(prs: &[&Pr]) -> bool {
         && prs.iter().all(|p| {
             matches!(p.status.as_str(), "ready_to_merge" | "approved")
                 && matches!(p.ci_category.as_str(), "green" | "none")
-                && p.unresolved_count == 0
+                && p.awaiting_reply.unwrap_or(p.unresolved_count) == 0
                 && !p.is_draft
                 && !p.snoozed
         })
@@ -399,6 +399,11 @@ mod tests {
             *p = approved(2);
             p.unresolved_count = 1;
         })]) => [one(P, &[2]), vec![], vec![], one(P, &[1])];
+        ship_with_threads_the_author_answered: api(vec![with(1, |p| {
+            *p = approved(1);
+            p.unresolved_count = 4;
+            p.awaiting_reply = Some(0);
+        })]) => ship(one(F, &[1]));
         no_ship_with_unknown: api(vec![approved(1), with(2, |p| {
             p.status = "unknown".into();
             p.is_open = false;

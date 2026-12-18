@@ -572,7 +572,7 @@ impl App {
         }
     }
 
-    fn open_in_browser(&mut self, url: &str) {
+    pub(super) fn open_in_browser(&mut self, url: &str) {
         match self.fetcher.as_ref() {
             Some(f) => {
                 if let Err(e) = f.open(url) {

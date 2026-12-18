@@ -268,6 +268,12 @@ impl App {
                 }
                 true
             }
+            KeyCode::Char('o') => {
+                if let Some((_, url)) = self.selected_pr() {
+                    self.open_in_browser(&url);
+                }
+                true
+            }
             KeyCode::Char('u') => {
                 self.open_custom_actions();
                 true

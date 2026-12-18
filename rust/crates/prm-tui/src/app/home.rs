@@ -10,7 +10,7 @@ use unicode_width::UnicodeWidthStr;
 const SECTIONS: [(&str, Color); 4] = [
     ("Reply", YELLOW),
     ("Ping", MAGENTA),
-    ("Ship", GREEN),
+    ("Ready to merge", GREEN),
     ("Waiting", ACCENT),
 ];
 pub const WAITING: usize = 3;

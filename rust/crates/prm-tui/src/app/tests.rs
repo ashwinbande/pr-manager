@@ -95,7 +95,7 @@ fn sections_render_in_order() {
     let at = |x: &str| s.find(x).unwrap_or_else(|| panic!("{x} missing in\n{s}"));
     assert!(at("Needs me 3") < at("Waiting 1"));
     assert!(at("Reply") < at("Ping"));
-    assert!(at("Ping") < at("Ship"));
+    assert!(at("Ping") < at("Ready to merge"));
     for x in [
         "#142",
         "3 threads",
@@ -117,7 +117,7 @@ fn empty_sections_hidden() {
         ..Default::default()
     };
     let s = screen(&mut app(inbox), 100, 30);
-    assert!(s.contains("Ship"));
+    assert!(s.contains("Ready to merge"));
     assert!(!s.contains("Reply") && !s.contains("Ping"));
 }
 
@@ -780,7 +780,10 @@ fn sections_are_boxed_with_icon_and_ci_dot() {
     t.draw(|f| a.draw(f, now())).unwrap();
     let buf = t.backend().buffer().clone();
     let s = screen(&mut a, 100, 30);
-    has(&s, &["╭─ Reply", "╭─ Ping", "╭─ Ship", "╰──", "🚀"]);
+    has(
+        &s,
+        &["╭─ Reply", "╭─ Ping", "╭─ Ready to merge", "╰──", "🚀"],
+    );
     let fg_of = |line_with: &str, symbol: &str| {
         let y = s.lines().position(|l| l.contains(line_with)).unwrap() as u16;
         let x = (0..100).find(|x| buf.cell((*x, y)).unwrap().symbol() == symbol);
@@ -964,7 +967,7 @@ fn slash_filters_needs_me_live() {
             "/ onboard▌",
             "matches 1 of 4 PRs",
             "(x)",
-            "Ship",
+            "Ready to merge",
             "Onboarding copy",
         ],
     );
@@ -1154,7 +1157,7 @@ fn click_selects_a_row_and_a_second_click_is_enter() {
 #[test]
 fn click_on_borders_and_blank_space_does_nothing() {
     let mut a = app(sample());
-    click(&mut a, "Ship");
+    click(&mut a, "Ready to merge");
     let down = MouseEventKind::Down(MouseButton::Left);
     mouse(&mut a, down, 5, 45);
     assert_eq!(a.selected_title(), "Add rate limiting");
@@ -1860,6 +1863,40 @@ fn escape_sequences_are_stripped_from_remote_text() {
     let s = screen(&mut a, 120, 40);
     has(&s, &["POISONBODY"]);
     assert!(!s.contains('\u{1b}'), "escape in comments:\n{s:?}");
+}
+
+#[test]
+fn o_opens_the_selected_pr_in_the_browser_from_the_inbox() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let fake = Fake {
+        log: log.clone(),
+        ..Default::default()
+    };
+    let (_d, mut a) = loaded("o-home");
+    a.set_fetcher(Arc::new(fake));
+    a.key(KeyCode::Char('o'));
+    assert!(
+        log.lock().unwrap().iter().any(|l| l.starts_with("open ")),
+        "{:?}",
+        log.lock().unwrap()
+    );
+}
+
+#[test]
+fn o_opens_the_selected_pr_in_the_browser_from_a_feature() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let fake = Fake {
+        log: log.clone(),
+        ..Default::default()
+    };
+    let (_d, mut a) = loaded("o-feature");
+    a.set_fetcher(Arc::new(fake));
+    a.key(KeyCode::Tab);
+    a.key(KeyCode::Tab);
+    a.key(KeyCode::Enter);
+    assert!(matches!(a.stack.last(), Some(Screen::Feature { .. })));
+    a.key(KeyCode::Char('o'));
+    assert!(log.lock().unwrap().iter().any(|l| l.starts_with("open ")));
 }
 
 #[test]
