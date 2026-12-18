@@ -1,0 +1,516 @@
+{
+  "https://github.com/acme/api/pull/1": {
+    "url": "https://github.com/acme/api/pull/1",
+    "number": 1,
+    "title": "Base model",
+    "repo": "acme/api",
+    "feature": "checkout",
+    "status": "merged",
+    "snapshot_present": true,
+    "stack": 1,
+    "stack_total": 4,
+    "snoozed": false,
+    "snapshot": {
+      "number": 1,
+      "title": "Base model",
+      "url": "https://github.com/acme/api/pull/1",
+      "state": "MERGED",
+      "is_draft": false,
+      "mergeable": "UNKNOWN",
+      "review_decision": "APPROVED",
+      "head_ref_oid": "aaa1",
+      "base_ref_oid": "bbb1",
+      "base_ref_name": "main",
+      "head_ref_name": "feat/base",
+      "created_at": "2026-01-10T09:08:07Z",
+      "updated_at": "2026-01-12T07:08:07Z",
+      "additions": 120,
+      "deletions": 8,
+      "changed_files": 4,
+      "ci_category": "green",
+      "failing_checks": [],
+      "checks": [
+        {
+          "name": "test",
+          "category": "green",
+          "kind": "CheckRun",
+          "status": "COMPLETED",
+          "conclusion": "SUCCESS",
+          "completed_at": "2026-01-11T01:02:03Z"
+        }
+      ],
+      "latest_reviews": [
+        {
+          "author_login": "alice",
+          "state": "APPROVED",
+          "submitted_at": "2026-01-11T02:03:04Z",
+          "commit_oid": "aaa1",
+          "changes_requested": false
+        }
+      ],
+      "review_requests": [],
+      "unresolved_count": 0
+    },
+    "derivation": {
+      "status": "merged",
+      "ci_category": "green",
+      "require_ci": true,
+      "review_decision": "APPROVED",
+      "approved": true,
+      "effective_changes_requested": false,
+      "changes_requested_bypassed": false,
+      "cr_reviewers": [],
+      "persisted_cr_reviewers": [],
+      "ready": true,
+      "conflicting": false,
+      "stack_blocked": false,
+      "blocking_prs": [],
+      "failing_checks": []
+    },
+    "stack_neighbors": {
+      "lower": null,
+      "higher": {
+        "url": "https://github.com/acme/api/pull/2",
+        "number": 2,
+        "title": "Export endpoint",
+        "repo": "acme/api",
+        "feature": "checkout",
+        "stack": 2,
+        "status": "ci_failed"
+      }
+    },
+    "freshness": {
+      "generated_at": "2026-02-02T22:35:06Z",
+      "poll_error": "rate limited",
+      "stale": true,
+      "poll_interval_seconds": 120
+    }
+  },
+  "https://github.com/acme/api/pull/2": {
+    "url": "https://github.com/acme/api/pull/2",
+    "number": 2,
+    "title": "Export endpoint",
+    "repo": "acme/api",
+    "feature": "checkout",
+    "status": "ci_failed",
+    "snapshot_present": true,
+    "stack": 2,
+    "stack_total": 4,
+    "snoozed": false,
+    "waiting_since": "2026-01-20T06:00:00Z",
+    "snapshot": {
+      "number": 2,
+      "title": "Export endpoint",
+      "url": "https://github.com/acme/api/pull/2",
+      "state": "OPEN",
+      "is_draft": false,
+      "mergeable": "MERGEABLE",
+      "review_decision": "CHANGES_REQUESTED",
+      "head_ref_oid": "aaa2",
+      "base_ref_oid": "bbb2",
+      "base_ref_name": "feat/base",
+      "head_ref_name": "feat/export",
+      "created_at": "2026-01-13T09:08:07Z",
+      "updated_at": "2026-01-21T09:08:07Z",
+      "additions": 40,
+      "deletions": 310,
+      "changed_files": 12,
+      "ci_category": "failed",
+      "failing_checks": [
+        "Alpha build",
+        "zeta lint"
+      ],
+      "checks": [
+        {
+          "name": "zeta lint",
+          "category": "failed",
+          "kind": "CheckRun",
+          "status": "COMPLETED",
+          "conclusion": "FAILURE",
+          "completed_at": "2026-01-21T10:00:00Z"
+        },
+        {
+          "name": "Alpha build",
+          "category": "failed",
+          "kind": "CheckRun",
+          "status": "COMPLETED",
+          "conclusion": "TIMED_OUT"
+        },
+        {
+          "name": "   ",
+          "category": "failed",
+          "kind": "StatusContext",
+          "state": "ERROR"
+        },
+        {
+          "name": "deploy/preview",
+          "category": "pending",
+          "kind": "StatusContext",
+          "state": "PENDING",
+          "completed_at": "2026-01-21T10:00:00Z"
+        },
+        {
+          "name": "future",
+          "category": "pending",
+          "kind": "SomethingNew"
+        }
+      ],
+      "latest_reviews": [
+        {
+          "author_login": "MixedCase",
+          "state": "CHANGES_REQUESTED",
+          "submitted_at": "2026-01-19T02:03:04Z",
+          "commit_oid": "ccc1",
+          "changes_requested": true
+        },
+        {
+          "author_login": "",
+          "state": "COMMENTED",
+          "changes_requested": false
+        },
+        {
+          "author_login": "bob",
+          "state": "COMMENTED",
+          "submitted_at": "2026-01-20T02:03:04Z",
+          "changes_requested": false
+        }
+      ],
+      "review_requests": [
+        {
+          "kind": "User",
+          "login": "carol"
+        },
+        {
+          "kind": "Team",
+          "slug": "platform"
+        }
+      ],
+      "unresolved_count": 3
+    },
+    "derivation": {
+      "status": "ci_failed",
+      "ci_category": "failed",
+      "require_ci": true,
+      "review_decision": "CHANGES_REQUESTED",
+      "approved": false,
+      "effective_changes_requested": true,
+      "changes_requested_bypassed": false,
+      "cr_reviewers": [
+        "MixedCase",
+        "OldReviewer",
+        "spaced"
+      ],
+      "persisted_cr_reviewers": [
+        "OldReviewer",
+        "  spaced  "
+      ],
+      "ready": false,
+      "conflicting": false,
+      "stack_blocked": false,
+      "blocking_prs": [],
+      "failing_checks": [
+        "Alpha build",
+        "zeta lint"
+      ]
+    },
+    "stack_neighbors": {
+      "lower": {
+        "url": "https://github.com/acme/api/pull/1",
+        "number": 1,
+        "title": "Base model",
+        "repo": "acme/api",
+        "feature": "checkout",
+        "stack": 1,
+        "status": "merged"
+      },
+      "higher": {
+        "url": "https://github.com/acme/api/pull/3",
+        "number": 3,
+        "title": "Wire the export button",
+        "repo": "acme/api",
+        "feature": "checkout",
+        "stack": 3,
+        "status": "ci_pending"
+      }
+    },
+    "freshness": {
+      "generated_at": "2026-02-02T22:35:06Z",
+      "poll_error": "rate limited",
+      "stale": true,
+      "poll_interval_seconds": 120
+    }
+  },
+  "https://github.com/acme/api/pull/3": {
+    "url": "https://github.com/acme/api/pull/3",
+    "number": 3,
+    "title": "Wire the export button",
+    "repo": "acme/api",
+    "feature": "checkout",
+    "status": "ci_pending",
+    "snapshot_present": true,
+    "stack": 3,
+    "stack_total": 4,
+    "self_reviewed_at": "2026-02-01T10:30:00+05:30",
+    "snoozed": false,
+    "reminder": {
+      "timeout_hours": 12,
+      "repeat_hours": 6
+    },
+    "snapshot": {
+      "number": 3,
+      "title": "Wire the export button",
+      "url": "https://github.com/acme/api/pull/3",
+      "state": "OPEN",
+      "is_draft": false,
+      "mergeable": "MERGEABLE",
+      "review_decision": "APPROVED",
+      "head_ref_oid": "aaa3",
+      "base_ref_oid": "bbb3",
+      "base_ref_name": "feat/export",
+      "head_ref_name": "feat/button",
+      "updated_at": "2026-01-22T09:08:07Z",
+      "additions": 5,
+      "deletions": 0,
+      "changed_files": 1,
+      "ci_category": "ci_pending",
+      "failing_checks": [],
+      "checks": [
+        {
+          "name": "test",
+          "category": "pending",
+          "kind": "CheckRun",
+          "status": "IN_PROGRESS"
+        }
+      ],
+      "latest_reviews": [
+        {
+          "author_login": "zed",
+          "state": "APPROVED",
+          "submitted_at": "2026-01-22T02:03:04Z",
+          "commit_oid": "aaa3",
+          "changes_requested": false
+        }
+      ],
+      "review_requests": [],
+      "unresolved_count": 0
+    },
+    "derivation": {
+      "status": "ci_pending",
+      "ci_category": "ci_pending",
+      "require_ci": true,
+      "review_decision": "APPROVED",
+      "approved": true,
+      "effective_changes_requested": false,
+      "changes_requested_bypassed": false,
+      "cr_reviewers": [
+        "alice"
+      ],
+      "persisted_cr_reviewers": [
+        "Zed",
+        "alice",
+        "Alice"
+      ],
+      "ready": false,
+      "conflicting": false,
+      "stack_blocked": true,
+      "blocked_by": 2,
+      "blocking_prs": [
+        2
+      ],
+      "failing_checks": []
+    },
+    "stack_neighbors": {
+      "lower": {
+        "url": "https://github.com/acme/api/pull/2",
+        "number": 2,
+        "title": "Export endpoint",
+        "repo": "acme/api",
+        "feature": "checkout",
+        "stack": 2,
+        "status": "ci_failed"
+      },
+      "higher": null
+    },
+    "freshness": {
+      "generated_at": "2026-02-02T22:35:06Z",
+      "poll_error": "rate limited",
+      "stale": true,
+      "poll_interval_seconds": 120
+    }
+  },
+  "https://github.com/acme/api/pull/4": {
+    "url": "https://github.com/acme/api/pull/4",
+    "number": 4,
+    "title": "",
+    "repo": "acme/api",
+    "feature": "checkout",
+    "status": "unknown",
+    "snapshot_present": false,
+    "stack": 0,
+    "stack_total": 4,
+    "team_asked_at": "2026-02-02T08:00:00Z",
+    "snoozed_until": "2099-01-01T00:00:00Z",
+    "snoozed": true,
+    "reminder": {},
+    "snapshot": null,
+    "derivation": {
+      "status": "unknown",
+      "ci_category": "unknown",
+      "require_ci": true,
+      "review_decision": "",
+      "approved": false,
+      "effective_changes_requested": false,
+      "changes_requested_bypassed": false,
+      "cr_reviewers": [],
+      "persisted_cr_reviewers": [],
+      "ready": false,
+      "conflicting": false,
+      "stack_blocked": false,
+      "blocking_prs": [],
+      "failing_checks": []
+    },
+    "stack_neighbors": {
+      "lower": null,
+      "higher": null
+    },
+    "freshness": {
+      "generated_at": "2026-02-02T22:35:06Z",
+      "poll_error": "rate limited",
+      "stale": true,
+      "poll_interval_seconds": 120
+    }
+  },
+  "https://github.com/acme/web/pull/5": {
+    "url": "https://github.com/acme/web/pull/5",
+    "number": 5,
+    "title": "New landing page",
+    "repo": "acme/web",
+    "feature": "checkout",
+    "status": "conflict",
+    "snapshot_present": true,
+    "stack": 0,
+    "stack_total": 1,
+    "snoozed_until": "2001-01-01T00:00:00Z",
+    "snoozed": false,
+    "waiting_since": "2026-01-25T06:00:00+05:30",
+    "snapshot": {
+      "number": 5,
+      "title": "New landing page",
+      "url": "https://github.com/acme/web/pull/5",
+      "state": "OPEN",
+      "is_draft": false,
+      "mergeable": "CONFLICTING",
+      "review_decision": "CHANGES_REQUESTED",
+      "head_ref_oid": "aaa5",
+      "base_ref_oid": "bbb5",
+      "base_ref_name": "main",
+      "head_ref_name": "landing",
+      "created_at": "2026-01-23T09:08:07Z",
+      "updated_at": "2026-01-24T09:08:07Z",
+      "additions": 900,
+      "deletions": 1,
+      "changed_files": 30,
+      "ci_category": "none",
+      "failing_checks": [],
+      "checks": [],
+      "latest_reviews": [],
+      "review_requests": [
+        {
+          "kind": "User",
+          "login": "BOB"
+        }
+      ],
+      "unresolved_count": 1
+    },
+    "derivation": {
+      "status": "conflict",
+      "ci_category": "none",
+      "require_ci": false,
+      "review_decision": "CHANGES_REQUESTED",
+      "approved": false,
+      "effective_changes_requested": false,
+      "changes_requested_bypassed": true,
+      "cr_reviewers": [
+        "bob"
+      ],
+      "persisted_cr_reviewers": [
+        "bob"
+      ],
+      "ready": false,
+      "conflicting": true,
+      "stack_blocked": false,
+      "blocking_prs": [],
+      "failing_checks": []
+    },
+    "stack_neighbors": {
+      "lower": null,
+      "higher": null
+    },
+    "freshness": {
+      "generated_at": "2026-02-02T22:35:06Z",
+      "poll_error": "rate limited",
+      "stale": true,
+      "poll_interval_seconds": 120
+    }
+  },
+  "https://github.com/acme/web/pull/6": {
+    "url": "https://github.com/acme/web/pull/6",
+    "number": 6,
+    "title": "Archived work",
+    "repo": "acme/web",
+    "feature": "old",
+    "status": "closed",
+    "snapshot_present": true,
+    "stack": 0,
+    "stack_total": 1,
+    "snoozed": false,
+    "snapshot": {
+      "number": 6,
+      "title": "Archived work",
+      "url": "https://github.com/acme/web/pull/6",
+      "state": "CLOSED",
+      "is_draft": true,
+      "mergeable": "",
+      "review_decision": "",
+      "head_ref_oid": "",
+      "base_ref_oid": "",
+      "base_ref_name": "",
+      "head_ref_name": "",
+      "additions": 0,
+      "deletions": 0,
+      "changed_files": 0,
+      "ci_category": "none",
+      "failing_checks": [],
+      "checks": [],
+      "latest_reviews": [],
+      "review_requests": [],
+      "unresolved_count": 0
+    },
+    "derivation": {
+      "status": "closed",
+      "ci_category": "none",
+      "require_ci": false,
+      "review_decision": "",
+      "approved": false,
+      "effective_changes_requested": false,
+      "changes_requested_bypassed": false,
+      "cr_reviewers": [],
+      "persisted_cr_reviewers": [],
+      "ready": false,
+      "conflicting": false,
+      "stack_blocked": false,
+      "blocking_prs": [],
+      "failing_checks": []
+    },
+    "stack_neighbors": {
+      "lower": null,
+      "higher": null
+    },
+    "freshness": {
+      "generated_at": "2026-02-02T22:35:06Z",
+      "poll_error": "rate limited",
+      "stale": true,
+      "poll_interval_seconds": 120
+    }
+  }
+}

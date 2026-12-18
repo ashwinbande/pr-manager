@@ -1,0 +1,40 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "comments": {
+          "nodes": [
+            {
+              "id": "IC_1",
+              "author": {
+                "login": "bob"
+              },
+              "body": "Synthetic comment",
+              "createdAt": "2026-12-10T10:00:00Z",
+              "updatedAt": "2026-12-10T10:00:00Z",
+              "url": "https://github.com/acme/api/pull/3#issuecomment-1"
+            }
+          ],
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": null
+          }
+        },
+        "reviews": {
+          "nodes": [],
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": null
+          }
+        },
+        "reviewThreads": {
+          "nodes": [],
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": null
+          }
+        }
+      }
+    }
+  }
+}

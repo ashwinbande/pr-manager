@@ -1,0 +1,44 @@
+feature: billing
+repo: acme/app
+url: https://github.com/acme/app/pull/9
+require_ci: false
+tracked:
+  url: https://github.com/acme/app/pull/9
+  stack: 0
+  self_reviewed_at: "2026-03-01T08:00:00Z"
+config_reminder:
+  timeout_hours: 2
+  repeat_hours: 1
+steps:
+  - now: "2026-03-01T09:00:00Z"
+    pr: {number: 9, title: Invoices, url: "https://github.com/acme/app/pull/9", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [{kind: User, login: bob}], unresolvedThreadCount: 0}
+  - now: "2026-03-01T10:30:00Z"
+    pr: {number: 9, title: Invoices, url: "https://github.com/acme/app/pull/9", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [{kind: User, login: bob}], unresolvedThreadCount: 0}
+  - now: "2026-03-01T11:05:00Z"
+    pr: {number: 9, title: Invoices, url: "https://github.com/acme/app/pull/9", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [{kind: User, login: bob}], unresolvedThreadCount: 0}
+  - now: "2026-03-01T11:30:00Z"
+    pr: {number: 9, title: Invoices, url: "https://github.com/acme/app/pull/9", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [{kind: User, login: bob}], unresolvedThreadCount: 0}
+  - now: "2026-03-01T12:10:00Z"
+    pr: {number: 9, title: Invoices, url: "https://github.com/acme/app/pull/9", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [{kind: User, login: bob}], unresolvedThreadCount: 0}
+  - now: "2026-03-01T12:15:00Z"
+    tracked:
+      url: https://github.com/acme/app/pull/9
+      stack: 0
+      self_reviewed_at: "2026-03-01T08:00:00Z"
+      team_asked_at: "2026-03-01T12:15:00Z"
+    pr: {number: 9, title: Invoices, url: "https://github.com/acme/app/pull/9", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [{kind: User, login: bob}], unresolvedThreadCount: 0}
+  - now: "2026-03-01T14:20:00Z"
+    tracked:
+      url: https://github.com/acme/app/pull/9
+      stack: 0
+      self_reviewed_at: "2026-03-01T08:00:00Z"
+      team_asked_at: "2026-03-01T12:15:00Z"
+    pr: {number: 9, title: Invoices, url: "https://github.com/acme/app/pull/9", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [{kind: User, login: bob}], unresolvedThreadCount: 0}
+  - now: "2026-03-01T14:30:00Z"
+    tracked:
+      url: https://github.com/acme/app/pull/9
+      stack: 0
+      self_reviewed_at: "2026-03-01T08:00:00Z"
+      team_asked_at: "2026-03-01T12:15:00Z"
+      snoozed_until: "2026-03-01T20:00:00Z"
+    pr: {number: 9, title: Invoices, url: "https://github.com/acme/app/pull/9", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [{kind: User, login: bob}], unresolvedThreadCount: 0}

@@ -1,7 +1,7 @@
 # Releasing — maintainer notes
 
 Product releases are SemVer git tags on `main`: `vX.Y.Z`.
-One tag stamps both binaries. First release: `v1.0.0`.
+One tag builds all three binaries. First release: `v1.0.0`.
 
 Product version is **not** these (leave them alone):
 
@@ -25,29 +25,33 @@ a breaking shape change bumps product major (and may bump schema).
 
 ```sh
 scripts/release.sh vX.Y.Z --dry-run   # guards only, prints commands
-scripts/release.sh vX.Y.Z             # go test ./..., annotated tag, push tag
+scripts/release.sh vX.Y.Z             # cargo test + legacy-go go test, annotated tag, push tag
 ```
 
 Guards: clean tree, on `main`, `HEAD == origin/main`, tag not taken
-(local or remote), `go test ./...` green.
+(local or remote), `cargo test --manifest-path rust/Cargo.toml` and `(cd legacy-go && go test ./...)` green.
 
 ## What the tag triggers
 
 `.github/workflows/release.yml` (tag `v*.*.*`):
 
-1. `go test ./...`
-2. Build both binaries with `-X main.version=<tag>` for
-   darwin/linux × arm64/amd64. Darwin builds on a macOS runner so
-   the tarball bundles `pr-manager-notify.app`.
+1. `cargo test --manifest-path rust/Cargo.toml` on macOS (Go is set up
+   only for the parity tests that build `legacy-go/` helpers).
+2. Build the Rust release binaries for darwin arm64 and amd64 (macOS
+   only: the daemon manages launchd; linux tarballs are dropped).
+   The binary version is the crate version, not the tag.
 3. `sha256sums.txt` over the tarballs.
 4. GitHub Release with **auto-generated notes** (PR titles since
    last tag; `.github/release.yml` groups by PR label — unlabelled
    PRs land in "Other Changes", title `feat:`/`fix:` prefixes carry
    the meaning). There is no maintained `CHANGELOG.md`.
 
-Tarball layout: `pr-manager-<tag>-<goos>-<goarch>.tar.gz`
-containing `pr-manager`, `pr-manager-daemon`, and on darwin
-`pr-manager-notify.app/`.
+Tarball layout: `pr-manager-<tag>-darwin-arm64.tar.gz` and
+`pr-manager-<tag>-darwin-amd64.tar.gz`, each containing `prm`,
+`prm-tui`, `prm-daemon`, symlinks
+`pr-manager -> prm` and `pr-manager-daemon -> prm-daemon`, and
+`pr-manager-notify.app/`. The tap formula must drop its linux urls
+and install all of these side by side.
 
 ## Verify a release
 
@@ -55,7 +59,7 @@ containing `pr-manager`, `pr-manager-daemon`, and on darwin
 gh run list --workflow release.yml        # latest run success
 gh release view <tag>                     # assets + sha256sums.txt
 shasum -a 256 -c sha256sums.txt           # in the download dir
-./pr-manager --version                    # pr-manager vX.Y.Z
+./pr-manager --version                    # pr-manager <crate version>
 ```
 
 ## Homebrew tap bump (manual, per release)
@@ -63,8 +67,8 @@ shasum -a 256 -c sha256sums.txt           # in the download dir
 Formula lives in `ashwinbande/homebrew-tap` (`Formula/pr-manager.rb`),
 pointing at the GitHub Release tarballs. After a release publishes:
 
-1. Get the four hashes from the release's `sha256sums.txt`.
-2. In the tap repo, update all four `url` lines (tag + filename) and
+1. Get the two hashes from the release's `sha256sums.txt`.
+2. In the tap repo, update both `url` lines (tag + filename) and
    their `sha256` lines. There is no `version` stanza — brew scans it
    from the URL.
 3. Commit and push tap `main`. Users upgrade with
@@ -78,11 +82,7 @@ Installs fine; documented in the formula.
 
 ## Install from a release
 
-Download the tarball for your OS/arch, verify against
-`sha256sums.txt`, put both binaries (and on macOS the
-`pr-manager-notify.app` bundle, beside the binaries) on your
+Download the tarball for your Mac (arm64 or amd64), verify against
+`sha256sums.txt`, put all binaries, symlinks and the
+`pr-manager-notify.app` bundle side by side on your
 `PREFIX`, then run `pr-manager daemon install` — see README.
-
-Building from a tagged checkout also stamps the version:
-`scripts/install.sh` passes `-X main.version=<tag>` when
-`git describe --tags --exact-match` succeeds.

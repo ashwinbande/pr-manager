@@ -1,0 +1,25 @@
+# One PR per derived status, plus a stack-blocked pair. For rust/scripts/parity.sh.
+tracking_version: 1
+features:
+  - name: statuses
+    prs:
+      - url: https://github.com/acme/api/pull/1
+      - url: https://github.com/acme/api/pull/2
+      - url: https://github.com/acme/api/pull/3
+      - url: https://github.com/acme/api/pull/4
+      - url: https://github.com/acme/api/pull/5
+      - url: https://github.com/acme/api/pull/6
+      - url: https://github.com/acme/api/pull/7
+      - url: https://github.com/acme/api/pull/8
+      - url: https://github.com/acme/api/pull/9
+      - url: https://github.com/acme/api/pull/10
+      - url: https://github.com/acme/api/pull/11
+        self_reviewed_at: 2026-05-01T00:00:00Z
+      - url: https://github.com/acme/api/pull/12
+      - url: https://github.com/acme/api/pull/13
+  - name: stacked
+    prs:
+      - url: https://github.com/acme/web/pull/1
+        stack: 1
+      - url: https://github.com/acme/web/pull/2
+        stack: 2

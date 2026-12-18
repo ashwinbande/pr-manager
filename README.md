@@ -1,6 +1,6 @@
 # pr-manager
 
-Personal PR tracker for one Mac: a BubbleTea TUI, a scriptable CLI, and a
+Personal PR tracker for one Mac: a terminal UI (Rust, ratatui), a scriptable CLI, and a
 background launchd daemon that polls your tracked PRs via `gh` and runs
 **your own configured shell commands** (hooks) when things change —
 approvals, CI failures, conflicts, merges, stack unblocks, or a review
@@ -15,45 +15,40 @@ build history and acceptance checklist: `docs/history/todo.md`.
 
 ## Build
 
-Requires Go (macOS 14+ assumed) and an authed `gh` at runtime.
+The product is the cargo workspace in `rust/`. Requires a Rust
+toolchain (1.85+, edition 2024; macOS 14+ assumed) and an authed `gh` at
+runtime. It builds `prm` (CLI; bare `prm` opens the TUI), `prm-tui` and
+`prm-daemon`.
 
 ```sh
-go build -o pr-manager .
-go build -o pr-manager-daemon ./cmd/pr-manager-daemon
-./pr-manager --help
+cargo build --release --manifest-path rust/Cargo.toml
+cargo test --manifest-path rust/Cargo.toml
+rust/target/release/prm --help
 ```
 
-Notifications: build the native notify bundle next to the binaries
-(own icon via UNUserNotificationCenter; without it the daemon falls
-back to osascript with a generic icon):
+Notifications: `rust/scripts/build-notify-app.sh <dir>/pr-manager-notify.app`
+builds the native notify bundle (requires swiftc + iconutil, Xcode CLT).
+The daemon looks for it next to its own binary; without it, it falls
+back to osascript with a generic icon.
 
-```sh
-scripts/build-notify-app.sh ./pr-manager-notify.app   # requires swiftc + iconutil (Xcode CLT)
-```
-
-Install both binaries side by side (e.g. in `/opt/homebrew/bin/`):
-`pr-manager daemon install` points the launchd plist at the lean
-`pr-manager-daemon` sibling when present (same `daemon run` loop,
-no TUI/markdown stack linked in — a fraction of the idle RSS);
-without the sibling it uses the main binary, as before.
-
-One-shot install/reinstall (builds both binaries to temp names in
-the prefix and renames them into place — never overwrites a running
-daemon binary in place, which launchd can SIGKILL — then runs
-`pr-manager daemon install`):
+One-shot install/reinstall: builds the release binaries, copies
+`prm`, `prm-tui`, `prm-daemon` and the notify bundle into the prefix
+(temp name, then rename: never overwrite a running daemon binary in
+place, which launchd can SIGKILL), links `pr-manager -> prm` and
+`pr-manager-daemon -> prm-daemon`, then runs `prm daemon install`
+(launchd plist points at `prm-daemon`):
 
 ```sh
 scripts/install.sh                          # PREFIX=$HOME/.local/bin
-PREFIX=/opt/homebrew/bin scripts/install.sh
+SKIP_DAEMON_INSTALL=1 scripts/install.sh    # binaries only
 ```
 
 Releases are SemVer tags (`vX.Y.Z`, first: `v1.0.0`) with
-binary tarballs for darwin/linux × arm64/amd64 on the GitHub
+Rust binary tarballs for darwin arm64/amd64 on the GitHub
 Release page — verify the tarball against `sha256sums.txt`,
-unpack both binaries (plus `pr-manager-notify.app` beside them
-on macOS) into your prefix, then run `pr-manager daemon install`.
-See `docs/releasing.md` for bump rules. Building from a tagged
-checkout stamps the version the same way.
+unpack everything side by side into your prefix (binaries, symlinks
+and `pr-manager-notify.app`), then run `pr-manager daemon install`.
+See `docs/releasing.md` for bump rules.
 
 Homebrew (tap repo `ashwinbande/homebrew-tap`):
 
@@ -64,8 +59,8 @@ brew install pr-manager
 pr-manager daemon install
 ```
 
-`--version` on both binaries shows the release tag when built
-from a tagged checkout, else the build revision. `daemon install`/`daemon status` print the chosen
+`--version` on both commands prints the crate version (`pr-manager 0.1.0`,
+`pr-manager-daemon 0.1.0`). `daemon install`/`daemon status` print the chosen
 daemon binary path (and warn when falling back to the main binary),
 and `doctor` fails when the installed plist's program binary does
 not exist.
@@ -378,19 +373,11 @@ MCP interface — CLI+JSON is the agent interface (the snippet, the
 `commands` catalog, and the skills are the whole setup), and GitHub access
 rides your existing `gh` login, so there is no auth/scopes/OIDC to configure.
 
-## Budgets (measured on the owner's Mac, 2026-12-11; daemon re-measured 2026-12-12)
+## Budgets (measured on the owner's Mac, 2026-12-18)
 
-Daemon idle peak RSS **7.7 MB** (`/usr/bin/time -l` on a short run,
-budget < 25 MB). Re-measured 2026-12-12 after the RSS regression
-fix: the lean `pr-manager-daemon` binary reads **8.6 MB** by the
-same method (the main binary reads 24 MB — its TUI markdown stack
-costs ~15 MB at init), and its own `ps` RSS peaks at ~28 MB during
-a full 54-PR poll and plateaus there across polls (live heap after
-a poll is <1 MB; the remainder is released-but-not-yet-reclaimed
-heap pages). Note `/usr/bin/time -l` over a run that completes a
-poll reads ~45 MB regardless of binary: rusage folds in the `gh`
-child's peak, and one trivial `gh api graphql` call alone peaks at
-44.5 MB by that measure.
-TUI idle at a synthetic 55-PR tree **13.1 MB** peak sampled RSS
-(budget < 40 MB). One poll of the real 54 tracked PRs across 6 repos:
-6 GraphQL requests, ~10 s on a healthy network.
+Daemon idle `ps` RSS **9.2 MB** (budget < 25 MB), sampled across a
+full poll with 17 tracked PRs.
+TUI idle at a synthetic 54-PR tree **6.8 MB** sampled RSS
+(budget < 40 MB). One poll: one batched GraphQL request per repo
+(6 for a 6-repo, 54-PR stack), ~10 s on a healthy network
+(owner measurement 2026-12-11).

@@ -1,0 +1,156 @@
+state_version: 1
+generated_at: 2026-02-03T04:05:06.789+05:30
+poll_error: "rate limited"
+prs:
+  https://github.com/acme/api/pull/1:
+    snapshot:
+      number: 1
+      title: Base model
+      url: https://github.com/acme/api/pull/1
+      state: MERGED
+      isDraft: false
+      mergeable: UNKNOWN
+      reviewDecision: APPROVED
+      headRefOid: aaa1
+      baseRefOid: bbb1
+      baseRefName: main
+      headRefName: feat/base
+      createdAt: 2026-01-10T09:08:07Z
+      updatedAt: 2026-01-12T09:08:07.555+02:00
+      additions: 120
+      deletions: 8
+      changedFiles: 4
+      checks:
+        - name: test
+          kind: CheckRun
+          status: COMPLETED
+          conclusion: SUCCESS
+          completedAt: 2026-01-11T01:02:03.4Z
+      latestReviews:
+        - authorLogin: alice
+          state: APPROVED
+          submittedAt: 2026-01-11T02:03:04Z
+          commitOid: aaa1
+      reviewRequests: []
+      unresolvedThreadCount: 0
+  https://github.com/acme/api/pull/2:
+    waiting_since: 2026-01-20T06:00:00Z
+    cr_reviewers: [OldReviewer, "  spaced  "]
+    snapshot:
+      number: 2
+      title: Export endpoint
+      url: https://github.com/acme/api/pull/2
+      state: OPEN
+      isDraft: false
+      mergeable: MERGEABLE
+      reviewDecision: CHANGES_REQUESTED
+      headRefOid: aaa2
+      baseRefOid: bbb2
+      baseRefName: feat/base
+      headRefName: feat/export
+      createdAt: 2026-01-13T09:08:07Z
+      updatedAt: 2026-01-21T09:08:07Z
+      additions: 40
+      deletions: 310
+      changedFiles: 12
+      checks:
+        - name: zeta lint
+          kind: CheckRun
+          status: COMPLETED
+          conclusion: FAILURE
+          completedAt: 2026-01-21T10:00:00Z
+        - name: "Alpha build"
+          kind: CheckRun
+          status: COMPLETED
+          conclusion: TIMED_OUT
+        - name: "   "
+          kind: StatusContext
+          state: ERROR
+        - name: deploy/preview
+          kind: StatusContext
+          state: PENDING
+          completedAt: 2026-01-21T11:00:00+01:00
+        - name: future
+          kind: SomethingNew
+      latestReviews:
+        - authorLogin: MixedCase
+          authorKind: User
+          state: CHANGES_REQUESTED
+          submittedAt: 2026-01-19T02:03:04Z
+          commitOid: ccc1
+        - authorLogin: ""
+          state: COMMENTED
+        - authorLogin: bob
+          state: COMMENTED
+          submittedAt: 2026-01-20T02:03:04Z
+      reviewRequests:
+        - kind: User
+          login: carol
+        - kind: Team
+          slug: platform
+      unresolvedThreadCount: 3
+  https://github.com/acme/api/pull/3:
+    cr_reviewers: [Zed, alice, Alice]
+    snapshot:
+      number: 3
+      title: "Wire the export button"
+      url: https://github.com/acme/api/pull/3
+      state: OPEN
+      isDraft: false
+      mergeable: MERGEABLE
+      reviewDecision: APPROVED
+      headRefOid: aaa3
+      baseRefOid: bbb3
+      baseRefName: feat/export
+      headRefName: feat/button
+      updatedAt: 2026-01-22T09:08:07Z
+      additions: 5
+      deletions: 0
+      changedFiles: 1
+      checks:
+        - name: test
+          kind: CheckRun
+          status: IN_PROGRESS
+          conclusion: ""
+      latestReviews:
+        - authorLogin: zed
+          state: APPROVED
+          submittedAt: 2026-01-22T02:03:04Z
+          commitOid: aaa3
+      reviewRequests: []
+      unresolvedThreadCount: 0
+  https://github.com/acme/web/pull/5:
+    cr_reviewers: [bob]
+    waiting_since: 2026-01-25T06:00:00+05:30
+    snapshot:
+      number: 5
+      title: New landing page
+      url: https://github.com/acme/web/pull/5
+      state: OPEN
+      isDraft: false
+      mergeable: CONFLICTING
+      reviewDecision: CHANGES_REQUESTED
+      headRefOid: aaa5
+      baseRefOid: bbb5
+      baseRefName: main
+      headRefName: landing
+      createdAt: 2026-01-23T09:08:07Z
+      updatedAt: 2026-01-24T09:08:07Z
+      additions: 900
+      deletions: 1
+      changedFiles: 30
+      checks: []
+      latestReviews: []
+      reviewRequests:
+        - kind: User
+          login: BOB
+      unresolvedThreadCount: 1
+  https://github.com/acme/web/pull/6:
+    snapshot:
+      number: 6
+      title: Archived work
+      url: https://github.com/acme/web/pull/6
+      state: CLOSED
+      isDraft: true
+      mergeable: ""
+      reviewDecision: ""

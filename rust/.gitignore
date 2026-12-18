@@ -1,0 +1,4 @@
+/target
+# The repo root ignores these names; the lockfile and the parity fixtures are meant to be committed.
+!/Cargo.lock
+!/crates/prm-core/tests/fixtures/**

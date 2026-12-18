@@ -1,0 +1,25 @@
+feature: checkout
+repo: acme/app
+url: https://github.com/acme/app/pull/30
+require_ci: false
+tracked:
+  url: https://github.com/acme/app/pull/30
+  stack: 0
+config_reminder:
+  timeout_hours: 48
+  repeat_hours: 24
+steps:
+  - now: "2026-03-01T09:00:00Z"
+    pr: {number: 30, title: Cart, url: "https://github.com/acme/app/pull/30", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [{kind: User, login: bob}], unresolvedThreadCount: 0}
+  - now: "2026-03-01T10:00:00Z"
+    pr: {number: 30, title: Cart, url: "https://github.com/acme/app/pull/30", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [{kind: User, login: bob}, {kind: User, login: carol}], unresolvedThreadCount: 0}
+  - now: "2026-03-01T11:00:00Z"
+    pr: {number: 30, title: Cart, url: "https://github.com/acme/app/pull/30", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [{kind: User, login: carol}], unresolvedThreadCount: 0}
+  - now: "2026-03-01T12:00:00Z"
+    pr: {number: 30, title: Cart, url: "https://github.com/acme/app/pull/30", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [{authorLogin: bob, authorKind: User, state: COMMENTED, submittedAt: "2026-03-01T11:30:00Z", commitOid: h1}], reviewRequests: [{kind: User, login: carol}], unresolvedThreadCount: 0}
+  - now: "2026-03-01T13:00:00Z"
+    pr: {number: 30, title: Cart, url: "https://github.com/acme/app/pull/30", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [{authorLogin: bob, authorKind: User, state: COMMENTED, submittedAt: "2026-03-01T11:30:00Z", commitOid: h1}, {authorLogin: carol, authorKind: User, state: COMMENTED, submittedAt: "2026-03-01T12:30:00Z", commitOid: h1}], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T14:00:00Z"
+    pr: {number: 30, title: Cart, url: "https://github.com/acme/app/pull/30", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [{authorLogin: bob, authorKind: User, state: APPROVED, submittedAt: "2026-03-01T13:45:00Z", commitOid: h1}, {authorLogin: carol, authorKind: User, state: COMMENTED, submittedAt: "2026-03-01T12:30:00Z", commitOid: h1}], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T15:00:00Z"
+    pr: {number: 30, title: Cart, url: "https://github.com/acme/app/pull/30", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: APPROVED, headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [{authorLogin: bob, authorKind: User, state: APPROVED, submittedAt: "2026-03-01T13:45:00Z", commitOid: h1}, {authorLogin: carol, authorKind: User, state: DISMISSED, submittedAt: "2026-03-01T12:30:00Z", commitOid: h1}], reviewRequests: [], unresolvedThreadCount: 0}

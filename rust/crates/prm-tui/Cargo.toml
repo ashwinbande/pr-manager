@@ -1,0 +1,11 @@
+[package]
+name = "prm-tui"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+prm-core = { path = "../prm-core" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+unicode-width = "0.2"
+serde_norway = "0.9"

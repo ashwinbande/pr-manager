@@ -27,11 +27,15 @@ Site claims mirror `README.md`/`SPEC.md`. When they change, update:
 - [ ] Event catalog ← `README.md` hooks section (28 PR + 9 feature events)
 - [ ] Budgets ← `README.md` Budgets, with the new measure date
 - [ ] TUI keys ← `SPEC.md` §9.2
-- [ ] Install/completion ← `README.md` Build + completion (zsh: file, do not source)
-- [ ] Version ← latest release tag (`docs/releasing.md`); update only if the site shows a version/install download
-- [ ] Homebrew install ← tap `ashwinbande/homebrew-tap` (`brew tap ashwinbande/tap && brew install pr-manager`)
+- [ ] Install/completion ← `README.md` Build + completion (Rust toolchain
+      1.85+, three binaries `prm`/`prm-tui`/`prm-daemon`, `scripts/install.sh`;
+      zsh: completion file, do not source)
+- [ ] Version ← `--version` prints the crate version (`0.1.0`), not the tag;
+      update only if the site shows a version/install download
+- [ ] Homebrew install ← tap `ashwinbande/homebrew-tap` (`brew tap ashwinbande/tap && brew install pr-manager`) —
+      do not advertise until the formula installs the Rust tarballs (see `docs/releasing.md`)
 - [ ] `og.png` regenerated from `site/og.svg` if the tagline changes
 
 Validate every builder/example placeholder against
-`KnownPlaceholders` in `internal/config/command_names.go` before shipping
+`PLACEHOLDERS` in `rust/crates/prm-core/src/service/scan.rs` before shipping
 site changes to hooks examples.

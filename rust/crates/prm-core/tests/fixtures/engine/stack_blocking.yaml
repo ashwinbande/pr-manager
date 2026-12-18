@@ -1,0 +1,29 @@
+feature: search
+repo: acme/app
+url: https://github.com/acme/app/pull/12
+require_ci: false
+tracked:
+  url: https://github.com/acme/app/pull/12
+  stack: 2
+config_reminder:
+  timeout_hours: 48
+  repeat_hours: 24
+steps:
+  - now: "2026-03-01T09:00:00Z"
+    siblings: [{number: 5, position: 1, state: OPEN}]
+    pr: {number: 12, title: Index, url: "https://github.com/acme/app/pull/12", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T10:00:00Z"
+    siblings: [{number: 5, position: 1, state: OPEN}]
+    pr: {number: 12, title: Index, url: "https://github.com/acme/app/pull/12", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T11:00:00Z"
+    siblings: [{number: 5, position: 1, state: MERGED}]
+    pr: {number: 12, title: Index, url: "https://github.com/acme/app/pull/12", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T12:00:00Z"
+    siblings: [{number: 5, position: 1, state: OPEN}]
+    pr: {number: 12, title: Index, url: "https://github.com/acme/app/pull/12", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T13:00:00Z"
+    siblings: [{number: 3, position: 1, state: OPEN}, {number: 5, position: 1, state: OPEN}]
+    pr: {number: 12, title: Index, url: "https://github.com/acme/app/pull/12", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T14:00:00Z"
+    siblings: [{number: 3, position: 1, state: CLOSED}, {number: 5, position: 1, state: CLOSED}]
+    pr: {number: 12, title: Index, url: "https://github.com/acme/app/pull/12", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [], latestReviews: [], reviewRequests: [], unresolvedThreadCount: 0}

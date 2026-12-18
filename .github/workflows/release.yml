@@ -9,50 +9,49 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      # Go is needed only by the Rust parity tests (they build legacy-go helpers).
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
-      - run: go test ./...
+          go-version-file: legacy-go/go.mod
+      - run: cargo test --manifest-path rust/Cargo.toml
 
   build:
     needs: test
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { goos: darwin, goarch: arm64, runner: macos-latest }
-          - { goos: darwin, goarch: amd64, runner: macos-latest }
-          - { goos: linux, goarch: arm64, runner: ubuntu-latest }
-          - { goos: linux, goarch: amd64, runner: ubuntu-latest }
+          - { platform: darwin, arch: arm64, target: aarch64-apple-darwin }
+          - { platform: darwin, arch: amd64, target: x86_64-apple-darwin }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
       - name: Build tarball
         env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
           VERSION: ${{ github.ref_name }}
         run: |
           set -eu
-          name="pr-manager-${VERSION}-${GOOS}-${GOARCH}"
-          stage="dist/${name}"
+          rustup target add "$TARGET"
+          cargo build --release --manifest-path rust/Cargo.toml --target "$TARGET"
+          out="rust/target/$TARGET/release"
+          name="pr-manager-${VERSION}-${PLATFORM}-${ARCH}"
+          dist="$GITHUB_WORKSPACE/dist"
+          stage="$dist/${name}"
           mkdir -p "$stage"
-          export CGO_ENABLED=0
-          go build -ldflags "-X main.version=${VERSION}" -o "$stage/pr-manager" .
-          go build -ldflags "-X main.version=${VERSION}" -o "$stage/pr-manager-daemon" ./cmd/pr-manager-daemon
-          if [ "${GOOS}" = "darwin" ]; then
-            ./scripts/build-notify-app.sh "$stage/pr-manager-notify.app"
-          fi
-          tar -czf "dist/${name}.tar.gz" -C dist "$name"
+          cp "$out/prm" "$out/prm-tui" "$out/prm-daemon" "$stage/"
+          ln -s prm "$stage/pr-manager"
+          ln -s prm-daemon "$stage/pr-manager-daemon"
+          rust/scripts/build-notify-app.sh "$stage/pr-manager-notify.app"
+          tar -czf "$dist/${name}.tar.gz" -C "$dist" "$name"
       - uses: actions/upload-artifact@v4
         with:
-          name: pr-manager-${{ github.ref_name }}-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: pr-manager-${{ github.ref_name }}-${{ matrix.platform }}-${{ matrix.arch }}
           path: dist/*.tar.gz
           if-no-files-found: error
 

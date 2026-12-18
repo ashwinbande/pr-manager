@@ -1,0 +1,17 @@
+feature: reviews
+repo: acme/app
+url: https://github.com/acme/app/pull/88
+require_ci: false
+tracked:
+  url: https://github.com/acme/app/pull/88
+  stack: 0
+config_reminder:
+  timeout_hours: 48
+  repeat_hours: 24
+steps:
+  - now: "2026-03-01T09:00:00Z"
+    pr: {number: 88, title: Feed, url: "https://github.com/acme/app/pull/88", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [{name: lint, kind: CheckRun, status: COMPLETED, conclusion: FAILURE, completedAt: "2026-03-01T08:40:00Z"}], latestReviews: [{authorLogin: alice, authorKind: User, state: COMMENTED, submittedAt: "2026-03-01T08:00:00Z", commitOid: h1}, {authorLogin: bob, authorKind: User, state: COMMENTED, submittedAt: "2026-03-01T08:10:00Z", commitOid: h1}], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T10:00:00Z"
+    pr: {number: 88, title: Feed, url: "https://github.com/acme/app/pull/88", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [{name: lint, kind: CheckRun, status: COMPLETED, conclusion: FAILURE, completedAt: "2026-03-01T08:40:00Z"}], latestReviews: [{authorLogin: alice, authorKind: User, state: COMMENTED, submittedAt: "2026-03-01T08:00:00Z", commitOid: h1}, {authorLogin: bob, authorKind: User, state: COMMENTED, submittedAt: "2026-03-01T08:10:00Z", commitOid: h1}, {authorLogin: carol, authorKind: User, state: COMMENTED, submittedAt: "2026-03-01T09:50:00Z", commitOid: h1}, {authorLogin: dave, authorKind: User, state: COMMENTED, submittedAt: "2026-03-01T09:55:00Z", commitOid: h1}], reviewRequests: [], unresolvedThreadCount: 0}
+  - now: "2026-03-01T11:00:00Z"
+    pr: {number: 88, title: Feed, url: "https://github.com/acme/app/pull/88", state: OPEN, isDraft: false, mergeable: MERGEABLE, reviewDecision: "", headRefOid: h1, baseRefOid: b1, baseRefName: main, checks: [{name: lint, kind: CheckRun, status: COMPLETED, conclusion: FAILURE, completedAt: "2026-03-01T08:40:00Z"}], latestReviews: [{authorLogin: alice, authorKind: User, state: COMMENTED, submittedAt: "2026-03-01T08:00:00Z", commitOid: h1}, {authorLogin: bob, authorKind: User, state: COMMENTED, submittedAt: "2026-03-01T08:10:00Z", commitOid: h1}, {authorLogin: carol, authorKind: User, state: COMMENTED, submittedAt: "2026-03-01T09:50:00Z", commitOid: h1}, {authorLogin: dave, authorKind: User, state: COMMENTED, submittedAt: "2026-03-01T09:55:00Z", commitOid: h1}], reviewRequests: [], unresolvedThreadCount: 0}

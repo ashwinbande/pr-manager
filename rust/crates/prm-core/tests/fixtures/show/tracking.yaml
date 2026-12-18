@@ -1,0 +1,26 @@
+tracking_version: 1
+features:
+  - name: checkout
+    icon: "🚀"
+    color: blue
+    prs:
+      - url: https://github.com/acme/api/pull/3
+        stack: 3
+        self_reviewed_at: 2026-02-01T10:30:00+05:30
+        reminder:
+          timeout_hours: 12
+          repeat_hours: 6
+      - url: https://github.com/acme/api/pull/1
+        stack: 1
+      - url: https://github.com/acme/api/pull/2
+        stack: 2
+      - url: https://github.com/acme/api/pull/4
+        team_asked_at: 2026-02-02T08:00:00Z
+        snoozed_until: 2099-01-01T00:00:00Z
+        reminder: {}
+      - url: https://github.com/acme/web/pull/5
+        snoozed_until: 2001-01-01T00:00:00Z
+  - name: old
+    archived: true
+    prs:
+      - url: https://github.com/acme/web/pull/6
