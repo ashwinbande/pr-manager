@@ -533,6 +533,7 @@ impl Inputs {
                         require_ci,
                         &entry.expect("snapshot implies entry").cr_reviewers,
                         &siblings,
+                        now,
                     );
                 }
                 all.push(pr);
@@ -590,8 +591,9 @@ fn apply_snapshot(
     require_ci: bool,
     persisted: &[String],
     siblings: &[Sibling],
+    now: DateTime<Utc>,
 ) {
-    let d = derive(snap, tracked, require_ci, persisted, siblings);
+    let d = derive(snap, tracked, require_ci, persisted, siblings, now);
     pr.title = snap.title.clone();
     pr.status = d.status.into();
     pr.snapshot_present = true;

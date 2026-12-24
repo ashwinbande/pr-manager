@@ -61,7 +61,17 @@ pub fn pr_status(pr: &Pr) -> (&str, Color) {
     if pr.snoozed && !matches!(pr.status.as_str(), "merged" | "closed") {
         ("snoozed", GRAY)
     } else {
-        status(&pr.status)
+        let (word, color) = status(&pr.status);
+        let word = match word {
+            _ if pr.ci_category != "no_ci" => word,
+            "ready" => "ready · no CI",
+            "approved" => "approved · no CI",
+            "in review" => "in review · no CI",
+            "ask the team" => "ask the team · no CI",
+            "self review" => "self review · no CI",
+            other => other,
+        };
+        (word, color)
     }
 }
 

@@ -611,7 +611,7 @@ impl Service {
         let delete_branch = opts.delete_branch || yaml_bool(&config["merge"]["delete_branch"]);
         let live = self.fetch_one(&pr)?;
 
-        let ci = crate::derive::ci_rollup(&live.checks, inputs.require_ci(&pr.repo));
+        let ci = crate::derive::ci_rollup(&live, inputs.require_ci(&pr.repo), self.now());
         let mut failing: Vec<String> = live
             .checks
             .iter()

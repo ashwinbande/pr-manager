@@ -191,7 +191,7 @@ pub(crate) fn review_row(
     match snap {
         Some(snap) => {
             let require_ci = inputs.require_ci(&pr.repo);
-            apply_snapshot(&mut pr, snap, &tracked, require_ci, &[], &[]);
+            apply_snapshot(&mut pr, snap, &tracked, require_ci, &[], &[], now);
         }
         None => pr.title = e.title.clone(),
     }

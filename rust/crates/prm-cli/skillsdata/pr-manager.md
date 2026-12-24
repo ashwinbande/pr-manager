@@ -143,7 +143,7 @@ Schedules: `name`, `cron`, `timezone`, `expiry`, `mode`, `scope`,
 ## Derived statuses (SPEC section 7.1, first match wins)
 
 `merged`, `closed`, `draft`, `conflict`, `ci_failed`, `changes_requested`,
-`ci_pending`, `ready_to_merge` (approved, CI green/none, no conflict, zero
+`ci_pending`, `ready_to_merge` (approved, CI green/none/no_ci, no conflict, zero
 unresolved threads, not stack-blocked, not draft), `approved` (approved but
 `ready_to_merge` not met), `awaiting_review`, `pending_team_ask`
 (self-reviewed, no requests outstanding, team not yet asked),

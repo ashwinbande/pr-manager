@@ -135,7 +135,8 @@ pub fn pr(
         "baseRefOid": format!("base{number}"),
         "baseRefName": "main",
         "headRefName": format!("feat/{number}"),
-        "createdAt": "2026-12-10T10:00:00Z",
+        // Future: keeps zero-check PRs inside the CI start grace period, as legacy Go has no `no_ci`.
+        "createdAt": "2999-12-10T10:00:00Z",
         "updatedAt": "2026-12-17T09:00:00Z",
         "additions": 10,
         "deletions": 2,

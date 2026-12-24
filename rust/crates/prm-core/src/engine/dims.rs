@@ -56,6 +56,7 @@ pub(super) fn dimensions(
     before: Option<&Derived>,
     epoch: i64,
     prior: &BTreeMap<String, EventValue>,
+    now: super::Ts,
 ) -> Vec<Dim> {
     let curr = &input.current;
     let prev = input.previous.as_ref();
@@ -76,8 +77,8 @@ pub(super) fn dimensions(
         .map(|p| failing_check_names(&p.checks))
         .unwrap_or_default();
     let prev_ci = match prev {
-        Some(p) => ci_rollup(&p.checks, input.require_ci),
-        None => ci_rollup(&[], input.require_ci),
+        Some(p) => ci_rollup(p, input.require_ci, now),
+        None => ci_rollup(&Default::default(), input.require_ci, now),
     };
     let is_open = curr.state == "OPEN";
 
@@ -142,7 +143,12 @@ pub(super) fn dimensions(
     );
 
     // ready_to_merge
-    let before_status = before.map_or("", |b| b.status);
+    // Time alone can end the no-CI grace period, so prefer the status stored at the last
+    // poll over one re-derived with this poll's clock.
+    let before_status = prior
+        .get("status_changed")
+        .map(|v| v.observed.as_str())
+        .unwrap_or_else(|| before.map_or("", |b| b.status));
     let ready_cur = if after.status == "ready_to_merge" {
         curr.head_ref_oid.clone()
     } else {
