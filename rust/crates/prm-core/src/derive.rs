@@ -1,7 +1,7 @@
 //! Port of Go `internal/engine`: CI rollup, changes-requested, stack blocking, status.
 
 use crate::{Time, TrackedPr, nullable};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, HashSet};
 
@@ -65,6 +65,8 @@ pub struct PullRequest {
     pub updated_at: Option<Time>,
     #[serde(skip_serializing_if = "no_time")]
     pub created_at: Option<Time>,
+    #[serde(skip_serializing_if = "no_time")]
+    pub head_committed_at: Option<Time>,
     #[serde(deserialize_with = "nullable")]
     pub additions: i64,
     #[serde(deserialize_with = "nullable")]
@@ -191,11 +193,28 @@ pub(crate) fn check_category(c: &Check) -> &'static str {
     }
 }
 
-pub(crate) fn ci_rollup(checks: &[Check], require_ci: bool) -> &'static str {
-    if checks.is_empty() {
-        return if require_ci { "ci_pending" } else { "none" };
+/// How long after a new head (or a new PR) zero checks still read as "not started yet".
+const CI_START_GRACE_MINUTES: i64 = 10;
+
+pub(crate) fn ci_rollup(pr: &Snapshot, require_ci: bool, now: DateTime<Utc>) -> &'static str {
+    if pr.checks.is_empty() {
+        // The later of the two: a PR can be opened long after its head commit.
+        // Not `updatedAt`: every comment and approval moves it.
+        let since = [pr.head_committed_at, pr.created_at]
+            .into_iter()
+            .flatten()
+            .map(|t| t.0)
+            .filter(|t| t.year() > 1)
+            .max();
+        return match since {
+            _ if !require_ci => "none",
+            Some(t) if now.signed_duration_since(t).num_minutes() >= CI_START_GRACE_MINUTES => {
+                "no_ci"
+            }
+            _ => "ci_pending",
+        };
     }
-    let cats: Vec<_> = checks.iter().map(check_category).collect();
+    let cats: Vec<_> = pr.checks.iter().map(check_category).collect();
     if cats.contains(&"failed") {
         "failed"
     } else if cats.contains(&"pending") {
@@ -368,8 +387,9 @@ pub(crate) fn derive(
     require_ci: bool,
     persisted: &[String],
     siblings: &[Sibling],
+    now: DateTime<Utc>,
 ) -> Derived {
-    let ci = ci_rollup(&pr.checks, require_ci);
+    let ci = ci_rollup(pr, require_ci, now);
     let cr = changes_requested(pr, persisted);
     // Go `AnalyzeStack`: siblings closer to the base (lower position) block.
     let mut blocking: Vec<i64> = Vec::new();
@@ -393,7 +413,7 @@ pub(crate) fn derive(
     blocking.sort();
     let approved = pr.review_decision == "APPROVED";
     let ready = approved
-        && (ci == "green" || ci == "none")
+        && matches!(ci, "green" | "none" | "no_ci")
         && pr.mergeable != "CONFLICTING"
         && pr.unresolved_thread_count == 0
         && blocking.is_empty()

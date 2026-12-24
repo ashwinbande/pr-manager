@@ -215,6 +215,7 @@ pub fn detect(input: &Input, now: Ts) -> Output {
         input.require_ci,
         &input.persisted_cr_reviewers,
         &input.after_siblings,
+        now,
     );
     let before = input.previous.as_ref().map(|p| {
         derive(
@@ -223,6 +224,7 @@ pub fn detect(input: &Input, now: Ts) -> Output {
             input.require_ci,
             &input.persisted_cr_reviewers,
             &input.before_siblings,
+            now,
         )
     });
     let mut epoch = input.unresolved_epoch;
@@ -233,7 +235,14 @@ pub fn detect(input: &Input, now: Ts) -> Output {
     {
         epoch += 1;
     }
-    let dims = dims::dimensions(input, &after, before.as_ref(), epoch, &input.event_values);
+    let dims = dims::dimensions(
+        input,
+        &after,
+        before.as_ref(),
+        epoch,
+        &input.event_values,
+        now,
+    );
     let mut values = input.event_values.clone();
     let mut out = Output {
         event_values: BTreeMap::new(),

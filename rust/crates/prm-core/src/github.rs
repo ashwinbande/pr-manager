@@ -361,6 +361,7 @@ impl Gh {
             additions: int(&raw["additions"]),
             deletions: int(&raw["deletions"]),
             changed_files: int(&raw["changedFiles"]),
+            head_committed_at: time(&raw["commits"]["nodes"][0]["commit"]["committedDate"])?,
             ..Default::default()
         };
         let at = (repo, number);
@@ -791,7 +792,7 @@ fn first(after: bool) -> &'static str {
 
 fn checks_field(after: bool) -> String {
     format!(
-        "commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ contexts({}) {{ nodes {{ __typename ... on CheckRun {{ name status conclusion completedAt startedAt }} ... on StatusContext {{ context state createdAt }} }} {PAGE_INFO} }} }} }} }} }}",
+        "commits(last: 1) {{ nodes {{ commit {{ committedDate statusCheckRollup {{ contexts({}) {{ nodes {{ __typename ... on CheckRun {{ name status conclusion completedAt startedAt }} ... on StatusContext {{ context state createdAt }} }} {PAGE_INFO} }} }} }} }} }}",
         first(after)
     )
 }

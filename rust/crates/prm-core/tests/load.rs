@@ -477,3 +477,50 @@ fn review_visible_pr_is_left_out_of_tabs_snoozed_one_is_not() {
         1
     );
 }
+
+#[test]
+fn zero_checks_on_a_require_ci_repo_becomes_no_ci_after_the_grace_period() {
+    let row = |times: &str| {
+        let snap = format!("state: OPEN\nreviewDecision: APPROVED\n{times}");
+        let v = view(&tracking(&[""]), &state(&[&snap]));
+        let pr = &v["features"][0]["repos"][0]["prs"][0];
+        (pr["status"].clone(), pr["ci_category"].clone())
+    };
+    assert_eq!(
+        row("createdAt: 2020-01-01T00:00:00Z"),
+        ("ready_to_merge".into(), "no_ci".into())
+    );
+    // A recent head commit restarts the grace period, even on an old PR.
+    assert_eq!(
+        row("createdAt: 2020-01-01T00:00:00Z\nheadCommittedAt: 2999-01-01T00:00:00Z"),
+        ("ci_pending".into(), "ci_pending".into())
+    );
+}
+
+#[test]
+fn ready_to_merge_fires_when_the_grace_period_ends() {
+    use prm_core::engine::{EventValue, Input, detect};
+    let snap = prm_core::PullRequest {
+        state: "OPEN".into(),
+        review_decision: "APPROVED".into(),
+        head_ref_oid: "abc".into(),
+        ..Default::default()
+    };
+    // No time at all reads as ci_pending; a creation time long past reads as no_ci.
+    let mut current = snap.clone();
+    current.created_at = Some(prm_core::Time("2020-01-01T00:00:00Z".parse().unwrap()));
+    let mut input = Input {
+        previous: Some(current.clone()),
+        current,
+        require_ci: true,
+        ..Default::default()
+    };
+    let stored = EventValue {
+        observed: "ci_pending".into(),
+        ..Default::default()
+    };
+    input.event_values.insert("status_changed".into(), stored);
+    let out = detect(&input, chrono::Utc::now());
+    let fired = format!("{:?}", out.events);
+    assert!(fired.contains("ready_to_merge"), "{fired}");
+}

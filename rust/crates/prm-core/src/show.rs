@@ -339,7 +339,7 @@ fn snapshot_view(s: Snapshot, pr: &Pr, derivation: &mut DerivationView) -> Snaps
     derivation.cr_reviewers = cr.set;
     derivation.conflicting = s.mergeable == "CONFLICTING";
     derivation.ready = approved
-        && matches!(pr.ci_category.as_str(), "green" | "none")
+        && matches!(pr.ci_category.as_str(), "green" | "none" | "no_ci")
         && !derivation.conflicting
         && s.unresolved_thread_count == 0
         && !pr.stack_blocked

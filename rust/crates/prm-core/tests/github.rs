@@ -832,7 +832,11 @@ fn block_ci_pending() {
 
 #[test]
 fn block_zero_checks_on_a_require_ci_repo() {
-    let e = blocked(|n| set_checks(n, json!([])));
+    let e = blocked(|n| {
+        // Still inside the CI start grace period; after it the merge is allowed (no_ci).
+        n["createdAt"] = json!("2999-01-01T00:00:00Z");
+        set_checks(n, json!([]))
+    });
     assert_eq!(
         e.message,
         "ci_not_green: CI is ci_pending (zero checks on a require_ci repo)"
@@ -1153,7 +1157,10 @@ fn comparable(env: &Env) -> Vec<(String, Value)> {
     env.calls()
         .into_iter()
         .map(|(argv, stdin)| {
-            let stdin = stdin.replace(" comments(last: 1) { nodes { author { login } } }", "");
+            // Both fields are Rust-only additions to the query.
+            let stdin = stdin
+                .replace(" comments(last: 1) { nodes { author { login } } }", "")
+                .replace("committedDate ", "");
             (
                 argv,
                 serde_json::from_str(&stdin).unwrap_or(Value::String(stdin)),

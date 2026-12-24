@@ -97,7 +97,7 @@ fn shippable(prs: &[&Pr]) -> bool {
     !prs.is_empty()
         && prs.iter().all(|p| {
             matches!(p.status.as_str(), "ready_to_merge" | "approved")
-                && matches!(p.ci_category.as_str(), "green" | "none")
+                && matches!(p.ci_category.as_str(), "green" | "none" | "no_ci")
                 && p.awaiting_reply.unwrap_or(p.unresolved_count) == 0
                 && !p.is_draft
                 && !p.snoozed
